@@ -7,7 +7,7 @@ they also work while a window with administrator rights has the focus (the keybo
 |---|---|
 | `table.rs` | which keys belong to which action; registering them and giving them back |
 | `actions.rs` | what an action does |
-| `bar_keys.rs` | programs by number (Win+Shift+1), the next program (Win+T), the calendar (Win+N) |
+| `bar_keys.rs` | programs by number (Win+Shift+1, with Ctrl as administrator), the next program (Win+T), the calendar (Win+N) |
 | `peek.rs` | Win+comma: the desktop while the Windows key is held |
 
 ## Who calls it

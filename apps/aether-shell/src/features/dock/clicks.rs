@@ -3,16 +3,16 @@
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use aether_shell_rt::bar::{
     ITEMS, IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT, IT_MEDIA_PLAY, IT_MEDIA_PREV,
-    IT_NET, IT_NOTE, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, NBOTTOM, NITEMS, NOTE_APP, PILLS,
-    PN_BATT, PN_CAL, PN_QS, PN_START, PN_WIFI,
+    IT_NET, IT_NOTE, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, MODE_CLASSIC, NBOTTOM, NITEMS,
+    NOTE_APP, PILLS, PN_BATT, PN_CAL, PN_QS, PN_START, PN_WIFI,
 };
 use aether_shell_rt::ids::T_QUIET;
 use aether_shell_rt::media::{focus_media_source, media_cmd};
-use aether_shell_rt::prefs::ini_string;
+use aether_shell_rt::prefs::{ini_string, MODE};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::programs::APPS;
 use aether_shell_rt::session::{QUIET, SHELL_MODE};
-use aether_shell_rt::win::{send_keys, set_timer};
+use aether_shell_rt::win::{s, send_keys, set_timer};
 use crate::features::dock::state::{BOUNCE_KEY, BOUNCE_START};
 use crate::features::panel::panel_toggle;
 
@@ -49,11 +49,7 @@ pub fn click_app(ai: i32, new_instance: bool) {
         }
     }
     if new_instance || wins.is_empty() {
-        crate::log::timed("start app", || crate::shell::open::launch_app(&launch));
-        let key: Vec<u16> = launch.encode_utf16().take(599).collect();
-        *BOUNCE_KEY.borrow_mut() = String::from_utf16_lossy(&key);
-        BOUNCE_START.set(unsafe { GetTickCount64() });
-        super::anim::start_anim();
+        start_new(&launch);
         return;
     }
     let fg = unsafe { GetForegroundWindow() };
@@ -67,6 +63,80 @@ pub fn click_app(ai: i32, new_instance: bool) {
     } else {
         // repeated clicks = next window
         crate::log::timed("to front", || crate::shell::other_windows::activate_window(if cur.is_some() { wins[wins.len() - 1] } else { wins[0] }));
+    }
+}
+
+/// Start it, with the bounce of its icon.
+fn start_new(launch: &str) {
+    crate::log::timed("start app", || crate::shell::open::launch_app(launch));
+    let key: Vec<u16> = launch.encode_utf16().take(599).collect();
+    *BOUNCE_KEY.borrow_mut() = String::from_utf16_lossy(&key);
+    // SAFETY: GetTickCount64 takes nothing.
+    BOUNCE_START.set(unsafe { GetTickCount64() });
+    super::anim::start_anim();
+}
+
+/// A program of the taskbar once more, as administrator. One of which only the window is known just starts.
+pub fn app_as_admin(ai: i32) {
+    let Some((launch, exe, aumid, name)) =
+        APPS.borrow().get(ai as usize).map(|a| (a.launch.clone(), a.exe.clone(), a.aumid.clone(), a.name.clone()))
+    else {
+        return;
+    };
+    quiet_start(1000);
+    if aumid.contains('!') {
+        crate::shell::elevate::packaged(&aumid, &name);
+    } else if !exe.is_empty() {
+        crate::shell::elevate::file(&exe, "");
+    } else {
+        start_new(&launch);
+    }
+}
+
+/// A left click on a program. With Shift it starts once more, with Ctrl+Shift as administrator, as in Windows.
+fn click_app_with_keys(ai: i32) {
+    if !held(VK_SHIFT) {
+        click_app(ai, false);
+    } else if held(VK_CONTROL) {
+        app_as_admin(ai);
+    } else {
+        let Some(launch) = APPS.borrow().get(ai as usize).map(|a| a.launch.clone()) else { return };
+        quiet_start(1000);
+        start_new(&launch);
+    }
+}
+
+/// Whether a key is down, as of the mouse message being handled.
+pub fn held(key: VIRTUAL_KEY) -> bool {
+    // SAFETY: GetKeyState takes any key.
+    unsafe { GetKeyState(i32::from(key.0)) < 0 }
+}
+
+/// Shift + right click on a program: the menu of its window (Restore, Move, Size, Close), as in Windows. False when it
+/// has no window.
+pub fn window_menu(ai: i32, pt: POINT) -> bool {
+    let wins = APPS.borrow().get(ai as usize).map(|a| a.wins.clone()).unwrap_or_default();
+    // SAFETY: GetForegroundWindow takes nothing.
+    let front = unsafe { GetForegroundWindow() };
+    let Some(&w) = wins.iter().find(|&&w| w == front).or(wins.first()) else { return false };
+    quiet_start(1000);
+    crate::shell::other_windows::system_menu(w, pt);
+    true
+}
+
+/// A click on the last bit of a taskbar that goes from edge to edge: show the desktop, or bring the windows back. Follows
+/// Windows' own switch for it. `at` is the place along the bar.
+pub fn click_at_end(pi: i32, at: i32) {
+    let full = MODE.get() == MODE_CLASSIC && pi == 0 && SHELL_MODE.get();
+    if !full || crate::shell::widgets::wg_is_edit_mode() {
+        return;
+    }
+    let Some(p) = PILLS.borrow().first().copied() else { return };
+    let len = if crate::features::bar_place::side_of(pi) != 0 { p.ht } else { p.w };
+    const ADVANCED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+    if at >= len - s(12.0) && aether_core::reg::get_dword(ADVANCED, "TaskbarSd") != Some(0) {
+        super::tooltip::tip_hide();
+        crate::shell::shell_key::show_desktop_toggle();
     }
 }
 
@@ -89,7 +159,8 @@ pub fn activate_item(idx: i32, middle: bool) {
     let (ax, ay) = (ax + ox, ay + oy);
     crate::features::bar_place::opens_from(Some(crate::features::bar_place::edge_of(it.pill)));
     crate::log::timed(&format!("item {}", it.ty), || match it.ty {
-        IT_APP => click_app(it.app, middle),
+        IT_APP if middle => click_app(it.app, true),
+        IT_APP => click_app_with_keys(it.app),
         IT_NOTE => {
             quiet_start(1000);
             crate::shell::open::shell_open(NOTE_APP); // Notepad from the Store: DesktopAppxActivator works without Explorer

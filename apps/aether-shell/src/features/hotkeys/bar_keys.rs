@@ -24,7 +24,7 @@ fn hk_dock_item(n: i32) -> Option<usize> {
 }
 
 /// Win+Shift+n (how 0): new instance. Win+Ctrl+n (how 1): last window, cycling when the app is already active.
-/// Win+Alt+n (how 2): app menu (jump list) from the dock pill.
+/// Win+Alt+n (how 2): app menu (jump list) from the dock pill. Win+Ctrl+Shift+n (how 3): once more, as administrator.
 pub(super) fn hk_dock(n: i32, how: i32) {
     let Some(i) = hk_dock_item(n) else {
         return;
@@ -41,6 +41,10 @@ pub(super) fn hk_dock(n: i32, how: i32) {
     }
     if how == 0 {
         crate::features::dock::clicks::click_app(ai, true);
+        return;
+    }
+    if how == 3 {
+        crate::features::dock::clicks::app_as_admin(ai);
         return;
     }
     if how == 1 {

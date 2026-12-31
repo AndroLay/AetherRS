@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Taskbar shortcuts of Windows**: `Shift` and a click start an app once more, `Ctrl+Shift` and a click as administrator (also `Win+Ctrl+Shift+1` to `9`), and `Shift` with a right click opens the window's own menu. In the full taskbar, a click at its very end shows the desktop, unless that is switched off in Windows.
 - **Power menu** in Start and Win+X: *Sign out*, *Switch user* (when somebody else uses the PC), *Hibernate* (when the PC can), and restarting to recovery or to the UEFI settings. Shift with *Restart* goes to recovery, as in Windows.
 - **Brightness of external screens**: the slider in Quick Settings sets the screen with the taskbar, also one with a cable of its own that supports it (DDC/CI). On a desktop PC the slider appears for the first time.
 - **A background for each screen**: with more than one screen, *Settings > Background > Choose for* says which one gets the picture. What was chosen per screen in Windows is taken over, and programs that set a picture for one screen work too. A picture chosen for all screens replaces them, as in Windows.

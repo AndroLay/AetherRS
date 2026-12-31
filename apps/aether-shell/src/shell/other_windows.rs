@@ -23,6 +23,27 @@ pub fn show(h: HWND, cmd: SHOW_WINDOW_CMD) -> bool {
     ok
 }
 
+/// The window's own menu (Restore, Move, Size, Close) at a place on the screen. The window shows it itself, so it also has
+/// what the program added to it.
+pub fn system_menu(h: HWND, at: POINT) {
+    /// What the taskbar of Windows sends for it; it has no name in the documentation.
+    const WM_POPUPSYSTEMMENU: u32 = 0x0313;
+    // SAFETY: only questions and requests about a window; one that is gone makes them fail.
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        // A menu closes by a click beside it only when its window may come to the front.
+        let _ = AllowSetForegroundWindow(pid);
+        if !IsIconic(h).as_bool() {
+            let _ = SetForegroundWindow(h);
+        }
+        let place = LPARAM(((at.y as u16 as isize) << 16) | at.x as u16 as isize);
+        if PostMessageW(Some(h), WM_POPUPSYSTEMMENU, WPARAM(0), place).is_err() {
+            refused(h);
+        }
+    }
+}
+
 fn post(h: HWND, msg: u32, wp: usize) -> bool {
     // SAFETY: a message without pointers; a window that is gone gives an error.
     let ok = unsafe { PostMessageW(Some(h), msg, WPARAM(wp), LPARAM(0)) }.is_ok();

@@ -14,7 +14,7 @@ use super::actions::{
 use super::peek::hk_peek_end;
 
 const HK_ID0: i32 = 0x5700;
-const HK_MAXN: usize = 96;
+const HK_MAXN: usize = 128;
 const HK_M_WIN: u32 = MOD_WIN.0;
 const HK_M_SHIFT: u32 = MOD_SHIFT.0;
 const HK_M_CTRL: u32 = MOD_CONTROL.0;
@@ -128,6 +128,9 @@ fn hk_build() -> Vec<HkSlot> {
     hk_add(&mut t, wm, b'0' as u32, HK_SHELLKEY, b'0' as i32, 0, ""); // tenth app
     hk_add(&mut t, wm | am, b'R' as u32, HK_GAME_REC, 0, 0, ""); // Win+Alt+R (U4)
     hk_add(&mut t, wm | am, VK_SNAPSHOT.0 as u32, HK_GAME_SHOT, 0, 0, ""); // Win+Alt+PrtScn (U4)
+    for n in 1..=9u32 {
+        hk_add(&mut t, wm | cm | sm, b'0' as u32 + n, HK_DOCK, n as i32, 3, ""); // as administrator
+    }
     t
 }
 

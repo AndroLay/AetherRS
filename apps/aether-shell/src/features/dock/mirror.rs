@@ -63,11 +63,14 @@ unsafe extern "system" fn copy_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONUP | WM_MBUTTONUP => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;
             let y = (lp.0 >> 16) as i16 as i32;
-            let hit = super::clicks::hit_item(c.pi, crate::features::bar_place::along(c.pi, x, y));
+            let at = crate::features::bar_place::along(c.pi, x, y);
+            let hit = super::clicks::hit_item(c.pi, at);
             if hit >= 0 && !crate::shell::widgets::wg_is_edit_mode() {
                 OFFSET.set((c.dx, c.dy));
                 super::clicks::activate_item(hit, m == WM_MBUTTONUP);
                 OFFSET.set((0, 0));
+            } else if hit < 0 && m == WM_LBUTTONUP {
+                super::clicks::click_at_end(c.pi, at);
             }
             LRESULT(0)
         }

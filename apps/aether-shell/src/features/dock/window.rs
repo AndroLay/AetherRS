@@ -284,6 +284,8 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             // While the desktop is being arranged nothing is opened.
             if hit >= 0 && hit == pr && point_in_rect(pt, &rc) && !crate::shell::widgets::wg_is_edit_mode() {
                 super::clicks::activate_item(hit, m == WM_MBUTTONUP);
+            } else if hit < 0 && pr < 0 && m == WM_LBUTTONUP && point_in_rect(pt, &rc) {
+                super::clicks::click_at_end(pi, crate::features::bar_place::along(pi, pt.x, pt.y));
             }
             return LRESULT(0);
         }
@@ -305,7 +307,10 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 (-1, -1)
             };
             if ty == IT_APP {
-                super::menus::app_menu(h, pt, app);
+                let of_window = super::clicks::held(VK_SHIFT) && super::clicks::window_menu(app, pt);
+                if !of_window {
+                    super::menus::app_menu(h, pt, app);
+                }
             } else if ty == aether_shell_rt::bar::IT_PRINTER {
                 crate::features::printers::menu(pt.x, pt.y, true);
             } else if ty == IT_START && SHELL_MODE.get() {
