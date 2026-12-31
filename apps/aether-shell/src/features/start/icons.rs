@@ -76,7 +76,8 @@ pub(super) fn start_icon_want(idx: i32, px: i32) {
         return;
     }
     let target = st_idx_target(&e.id);
-    let from = vec![Place::Ours(target.clone(), e.exe.clone(), e.name.clone()), Place::Exe(e.exe.clone()), Place::Name(target)];
+    let pack = Place::Pack(vec![e.id.clone(), e.exe.clone(), target.clone()]);
+    let from = vec![pack, Place::Ours(target.clone(), e.exe.clone(), e.name.clone()), Place::Exe(e.exe.clone()), Place::Name(target)];
     ask(Whose::Start(e.id.clone(), ICON_ROUND.get()), from, px);
 }
 

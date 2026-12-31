@@ -200,7 +200,7 @@ pub(super) fn sw_load_icons() {
         if !exe.is_empty() {
             // Read beside: until it is here the icon of the taskbar stands in for it.
             use crate::shell::icon_worker::{ask, Place, Whose};
-            ask(Whose::Switch(key.clone()), vec![Place::Exe(exe.clone()), Place::Name(exe)], px);
+            ask(Whose::Switch(key.clone()), vec![Place::Pack(vec![exe.clone()]), Place::Exe(exe.clone()), Place::Name(exe)], px);
             cache.push((key, Icon::default()));
             continue;
         }
@@ -210,6 +210,11 @@ pub(super) fn sw_load_icons() {
             cache.push((key, ic));
         }
     }
+}
+
+/// Another icon pack, another frame or other colors: the large icons are read again.
+pub fn sw_forget_icons() {
+    SW_ICONS.borrow_mut().clear();
 }
 
 /// A large icon has been read (icon_worker.rs).

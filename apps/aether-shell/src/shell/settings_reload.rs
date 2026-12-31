@@ -275,6 +275,7 @@ pub fn settings_reload() -> bool {
     }
     if pack_changed || !only_bar || lang_changed {
         crate::features::start::start_icons_invalidate();
+        crate::features::switcher::icons_blur::sw_forget_icons();
     }
     if lang_changed {
         crate::features::start::lists_changed(true);

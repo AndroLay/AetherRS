@@ -6,8 +6,7 @@ use windows::Win32::System::Com::IBindCtx;
 use windows::Win32::UI::Shell::{IShellItem, IShellItem2, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
 use crate::bar::MAXAPPS;
 use crate::icons::{
-    Icon, class_hicon, icon_free, icon_from_exe_file, icon_from_hicon, icon_from_parsing_name, icon_from_shell_item,
-    send_geticon, src_px,
+    Icon, icon_free, icon_from_exe_file, icon_from_parsing_name, icon_from_shell_item, src_px, window_icon_src,
 };
 use crate::paths::{
     MAX_PATH, co_free, copy_wide, expand_env, file_description, lower, path_extension, path_find_file_name,
@@ -82,7 +81,7 @@ pub(super) fn app_from_shell_item(si: &IShellItem, a: &mut App) {
         }
     }
     let own = [&a.aumid, &a.exe].into_iter().filter(|n| !n.is_empty()).find_map(|n| crate::hooks::pack_icon(n, src_px()));
-    a.icon.src = own.or_else(|| icon_from_shell_item(si, src_px()));
+    a.icon.src = own.or_else(|| icon_from_shell_item(si, src_px()).map(|s| crate::hooks::pack_frame_fallback(s, src_px())));
 }
 
 /// turns one line of apps.txt into an `App` with pin = -1. None on failure.
@@ -442,10 +441,7 @@ pub fn add_running_app(w: &WinInfo, h: HWND) -> Option<usize> {
         }
     }
     if a.icon.src.is_none() {
-        let hic = send_geticon(h, ICON_BIG)
-            .or_else(|| class_hicon(h))
-            .or_else(|| send_geticon(h, ICON_SMALL2));
-        a.icon.src = hic.and_then(|hi| icon_from_hicon(hi, src_px()));
+        a.icon.src = window_icon_src(h, src_px());
     }
     if a.icon.src.is_none() && !a.exe.is_empty() && !afh {
         a.icon.src = icon_from_parsing_name(&a.exe, src_px());

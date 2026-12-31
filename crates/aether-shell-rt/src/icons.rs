@@ -83,12 +83,12 @@ pub(super) fn class_hicon(h: HWND) -> Option<HICON> {
 }
 
 /// The icon of window `h` for Alt+Tab (`px` pixels): ICON_BIG, then the class icon, then ICON_SMALL2. These HICONs
-/// aren't ours, so they are not destroyed. None when all of them fail.
+/// aren't ours, so they are not destroyed. With the frame of the look, if it has one. None when all of them fail.
 pub fn window_icon_src(h: HWND, px: i32) -> Option<IWICBitmapSource> {
     let hi = send_geticon(h, ICON_BIG)
         .or_else(|| class_hicon(h))
         .or_else(|| send_geticon(h, ICON_SMALL2))?;
-    icon_from_hicon(hi, px)
+    icon_from_hicon(hi, px).map(|s| crate::hooks::pack_frame_fallback(s, px))
 }
 
 /// The picture of an icon. `src` = WIC source; `bmp` = Direct2D bitmap, made again when `RT_GEN` changes.

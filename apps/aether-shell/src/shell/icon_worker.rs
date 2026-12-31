@@ -73,6 +73,8 @@ struct Done {
     whose: Whose,
     px: i32,
     found: Option<Found>,
+    /// From the icon pack in use: it is drawn as it is, without the frame around the others.
+    of_pack: bool,
 }
 
 static LINE: Mutex<Option<Sender<Job>>> = Mutex::new(None);
@@ -126,21 +128,26 @@ fn work(job: Job) -> Done {
     // Drop superseded taskbar reload jobs before touching disk/shell COM.
     if let Whose::App(_, _, _, gen) = &job.whose {
         if *gen != app_icon_gen() {
-            return Done { whose: job.whose, px: job.px, found: None };
+            return Done { whose: job.whose, px: job.px, found: None, of_pack: false };
         }
     }
-    let found = job.from.iter().find_map(|f| match f {
-        Place::Pack(keys) => keys.iter().filter(|k| !k.is_empty()).find_map(|k| from_pack(k, job.px)),
+    let found = job.from.iter().find_map(|f| Some((look_in(f, job.px)?, matches!(f, Place::Pack(_)))));
+    let of_pack = found.as_ref().is_some_and(|f| f.1);
+    Done { whose: job.whose, px: job.px, found: found.map(|f| f.0), of_pack }
+}
+
+fn look_in(place: &Place, px: i32) -> Option<Found> {
+    match place {
+        Place::Pack(keys) => keys.iter().filter(|k| !k.is_empty()).find_map(|k| from_pack(k, px)),
         Place::Ours(target, exe, name) => {
-            aether_shell_core::programs::apps::icon_exe_for_entry(target, exe, Some(name)).and_then(|p| from_exe(&p.to_string_lossy(), job.px))
+            aether_shell_core::programs::apps::icon_exe_for_entry(target, exe, Some(name)).and_then(|p| from_exe(&p.to_string_lossy(), px))
         }
-        Place::Exe(p) => from_exe(p, job.px),
+        Place::Exe(p) => from_exe(p, px),
         Place::Name(n) => {
             let exe = n.len() >= 4 && n.is_char_boundary(n.len() - 4) && n[n.len() - 4..].eq_ignore_ascii_case(".exe");
-            exe.then(|| from_exe(n, job.px)).flatten().or_else(|| from_name(n, job.px))
+            exe.then(|| from_exe(n, px)).flatten().or_else(|| from_name(n, px))
         }
-    });
-    Done { whose: job.whose, px: job.px, found }
+    }
 }
 
 fn from_pack(what: &str, px: i32) -> Option<Found> {
@@ -192,7 +199,7 @@ fn from_name(name: &str, px: i32) -> Option<Found> {
 
 /// On the thread of the shell: the finished picture, and the handle is given back.
 fn to_source(d: Done) -> Option<windows::Win32::Graphics::Imaging::IWICBitmapSource> {
-    match d.found? {
+    let src = match d.found? {
         Found::Icon(h) => {
             let h = HICON(h as *mut _);
             let out = icon_from_hicon(h, d.px);
@@ -201,7 +208,8 @@ fn to_source(d: Done) -> Option<windows::Win32::Graphics::Imaging::IWICBitmapSou
             out
         }
         Found::Pixels(w, h, px) => wic_from_pixels(w, h, &px),
-    }
+    }?;
+    Some(if d.of_pack { src } else { crate::features::look::icon_pack::frame_fallback(src, d.px) })
 }
 
 /// `WM_W12_ICON`: put queued icons where they belong and draw again (zero raw pointers in `LPARAM`).

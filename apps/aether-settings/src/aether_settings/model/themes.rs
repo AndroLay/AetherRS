@@ -198,8 +198,9 @@ pub fn theme_includes_part(th: &Theme, part_key: &str) -> bool {
     match part_key {
         "p_background" => th.picture.is_some() || th.values.iter().any(|(s, k, _)| part_of(s, k) == "p_background"),
         "p_desktop" => th.widgets.is_some() || th.values.iter().any(|(s, k, _)| part_of(s, k) == "p_desktop"),
-        "p_icons" => th.pack.is_some() || th.values.iter().any(|(s, k, _)| part_of(s, k) == "p_icons"),
-        "p_cursors" => th.pack.is_some() || th.values.iter().any(|(s, k, _)| part_of(s, k) == "p_cursors"),
+        // A whole look also takes away the icons, the frame and the pointers of the theme before it.
+        "p_icons" => th.whole || th.pack.is_some() || th.values.iter().any(|(s, k, _)| part_of(s, k) == "p_icons"),
+        "p_cursors" => th.whole || th.pack.is_some() || th.values.iter().any(|(s, k, _)| part_of(s, k) == "p_cursors"),
         _ => th.whole || th.values.iter().any(|(s, k, _)| part_of(s, k) == part_key),
     }
 }
@@ -1310,11 +1311,17 @@ pub(crate) fn put(store: &Store, th: &Theme, on: impl Fn(&str) -> bool) -> bool 
         // A notch that was taken from a theme is nobody's own; one that comes back is what it was.
         store.set("shell", aether_schema::notch_look::OWN, th.own.then_some("1"));
     }
+    // `pack` stands for icons and pointers together: whichever of the two is not to change gets a name of its own.
+    let filled = |key: &str| store.get("shell", key).filter(|v| !v.trim().is_empty());
+    let before = filled("pack");
+    let named = th.values.iter().any(|x| x.0 == "shell" && x.1 == "cursorpack");
     if on("p_icons") {
+        if !on("p_cursors") && before != th.pack && filled("cursorpack").is_none() {
+            store.set("shell", "cursorpack", Some(before.as_deref().unwrap_or("none")));
+        }
         store.set("shell", "pack", th.pack.as_deref());
-    }
-    if on("p_cursors") && th.pack.is_some() && !on("p_icons") {
-        store.set("shell", "cursorpack", th.pack.as_deref());
+    } else if on("p_cursors") && before != th.pack && !named && theme_includes_part(th, "p_cursors") {
+        store.set("shell", "cursorpack", Some(th.pack.as_deref().unwrap_or("none")));
     }
     if let Some(w) = th.widgets.as_ref().filter(|_| on("p_desktop")) {
         // How widgets are moved (the grid, the lock) is a habit and stays as it is.
