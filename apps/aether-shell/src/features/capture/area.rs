@@ -556,6 +556,7 @@ fn update_hover_window(p: (i32, i32)) {
 /// Visible top-level windows (topmost first) in client coordinates, using DWM's visible frame bounds.
 fn list_windows(vx: i32, vy: i32, vw: i32, vh: i32) -> Vec<RECT> {
     unsafe extern "system" fn cb(w: HWND, lp: LPARAM) -> BOOL {
+        // SAFETY: `lp` is the Vec of the caller, alive for the whole enumeration.
         let out = unsafe { &mut *(lp.0 as *mut Vec<RECT>) };
         unsafe {
             if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
@@ -596,6 +597,7 @@ fn list_windows(vx: i32, vy: i32, vw: i32, vh: i32) -> Vec<RECT> {
 
 fn list_monitors(vx: i32, vy: i32) -> Vec<RECT> {
     unsafe extern "system" fn cb(_m: HMONITOR, _dc: HDC, r: *mut RECT, lp: LPARAM) -> BOOL {
+        // SAFETY: `lp` is the Vec of the caller, alive for the whole enumeration.
         let out = unsafe { &mut *(lp.0 as *mut Vec<RECT>) };
         if !r.is_null() {
             out.push(unsafe { *r });

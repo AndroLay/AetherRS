@@ -246,6 +246,7 @@ pub fn run() -> windows::core::Result<i32> {
                 hang_stills(&mut stills, &wish);
             }
             if let Some(h) = player_window() {
+                // SAFETY: a message without pointers.
                 let _ = unsafe { PostMessageW(Some(h), M_SETTINGS.load(Relaxed), WPARAM(0), LPARAM(0)) };
             }
             NUDGE.store(true, Relaxed);

@@ -6,6 +6,8 @@
 //! `SGT`/`MYT`/`PHT` in SEA, `JST`/`KST` in East Asia, `EST`/`EDT`/`PST`/`PDT` in North America,
 //! `GMT`/`BST`/`CET`/`CEST` in Europe, `IST` in India, or clean `UTC±H` fallbacks).
 
+#![forbid(unsafe_code)]
+
 /// Display mode for the time-zone suffix next to a clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TzLabelMode {

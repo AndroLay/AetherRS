@@ -4,6 +4,8 @@
 //! on `x86_64-pc-windows-msvc`, stamps dynamic `CARGO_PKG_VERSION`, and caches compiled
 //! resource objects so incremental builds stay fast.
 
+#![forbid(unsafe_code)]
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -42,9 +42,11 @@ pub fn list_printers() -> Vec<String> {
     let mut out = Vec::new();
     let ptr = buf.as_ptr() as *const PrinterInfo4W;
     for i in 0..(returned as usize).min(16) {
+        // SAFETY: Windows wrote `returned` entries at the start of `buf`.
         let info = unsafe { &*ptr.add(i) };
         if !info.p_printer_name.is_null() {
             let mut len = 0usize;
+            // SAFETY: a wide text inside the same buffer.
             unsafe {
                 while len < 128 && *info.p_printer_name.add(len) != 0 {
                     len += 1;

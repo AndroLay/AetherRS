@@ -237,6 +237,7 @@ impl<H: AetherApp> WindowHost<H> {
                         let _ = unsafe { KillTimer(Some(hwnd), TIMER_ANIM) };
                     }
                 }
+                // SAFETY: no pointers; a window that is gone gives an error.
                 Effect::Capture(on) => unsafe {
                     if on {
                         SetCapture(hwnd);
@@ -259,6 +260,7 @@ impl<H: AetherApp> WindowHost<H> {
                     // SAFETY: window owned by UI thread.
                     let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
                 }
+                // SAFETY: no pointers; a window that is gone gives an error.
                 Effect::ToggleMaximize => unsafe {
                     let cmd = if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE };
                     let _ = ShowWindow(hwnd, cmd);
@@ -424,8 +426,10 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
     // SAFETY: `GWLP_USERDATA` holds our `Box<WindowHost<H>>` from creation until `WM_DESTROY`.
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowHost<H>;
     if ptr.is_null() {
+        // SAFETY: only passes the message on.
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
+    // SAFETY: the pointer was put there by `run` and is only taken away in WM_DESTROY; one thread.
     let host = unsafe { &mut *ptr };
     if let Heard::Changed(id) | Heard::Entered(id) = heard {
         let ev = if matches!(heard, Heard::Changed(_)) { UiEvent::FieldChanged(id) } else { UiEvent::FieldEntered(id) };
@@ -478,13 +482,16 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
             p.rgrc[0].left += fx;
             p.rgrc[0].right -= fx;
             p.rgrc[0].bottom -= fy;
+            // SAFETY: no pointers; a window that is gone gives an error.
             if unsafe { IsZoomed(hwnd) }.as_bool() {
                 p.rgrc[0].top += fy;
             }
             LRESULT(0)
         }
+        // SAFETY: only passes the message on.
         WM_NCACTIVATE => unsafe { DefWindowProcW(hwnd, msg, wp, LPARAM(-1)) },
         WM_NCHITTEST => {
+            // SAFETY: only passes the message on.
             let def = unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
             if def.0 != HTCLIENT as isize {
                 return def;
@@ -493,7 +500,9 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                 x: (lp.0 & 0xFFFF) as i16 as i32,
                 y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
             };
+            // SAFETY: the output is ours and lives for the call.
             let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+            // SAFETY: no pointers; a window that is gone gives an error.
             if !unsafe { IsZoomed(hwnd) }.as_bool() && pt.y < frame_xy(hwnd).1 {
                 return LRESULT(HTTOP as isize);
             }
@@ -516,6 +525,7 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
             let want = (wp.0 as u32 == HTMAXBUTTON).then_some(CaptionButton::Max);
             if host.caption_hot != want {
                 host.caption_hot = want;
+                // SAFETY: no pointers; a window that is gone gives an error.
                 let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
             }
             let mut tme = TRACKMOUSEEVENT {
@@ -524,12 +534,15 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                 hwndTrack: hwnd,
                 dwHoverTime: 0,
             };
+            // SAFETY: the output is ours and lives for the call.
             let _ = unsafe { TrackMouseEvent(&mut tme) };
+            // SAFETY: only passes the message on.
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_NCMOUSELEAVE => {
             if host.caption_hot == Some(CaptionButton::Max) {
                 host.caption_hot = None;
+                // SAFETY: no pointers; a window that is gone gives an error.
                 let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
             }
             LRESULT(0)
@@ -544,6 +557,7 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
             host.scale = new_dpi.max(96) as f32 / 96.0;
             // SAFETY: Win32 passes suggested DPI rect in `lp`.
             let suggested = unsafe { &*(lp.0 as *const RECT) };
+            // SAFETY: no pointers; a window that is gone gives an error.
             let _ = unsafe {
                 SetWindowPos(
                     hwnd,
@@ -584,9 +598,12 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
+            // SAFETY: inside WM_PAINT; ended below with the same structure.
             let _ = unsafe { BeginPaint(hwnd, &mut ps) };
+            // SAFETY: no pointers; a window that is gone gives an error.
             if !unsafe { IsIconic(hwnd) }.as_bool() && !host.surface.is_occluded() {
                 let mut rc = RECT::default();
+                // SAFETY: the output is ours and lives for the call.
                 let _ = unsafe { GetClientRect(hwnd, &mut rc) };
                 let w_px = (rc.right - rc.left).max(1) as u32;
                 let h_px = (rc.bottom - rc.top).max(1) as u32;
@@ -604,12 +621,14 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                         Ok(()) => host.surface.mark_first_paint_ok(),
                         Err(hr) if hr == D2DERR_RECREATE_TARGET => {
                             host.surface.drop_gpu_resources();
+                            // SAFETY: no pointers; a window that is gone gives an error.
                             let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
                         }
                         Err(_) => {}
                     }
                 }
             }
+            // SAFETY: inside WM_PAINT; ended below with the same structure.
             let _ = unsafe { EndPaint(hwnd, &ps) };
             let ctx = host.ctx(hwnd);
             aether_core::uia::present(hwnd, false, 0.0, host.scale, || host.app.spoken(&ctx));
@@ -623,6 +642,7 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                 CursorKind::ResizeH => IDC_SIZEWE,
                 CursorKind::ResizeV => IDC_SIZENS,
             };
+            // SAFETY: only a question to Windows.
             let _ = unsafe { SetCursor(LoadCursorW(None, idc).ok()) };
             LRESULT(1)
         }
@@ -641,6 +661,7 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                 hwndTrack: hwnd,
                 dwHoverTime: 0,
             };
+            // SAFETY: the output is ours and lives for the call.
             let _ = unsafe { TrackMouseEvent(&mut tme) };
             let (shift, ctrl) = modifiers();
             let ctx = host.ctx(hwnd);
@@ -713,6 +734,7 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                 x: (lp.0 & 0xFFFF) as i16 as i32,
                 y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
             };
+            // SAFETY: the output is ours and lives for the call.
             let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
             let (shift, ctrl) = modifiers();
             let ctx = host.ctx(hwnd);
@@ -764,6 +786,7 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_ONCE => {
+            // SAFETY: no pointers; a window that is gone gives an error.
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_ONCE) };
             host.tell(hwnd, UiEvent::Later);
             LRESULT(0)
@@ -772,12 +795,16 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
             if let Some(key) = &host.cfg.persist_key {
                 save_window(hwnd, key, None);
             }
+            // SAFETY: only passes the message on.
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_DESTROY => {
             if host.animating {
+                // SAFETY: no pointers; a window that is gone gives an error.
                 let _ = unsafe { KillTimer(Some(hwnd), TIMER_ANIM) };
             }
+            // SAFETY: the Box made by `run`; the window forgets it before it is freed, and gets no message after
+            // this one.
             unsafe {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 drop(Box::from_raw(ptr));
@@ -786,6 +813,7 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
             }
             LRESULT(0)
         }
+        // SAFETY: only passes the message on.
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
 }

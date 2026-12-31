@@ -50,6 +50,7 @@ fn com() {
 fn window_by_id(id: i64) -> Result<HWND, String> {
     unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> windows::core::BOOL {
         if aether_core::proc::is_task_window(h) {
+            // SAFETY: `lp` is the Vec of the caller, alive for the whole enumeration.
             unsafe { (*(lp.0 as *mut Vec<HWND>)).push(h) };
         }
         true.into()

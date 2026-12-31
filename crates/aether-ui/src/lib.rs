@@ -8,6 +8,7 @@
 //! - Unified `ThemeTokens` (from `aether-theme`), `ScrollArea` (3 modes, 0% idle CPU),
 //!   centralized `IconId` vector paths, `GlassMenu`, and 8-10 core widgets.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod caption;

@@ -209,6 +209,8 @@ pub(super) fn copy_bgra_to_clipboard(h: HWND, bgra: &[u8], w: u32, hh: u32) -> b
         return false;
     }
     let head = std::mem::size_of::<BITMAPINFOHEADER>();
+    // SAFETY: the block has `head + img_bytes` bytes, which is what is written; Windows owns it once
+    // SetClipboardData has worked.
     unsafe {
         let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, head + img_bytes) else { return false };
         let dst = GlobalLock(mem) as *mut u8;

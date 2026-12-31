@@ -146,6 +146,7 @@ fn usb_node_of_disk(num: u32) -> u32 {
             continue;
         }
         // DevicePath starts at byte 4 (after cbSize), a string with NUL inside the buffer.
+        // SAFETY: the buffer has 1 KB.
         let path = unsafe { (det_buf.as_ptr() as *const u16).add(2) };
         let h = unsafe {
             CreateFileW(

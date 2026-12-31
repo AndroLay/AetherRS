@@ -392,6 +392,7 @@ fn shell_type_name(path: &Path, is_dir: bool) -> String {
 }
 
 fn load_wic_preview(path: &Path, max_px: i32) -> Option<(HBITMAP, i32, i32, u32, u32)> {
+    // SAFETY: WIC objects of this thread; the bitmap has `stride * th` bytes.
     unsafe {
         let fac: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
         let wz = to_wide_z(&path.to_string_lossy());
@@ -460,6 +461,7 @@ fn load_wic_preview_bytes(data: &[u8], max_px: i32) -> Option<(HBITMAP, i32, i32
     if data.len() < 16 {
         return None;
     }
+    // SAFETY: WIC objects of this thread; the bitmap has `stride * th` bytes.
     unsafe {
         let fac: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
         let stream = fac.CreateStream().ok()?;

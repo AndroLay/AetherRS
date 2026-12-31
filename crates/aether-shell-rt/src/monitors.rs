@@ -30,6 +30,7 @@ unsafe extern "system" fn enum_mon_cb(
     _clip: *mut RECT,
     lparam: LPARAM,
 ) -> BOOL {
+    // SAFETY: `lparam` is the Vec of the caller, alive for the whole enumeration.
     let list = unsafe { &mut *(lparam.0 as *mut Vec<MonitorBox>) };
     let mut mi = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,

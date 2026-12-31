@@ -124,6 +124,7 @@ fn load_bt_authenticate_device_ex() -> Option<BtAuthenticateDeviceExFn> {
                         windows::core::s!("BluetoothAuthenticateDeviceEx"),
                     )
                 } {
+                    // SAFETY: the type is the documented one of this function.
                     return Some(unsafe {
                         std::mem::transmute::<unsafe extern "system" fn() -> isize, BtAuthenticateDeviceExFn>(p)
                     });

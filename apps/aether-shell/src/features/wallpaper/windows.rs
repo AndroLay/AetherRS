@@ -133,6 +133,7 @@ unsafe extern "system" fn layer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             } else {
                 HWND_BOTTOM
             };
+            // SAFETY: a WINDOWPOS that lives during WM_WINDOWPOSCHANGING and may be changed.
             unsafe {
                 (*p).hwndInsertAfter = anchor;
                 (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 & !SWP_NOZORDER.0);

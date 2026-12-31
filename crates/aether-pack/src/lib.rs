@@ -7,6 +7,7 @@
 //! - Bounded image dimensions (`<= 4096x4096 px`) verified from headers without full bitmap decode.
 //! - Optional SHA-256 verification against the GitHub catalog index.
 
+#![forbid(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod manifest;

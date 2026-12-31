@@ -101,14 +101,18 @@ fn ip_of(g: &GUID) -> String {
         if WIN32_ERROR(r) == ERROR_SUCCESS {
             let mut cur = aa;
             while !cur.is_null() {
+                // SAFETY: an entry of the list that Windows wrote into the buffer; the last one points to nothing.
                 let a = unsafe { &*cur };
                 if unsafe { pstr_eq_ci(a.AdapterName.0, &guid_name) } {
                     let mut u = a.FirstUnicastAddress;
                     while !u.is_null() {
+                        // SAFETY: an address in the same buffer; the last one points to nothing.
                         let ua = unsafe { &*u };
                         let sa = ua.Address.lpSockaddr;
+                        // SAFETY: every address begins with its family.
                         if !sa.is_null() && unsafe { (*sa).sa_family.0 } == AF_INET.0 {
                             let sin = sa.cast::<SOCKADDR_IN>();
+                            // SAFETY: the family says that it is a SOCKADDR_IN.
                             let b = unsafe {
                                 std::ptr::addr_of!((*sin).sin_addr).cast::<[u8; 4]>().read_unaligned()
                             };
@@ -213,6 +217,7 @@ pub(super) fn read(h: HANDLE, g: &GUID, r: &mut Found) {
     };
     if WIN32_ERROR(rc) == ERROR_SUCCESS && !data.is_null() {
         let ca = data.cast::<WLAN_CONNECTION_ATTRIBUTES>();
+        // SAFETY: Windows' own lists, with the number of entries they say; each is freed once.
         unsafe {
             if (*ca).isState.0 == wlan_interface_state_connected.0 {
                 let assoc = &(*ca).wlanAssociationAttributes;
@@ -265,6 +270,7 @@ pub(super) fn read(h: HANDLE, g: &GUID, r: &mut Found) {
         r.err = if e != ERROR_SUCCESS { e } else { ERROR_GEN_FAILURE };
         return;
     }
+    // SAFETY: Windows' own list, with the number of entries it says; it is freed once.
     unsafe {
         let n = (*al).dwNumberOfItems as usize;
         let items = std::slice::from_raw_parts(

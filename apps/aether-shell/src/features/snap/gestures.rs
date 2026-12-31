@@ -364,6 +364,7 @@ fn gest_read(hr: HRAWINPUT, buf: &mut Vec<u64>, devs: &mut Vec<GestDev>) {
         return;
     }
     let base = buf.as_ptr() as *const u8;
+    // SAFETY: the call wrote at least the head of a RAWINPUT (checked above).
     let (dw_type, sz, cnt, dev) = unsafe {
         let ri = buf.as_ptr() as *const RAWINPUT;
         (
@@ -386,6 +387,7 @@ fn gest_read(hr: HRAWINPUT, buf: &mut Vec<u64>, devs: &mut Vec<GestDev>) {
     for r in 0..cnt {
         let off = hdr as usize + (r as usize) * (sz as usize);
         // The report is copied, so that &rep (HidP_GetUsageValue) and &mut rep (HidP_GetUsages) don't clash.
+        // SAFETY: `cnt` reports of `sz` bytes lie in the buffer (checked above).
         let rep: Vec<u8> = unsafe { std::slice::from_raw_parts(base.add(off), sz as usize) }.to_vec();
         gest_report(&mut devs[idx], rep);
     }

@@ -21,6 +21,7 @@ pub fn get_dword(subkey: &str, name: &str) -> Option<u32> {
     let nm = to_wide_z(name);
     let mut v: u32 = 0;
     let mut cb: u32 = std::mem::size_of::<u32>() as u32;
+    // SAFETY: the names end with a zero, and the size given is the one of our own buffer.
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -43,6 +44,7 @@ pub fn get_dword(subkey: &str, name: &str) -> Option<u32> {
 pub fn set_dword(subkey: &str, name: &str, value: u32) -> bool {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
+    // SAFETY: the names end with a zero, and the size given is the one of our own data.
     let rc = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -63,6 +65,7 @@ pub fn get_string(subkey: &str, name: &str) -> Option<String> {
     // 1024 characters are enough for AetherRS's own settings.
     let mut buf = vec![0u16; 1024];
     let mut cb: u32 = (buf.len() * 2) as u32;
+    // SAFETY: the names end with a zero, and the size given is the one of our own buffer.
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -87,6 +90,7 @@ pub fn get_dword_lm(subkey: &str, name: &str) -> Option<u32> {
     let nm = to_wide_z(name);
     let mut v: u32 = 0;
     let mut cb: u32 = std::mem::size_of::<u32>() as u32;
+    // SAFETY: the names end with a zero, and the size given is the one of our own buffer.
     let rc = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
@@ -112,6 +116,7 @@ pub fn get_string_lm(subkey: &str, name: &str) -> Option<String> {
     // 1024 characters are enough for AetherRS's own settings.
     let mut buf = vec![0u16; 1024];
     let mut cb: u32 = (buf.len() * 2) as u32;
+    // SAFETY: the names end with a zero, and the size given is the one of our own buffer.
     let rc = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
@@ -143,6 +148,7 @@ pub fn set_string(subkey: &str, name: &str, value: &str) -> bool {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
     let data = to_wide_z(value);
+    // SAFETY: the names end with a zero, and the size given is the one of our own data.
     let rc = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -162,6 +168,7 @@ pub fn get_binary(subkey: &str, name: &str) -> Option<Vec<u8>> {
     let nm = to_wide_z(name);
     let mut buf = vec![0u8; 4096];
     let mut cb: u32 = buf.len() as u32;
+    // SAFETY: the names end with a zero, and the size given is the one of our own buffer.
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -184,6 +191,7 @@ pub fn get_binary(subkey: &str, name: &str) -> Option<Vec<u8>> {
 pub fn set_binary(subkey: &str, name: &str, data: &[u8]) -> bool {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
+    // SAFETY: the names end with a zero, and the size given is the one of our own data.
     let rc = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -202,11 +210,14 @@ pub fn delete_value(subkey: &str, name: &str) -> bool {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
     let mut key = HKEY::default();
+    // SAFETY: the names end with a zero; the key is ours.
     let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, pcw(&sub), Some(0), KEY_SET_VALUE, &mut key) };
     if rc != ERROR_SUCCESS {
         return true;
     }
+    // SAFETY: the names end with a zero; the key is ours.
     let rc2 = unsafe { RegDeleteValueW(key, pcw(&nm)) };
+    // SAFETY: ours, and closed once.
     unsafe {
         let _ = RegCloseKey(key);
     }

@@ -63,11 +63,14 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             // With a live wallpaper app the desktop stays strictly below desktop widgets and above Wallpaper Engine.
             match crate::features::wallpaper::stack::wallapps_desk_z(h) {
                 crate::features::wallpaper::stack::DeskZ::Allow => return unsafe { DefWindowProcW(h, m, wp, lp) },
+                // SAFETY: a WINDOWPOS that lives during WM_WINDOWPOSCHANGING and may be changed.
                 crate::features::wallpaper::stack::DeskZ::Keep => unsafe { (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 | SWP_NOZORDER.0) },
+                // SAFETY: a WINDOWPOS that lives during WM_WINDOWPOSCHANGING and may be changed.
                 crate::features::wallpaper::stack::DeskZ::After(above) => unsafe {
                     (*p).hwndInsertAfter = above;
                     (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 & !SWP_NOZORDER.0);
                 },
+                // SAFETY: a WINDOWPOS that lives during WM_WINDOWPOSCHANGING and may be changed.
                 crate::features::wallpaper::stack::DeskZ::Bottom => unsafe {
                     (*p).hwndInsertAfter = HWND_BOTTOM;
                     (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 & !SWP_NOZORDER.0);

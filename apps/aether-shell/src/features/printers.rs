@@ -211,6 +211,7 @@ pub fn on_device_change(ev: u32, lp: LPARAM) {
     let is_arrival = ev == DBT_DEVICEARRIVAL || ev == DBT_DEVNODES_CHANGED;
     if ev == DBT_DEVICEARRIVAL && lp.0 != 0 {
         // Skip plain storage volumes (already handled by `usb.rs`).
+        // SAFETY: every DBT_DEVICEARRIVAL carries a structure that begins with this head.
         let devtype = unsafe { (*(lp.0 as usize as *const DEV_BROADCAST_HDR)).dbch_devicetype };
         if devtype.0 == DBT_DEVTYP_VOLUME.0 {
             return;

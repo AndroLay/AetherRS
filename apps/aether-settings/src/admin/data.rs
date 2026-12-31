@@ -88,6 +88,7 @@ pub fn list_services() -> Vec<ServiceRow> {
     if !ok {
         return Vec::new();
     }
+    // SAFETY: Windows wrote `count` entries at the start of `buf`; the texts they point to lie behind them.
     let items = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const ENUM_SERVICE_STATUS_PROCESSW, count as usize) };
     let mut out = Vec::with_capacity(items.len());
     for it in items {
@@ -117,6 +118,7 @@ fn pwstr_to_string(p: PWSTR) -> String {
     if p.0.is_null() {
         return String::new();
     }
+    // SAFETY: Windows' texts have a zero at their end.
     unsafe {
         let mut n = 0usize;
         while *p.0.add(n) != 0 {
@@ -190,8 +192,10 @@ pub fn list_events(channel: &str, max_items: usize) -> Vec<EventRow> {
         }
         let mut off = 0usize;
         while off + std::mem::size_of::<EventLogRecord>() <= read as usize && out.len() < max_items {
+            // SAFETY: the record's head lies inside what was read (checked above), and records begin at multiples of
+            // four.
             let rec = unsafe { &*(buf.as_ptr().add(off) as *const EventLogRecord) };
-            if rec.length == 0 || off + rec.length as usize > read as usize {
+            if (rec.length as usize) < std::mem::size_of::<EventLogRecord>() || off + rec.length as usize > read as usize {
                 break;
             }
             let level = match rec.event_type {

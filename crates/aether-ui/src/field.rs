@@ -262,6 +262,7 @@ pub(crate) fn hear(msg: u32, wp: WPARAM, lp: LPARAM) -> Heard {
 
 /// Tab, Enter and Escape belong to the window, and so does Ctrl with a letter that the box does not know.
 unsafe extern "system" fn keys(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, lines: usize) -> LRESULT {
+    // SAFETY: only a question to Windows.
     let ctrl = || unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) } < 0;
     match m {
         WM_KEYDOWN | WM_CHAR => {

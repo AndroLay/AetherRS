@@ -15,6 +15,8 @@
 //! layout locking, layout presets, and per-widget visual customization (surface, opacity,
 //! corner style, scale, and custom accent override).
 
+#![forbid(unsafe_code)]
+
 use std::io::Write;
 
 pub mod anchor;

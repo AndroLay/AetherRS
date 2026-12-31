@@ -44,6 +44,7 @@ pub fn pick_folder(title: &str, start: &str) -> Option<String> {
         FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
         SIGDN_FILESYSPATH,
     };
+    // SAFETY: the caller has COM running on this thread.
     let dlg = unsafe { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }.ok()?;
     let title_w: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
     // SAFETY: title_w outlives SetTitle; the result string is freed with CoTaskMemFree.
@@ -85,4 +86,3 @@ pub fn save_file_dialog(owner: HWND, default_name: &str) -> Option<std::path::Pa
         s.map(Into::into)
     }
 }
-

@@ -1180,6 +1180,7 @@ pub(crate) fn crumbs_refresh(w: &mut FmWin) {
         if !unsafe { ILRemoveLastID(Some(p)) }.as_bool() {
             break;
         }
+        // SAFETY: every id list has at least a length.
         if unsafe { (*p).mkid.cb } == 0 {
             break;
         }

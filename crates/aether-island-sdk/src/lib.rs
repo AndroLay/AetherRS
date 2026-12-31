@@ -9,6 +9,8 @@
 //! JSON envelopes so any language (Rust, Python, Node, Go, PowerShell) can publish live activities
 //! with zero background polling.
 
+#![forbid(unsafe_code)]
+
 use std::collections::VecDeque;
 
 /// Local Windows Named Pipe endpoint listened to by Aether Island.

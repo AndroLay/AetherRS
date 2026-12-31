@@ -119,6 +119,7 @@ pub(crate) fn spawn_window_with_tab(
     sx: i32,
     sy: i32,
 ) -> Option<HWND> {
+    // SAFETY: the App is a Box that the window gets, and frees in WM_NCDESTROY.
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let class = wide(CLASS);

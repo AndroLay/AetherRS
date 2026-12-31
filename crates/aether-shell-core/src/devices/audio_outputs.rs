@@ -53,6 +53,7 @@ pub fn outputs() -> Vec<(String, String, u16, bool)> {
 }
 
 pub fn set_default_audio_output(device_id: &str) -> bool {
+    // SAFETY: the interface has no public header; the order of its functions is the one of every Windows since 7.
     unsafe {
         let Ok(unk): windows::core::Result<windows::core::IUnknown> =
             CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)
@@ -79,6 +80,7 @@ pub fn dev_friendly_name(dev: &IMMDevice) -> String {
     };
     let mut out = String::new();
     if let Ok(mut v) = unsafe { ps.GetValue(&PKEY_Device_FriendlyName) } {
+        // SAFETY: the type says that it is a wide text, and it is freed once, after reading.
         unsafe {
             let p = v.Anonymous.Anonymous.Anonymous.pwszVal.0;
             if v.Anonymous.Anonymous.vt.0 == VT_LPWSTR.0 && !p.is_null() {

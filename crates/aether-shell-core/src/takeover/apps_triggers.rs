@@ -494,6 +494,7 @@ pub fn run_taskmgr_ifeo_admin(args: &[String]) -> i32 {
             if rc != ERROR_SUCCESS {
                 return 1;
             }
+            // SAFETY: the same memory, seen as bytes.
             let bytes = unsafe { std::slice::from_raw_parts(cmd_w.as_ptr() as *const u8, cmd_w.len() * 2) };
             let ok = unsafe { RegSetValueExW(hk, pcw(&val_w), Some(0), REG_SZ, Some(bytes)) } == ERROR_SUCCESS;
             let _ = unsafe { RegCloseKey(hk) };

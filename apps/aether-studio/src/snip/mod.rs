@@ -209,6 +209,7 @@ fn take_cotask_pwstr(p: PWSTR) -> String {
     if p.0.is_null() {
         return String::new();
     }
+    // SAFETY: Windows gives a text with a zero at its end; it is freed once.
     unsafe {
         let mut n = 0usize;
         while *p.0.add(n) != 0 {
@@ -236,6 +237,7 @@ fn load_image_wic(path: &Path) -> Option<ImageBuf> {
     }
     .ok()?;
     let mut px = vec![0u32; (w * h) as usize];
+    // SAFETY: the same memory, seen as bytes.
     let bytes = unsafe { std::slice::from_raw_parts_mut(px.as_mut_ptr() as *mut u8, px.len() * 4) };
     unsafe { conv.CopyPixels(std::ptr::null(), w * 4, bytes) }.ok()?;
     Some(ImageBuf { w: w as i32, h: h as i32, px })
@@ -269,6 +271,7 @@ fn save_png_wic(path: &Path, img: &ImageBuf) -> bool {
     if unsafe { frame.SetPixelFormat(&mut fmt) }.is_err() {
         return false;
     }
+    // SAFETY: the same memory, seen as bytes.
     let raw = unsafe { std::slice::from_raw_parts(img.px.as_ptr() as *const u8, img.px.len() * 4) };
     if unsafe { frame.WritePixels(img.h as u32, (img.w * 4) as u32, raw) }.is_err() {
         return false;
@@ -281,6 +284,8 @@ fn copy_image_to_clipboard(hwnd: HWND, img: &ImageBuf) -> bool {
     let hdr_sz = std::mem::size_of::<BITMAPINFOHEADER>();
     let px_bytes = img.px.len() * 4;
     let total = hdr_sz + px_bytes;
+    // SAFETY: the block has `total` bytes, which is what is written; Windows owns it once SetClipboardData has
+    // worked.
     unsafe {
         if OpenClipboard(Some(hwnd)).is_err() {
             return false;

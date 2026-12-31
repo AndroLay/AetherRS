@@ -73,6 +73,7 @@ unsafe extern "system" fn run_dlg_thread(_arg: *mut c_void) -> u32 {
     let mut launched = false;
     if let Ok(sh) = unsafe { windows::Win32::System::LibraryLoader::LoadLibraryW(w!("shell32.dll")) } {
         if let Some(f) = unsafe { GetProcAddress(sh, PCSTR(61usize as *const u8)) } {
+            // SAFETY: function 61 of shell32, RunFileDlg, with the same type since Windows 95.
             let run: RunFileDlg = unsafe { std::mem::transmute(f) };
             // A hidden owner in the foreground, so that the Run dialog always appears in front and takes the typing.
             let owner = unsafe {

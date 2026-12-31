@@ -1,6 +1,7 @@
 //! On-device text recognition backed by Windows' built-in WinRT `OcrEngine`.
 //! Zero network access; everything stays strictly local.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use windows::core::HSTRING;

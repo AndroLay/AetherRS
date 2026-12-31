@@ -92,6 +92,8 @@ pub fn reg_class(name: PCWSTR, proc_: WNDPROC, style: WNDCLASS_STYLES, cursor: b
 pub fn sync_popup_menu_theme(dark: bool) {
     type SetPreferredAppModeFn = unsafe extern "system" fn(i32) -> i32;
     type FlushMenuThemesFn = unsafe extern "system" fn();
+    // SAFETY: functions 135 (SetPreferredAppMode; before 1903 it took a BOOL, which is passed alike) and 136
+    // (FlushMenuThemes) of uxtheme.
     unsafe {
         let Ok(hmod) = LoadLibraryW(w!("uxtheme.dll")) else {
             return;

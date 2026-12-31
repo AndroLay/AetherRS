@@ -284,6 +284,7 @@ fn encode_windows_slideshow_folder(folder: &str) -> Option<String> {
         unsafe { ILFree(Some(pidl as *const _)) };
         return None;
     }
+    // SAFETY: an id list that ILGetSize measured.
     let slice = unsafe { std::slice::from_raw_parts(pidl as *const u8, size) };
     let mut raw = Vec::with_capacity(2 + size);
     raw.extend_from_slice(&(size as u16).to_le_bytes());

@@ -21,6 +21,7 @@ pub fn w12_lazy_load(slot: &Cell<HMODULE>, dll: &str) -> Option<HMODULE> {
         return Some(m);
     }
     let w = to_wide_z(dll);
+    // SAFETY: the name ends with a zero.
     let m = unsafe { LoadLibraryExW(pcw(&w), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?;
     slot.set(m);
     Some(m)
@@ -31,6 +32,7 @@ pub fn w12_lazy_proc(slot: &Cell<HMODULE>, dll: &str, name: &str) -> FARPROC {
     let m = w12_lazy_load(slot, dll)?;
     let mut n = name.as_bytes().to_vec();
     n.push(0);
+    // SAFETY: the name ends with a zero.
     unsafe { GetProcAddress(m, PCSTR(n.as_ptr())) }
 }
 

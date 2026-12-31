@@ -548,6 +548,7 @@ pub fn list_jobs(printer_name: &str) -> Vec<PrintJob> {
     let ptr = buf.as_ptr() as *const JobInfo2W;
     let mut out = Vec::with_capacity(returned as usize);
     for i in 0..(returned as usize).min(64) {
+        // SAFETY: Windows wrote `returned` entries at the start of `buf`.
         let j = unsafe { &*ptr.add(i) };
         let doc = unsafe { ptr_wide(j.p_document) };
         let user = unsafe { ptr_wide(j.p_user_name) };

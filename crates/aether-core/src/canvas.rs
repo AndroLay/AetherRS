@@ -256,6 +256,7 @@ impl Canvas {
             *slot.borrow_mut() = None;
         });
         crate::glyphs::release();
+        // SAFETY: only asks Windows to tidy the heap of this program.
         unsafe {
             if let Ok(heap) = windows::Win32::System::Memory::GetProcessHeap() {
                 let _ = windows::Win32::System::Memory::HeapCompact(
@@ -699,6 +700,7 @@ impl Canvas {
             return;
         }
         // Fallback: DrawIconEx if icon has an unusual format without readable DIBs.
+        // SAFETY: the canvas has its picture selected while it lives.
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DrawIconEx(
                 self.dc,
@@ -717,12 +719,14 @@ impl Canvas {
     fn icon_crisp(&self, h: windows::Win32::UI::WindowsAndMessaging::HICON, ix: i32, iy: i32, dst_s: i32) -> bool {
         use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
         let mut ii = ICONINFO::default();
+        // SAFETY: the output is ours; its two bitmaps are deleted below.
         if unsafe { GetIconInfo(h, &mut ii) }.is_err() {
             return false;
         }
         let color_bmp = ii.hbmColor;
         let mask_bmp = ii.hbmMask;
         let mut ok = false;
+        // SAFETY: the bitmap is ours, and each buffer is as long as the call was told.
         unsafe {
             if !color_bmp.0.is_null() {
                 let mut bm = BITMAP::default();
@@ -815,6 +819,7 @@ impl Canvas {
         let sy_scale = sh as f32 / dh as f32;
         let downscale = sx_scale > 1.25 || sy_scale > 1.25;
 
+        // SAFETY: `s` and `d` are pixels of two pictures with known sizes, and x0..x1, y0..y1 lie inside both.
         unsafe {
             for yy in y0..y1 {
                 let drow = (yy * self.w) as usize;

@@ -25,6 +25,7 @@ pub struct Found {
 }
 
 pub fn fixed_drive_letters() -> Vec<char> {
+    // SAFETY: only a question to Windows.
     let mask = unsafe { GetLogicalDrives() };
     let mut out = Vec::new();
     for i in 0..26u32 {
@@ -32,6 +33,7 @@ pub fn fixed_drive_letters() -> Vec<char> {
             let letter = (b'A' + i as u8) as char;
             let root = to_wide_z(&format!("{letter}:\\"));
             // DRIVE_FIXED = 3
+            // SAFETY: only a question to Windows.
             if unsafe { GetDriveTypeW(pcw(&root)) } == 3 {
                 out.push(letter);
             }

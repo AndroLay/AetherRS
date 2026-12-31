@@ -1,6 +1,8 @@
 //! Thin RAII WinHttp client (HTTPS, ETag `If-None-Match`, bounded body ceiling, zero extra crates).
 //! Kept in its own crate outside Layer 0 `aether-core` so offline utilities never link `winhttp.dll`.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::ffi::c_void;
 
 use aether_core::wide::{pcw, to_wide_z};

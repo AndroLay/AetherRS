@@ -682,6 +682,7 @@ fn user_idle() -> bool {
     if !unsafe { GetLastInputInfo(&mut li) }.as_bool() {
         return false;
     }
+    // SAFETY: only a question to Windows.
     let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
     now.wrapping_sub(li.dwTime) >= 60_000
 }

@@ -296,6 +296,7 @@ pub fn tr16(s: &[u16]) -> Cow<'_, [u16]> {
 /// # Safety
 /// `p` is null or points to text that ends with a NUL.
 unsafe fn read(p: PCWSTR) -> Option<String> {
+    // SAFETY: the caller gives a text with a zero at its end, or a number where Windows allows one.
     (!p.is_null()).then(|| unsafe { p.to_string() }.ok()).flatten()
 }
 
@@ -309,6 +310,7 @@ pub unsafe fn AppendMenuW<P: Param<PCWSTR>>(menu: HMENU, flags: MENU_ITEM_FLAGS,
     let held = unsafe { text.param() };
     let text = held.abi();
     if VERSION.load(Ordering::Relaxed) != 0 && !flags.contains(MF_OWNERDRAW) && !flags.contains(MF_SEPARATOR) && !flags.contains(MF_BITMAP) {
+        // SAFETY: the caller gives a text with a zero at its end, or a number where Windows allows one.
         if let Some(s) = unsafe { read(text) } {
             let (name, key) = s.split_once('\t').map_or((s.as_str(), None), |(a, b)| (a, Some(b)));
             // "&Save": the marked letter belongs to the English word.
@@ -316,10 +318,12 @@ pub unsafe fn AppendMenuW<P: Param<PCWSTR>>(menu: HMENU, flags: MENU_ITEM_FLAGS,
             if let Cow::Owned(t) = tr(&plain) {
                 let t = key.map_or(t.clone(), |k| format!("{t}\t{k}"));
                 let w = crate::wide::to_wide_z(&t);
+                // SAFETY: the caller gives a text with a zero at its end, or a number where Windows allows one.
                 return unsafe { menus::AppendMenuW(menu, flags, id, PCWSTR(w.as_ptr())) };
             }
         }
     }
+    // SAFETY: the caller gives a text with a zero at its end, or a number where Windows allows one.
     unsafe { menus::AppendMenuW(menu, flags, id, text) }
 }
 
@@ -329,9 +333,11 @@ pub unsafe fn AppendMenuW<P: Param<PCWSTR>>(menu: HMENU, flags: MENU_ITEM_FLAGS,
 /// As for the Windows function.
 #[allow(non_snake_case)]
 pub unsafe fn MessageBoxW(owner: Option<HWND>, text: PCWSTR, title: PCWSTR, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
+    // SAFETY: the caller gives a text with a zero at its end, or a number where Windows allows one.
     let go = |p: PCWSTR| unsafe { read(p) }.map(|s| crate::wide::to_wide_z(&tr(&s)));
     let (a, b) = (go(text), go(title));
     let at = |w: &Option<Vec<u16>>| w.as_ref().map_or(PCWSTR::null(), |w| PCWSTR(w.as_ptr()));
+    // SAFETY: the caller gives a text with a zero at its end, or a number where Windows allows one.
     unsafe { menus::MessageBoxW(owner, at(&a), at(&b), style) }
 }
 

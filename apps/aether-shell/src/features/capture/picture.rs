@@ -47,6 +47,7 @@ pub(super) fn sa_capture(bmp: HBITMAP, vx: i32, vy: i32, vw: i32, vh: i32) -> bo
 
 /// Fill `dst` with `src` at 55% brightness, alpha 255. Both are `n` bytes.
 pub(super) fn sa_dim(src: *const u8, dst: *mut u8, n: usize) {
+    // SAFETY: the caller gives two pictures of at least `n` bytes that don't overlap.
     let s = unsafe { std::slice::from_raw_parts(src, n) };
     let d = unsafe { std::slice::from_raw_parts_mut(dst, n) };
     for (dp, sp) in d.chunks_exact_mut(4).zip(s.chunks_exact(4)) {

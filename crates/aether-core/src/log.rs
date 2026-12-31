@@ -22,6 +22,7 @@ pub fn boot_log_path() -> PathBuf {
 
 /// Local time as "YYYY-MM-DD HH:MM:SS".
 pub fn timestamp() -> String {
+    // SAFETY: only a question to Windows.
     let st = unsafe { GetLocalTime() };
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",

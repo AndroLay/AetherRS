@@ -300,10 +300,12 @@ pub fn broadcast_settings_changed() {
 pub fn load_app_icons() -> (HICON, HICON) {
     use windows::core::PCWSTR;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    // SAFETY: only a question to Windows.
     let Ok(inst) = (unsafe { GetModuleHandleW(PCWSTR::null()) }) else {
         return (HICON::default(), HICON::default());
     };
     let load = |cx_metric, cy_metric| -> HICON {
+        // SAFETY: only questions to Windows; 1 is the number of our icon.
         unsafe {
             let cx = GetSystemMetrics(cx_metric);
             let cy = GetSystemMetrics(cy_metric);
@@ -392,6 +394,7 @@ pub fn adaptive_accent(dark: bool) -> (u8, u8, u8) {
     // 2. Windows Explorer AccentPalette (exact system accent shade for dark/light mode).
     let mut buf = [0u8; 32];
     let mut n = buf.len() as u32;
+    // SAFETY: the names end with a zero, and the size given is the one of our own buffer.
     let ok = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -412,6 +415,7 @@ pub fn adaptive_accent(dark: bool) -> (u8, u8, u8) {
     // 3. DWM Colorization fallback.
     let mut c = 0u32;
     let mut opaque = BOOL(0);
+    // SAFETY: the output is ours and lives for the call.
     if unsafe { DwmGetColorizationColor(&mut c, &mut opaque) }.is_ok() && c != 0 {
         return harmonize_accent((c >> 16) as u8, (c >> 8) as u8, c as u8, dark);
     }
@@ -454,8 +458,10 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
                     PROMPT.with(|c| {
                         if let Some(st) = c.borrow_mut().as_mut() {
                             if id == ID_OK && !st.edit.0.is_null() {
+                                // SAFETY: no pointers; a window that is gone gives an error.
                                 let len = unsafe { GetWindowTextLengthW(st.edit) }.max(0) as usize;
                                 let mut buf = vec![0u16; len + 1];
+                                // SAFETY: the output is ours and lives for the call.
                                 let got = unsafe { GetWindowTextW(st.edit, &mut buf) } as usize;
                                 st.value = String::from_utf16_lossy(&buf[..got.min(len)]);
                                 st.accepted = true;
@@ -463,6 +469,7 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
                             st.done = true;
                         }
                     });
+                    // SAFETY: no pointers; a window that is gone gives an error.
                     let _ = unsafe { DestroyWindow(h) };
                     return LRESULT(0);
                 }
@@ -473,31 +480,37 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
                         st.done = true;
                     }
                 });
+                // SAFETY: no pointers; a window that is gone gives an error.
                 let _ = unsafe { DestroyWindow(h) };
                 return LRESULT(0);
             }
             _ => {}
         }
+        // SAFETY: only passes the message on.
         unsafe { DefWindowProcW(h, msg, wp, lp) }
     }
 
     let cls = to_wide_z("AetherNativePromptDlg");
+    // SAFETY: only a question to Windows.
     let hi = unsafe { GetModuleHandleW(None).unwrap_or_default() };
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
         lpfnWndProc: Some(prompt_proc),
         hInstance: hi.into(),
+        // SAFETY: only a question to Windows.
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
         hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as *mut _),
         lpszClassName: pcw(&cls),
         ..Default::default()
     };
+    // SAFETY: the names end with a zero and live for the call.
     unsafe {
         let _ = RegisterClassExW(&wc);
     }
 
     let mut orc = RECT::default();
     let (dw, dh) = (440i32, 168i32);
+    // SAFETY: the output is ours and lives for the call.
     let (dx, dy) = if unsafe { GetWindowRect(owner, &mut orc) }.is_ok() {
         (orc.left + (orc.right - orc.left - dw) / 2, orc.top + (orc.bottom - orc.top - dh) / 2)
     } else {
@@ -505,6 +518,7 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
     };
 
     let title_w = to_wide_z(title);
+    // SAFETY: the names end with a zero and live for the call.
     let dlg = unsafe {
         CreateWindowExW(
             WS_EX_DLGMODALFRAME,
@@ -524,6 +538,7 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
     .ok()?;
 
     apply_frame(dlg, want_dark(), false);
+    // SAFETY: only a question to Windows.
     let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
 
     let lbl_w = to_wide_z(label);
@@ -534,6 +549,7 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
     let ok_w = to_wide_z("OK");
     let cancel_w = to_wide_z("Cancel");
 
+    // SAFETY: the names end with a zero and live for the call.
     let edit = unsafe {
         let lbl = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -615,6 +631,7 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
         });
     });
 
+    // SAFETY: no pointers; a window that is gone gives an error.
     unsafe {
         let _ = EnableWindow(owner, false);
         let _ = SetFocus(Some(edit));
@@ -626,29 +643,34 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
         if done {
             break;
         }
+        // SAFETY: the output is ours and lives for the call.
         let r = unsafe { GetMessageW(&mut msg, None, 0, 0) };
         if r.0 <= 0 {
             break;
         }
         if msg.message == WM_KEYDOWN {
             if msg.wParam.0 == VK_RETURN.0 as usize {
+                // SAFETY: a message without pointers.
                 unsafe {
                     let _ = PostMessageW(Some(dlg), WM_COMMAND, WPARAM(ID_OK), LPARAM(0));
                 }
                 continue;
             } else if msg.wParam.0 == VK_ESCAPE.0 as usize {
+                // SAFETY: a message without pointers.
                 unsafe {
                     let _ = PostMessageW(Some(dlg), WM_COMMAND, WPARAM(ID_CANCEL), LPARAM(0));
                 }
                 continue;
             }
         }
+        // SAFETY: the message that was just taken.
         unsafe {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
     }
 
+    // SAFETY: no pointers; a window that is gone gives an error.
     unsafe {
         let _ = EnableWindow(owner, true);
         let _ = SetForegroundWindow(owner);

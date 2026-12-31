@@ -409,6 +409,7 @@ fn sync_win11_vdesk_name(idx: usize, name: &str) {
         RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
         HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
     };
+    // SAFETY: every buffer is as long as the call was told; the keys are closed once.
     unsafe {
         let mut root = HKEY::default();
         let sub = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops");

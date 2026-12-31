@@ -49,6 +49,7 @@ pub fn start_power_do(what: i32) {
         if let Ok(pp) = unsafe { LoadLibraryW(w!("powrprof.dll")) } {
             let proc = unsafe { GetProcAddress(pp, windows::core::PCSTR(b"SetSuspendState\0".as_ptr())) };
             if let Some(p) = proc {
+                // SAFETY: the documented type of SetSuspendState.
                 let f: PfnSuspend = unsafe { std::mem::transmute(p) };
                 unsafe { f(0, 0, 0) };
             }

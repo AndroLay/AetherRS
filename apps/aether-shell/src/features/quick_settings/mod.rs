@@ -164,6 +164,7 @@ fn output_name() -> String {
     };
     let mut name = String::new();
     if let Ok(mut v) = unsafe { ps.GetValue(&PKEY_Device_FriendlyName) } {
+        // SAFETY: the type says that it is a wide text, and it is freed once, after reading.
         unsafe {
             let p = v.Anonymous.Anonymous.Anonymous.pwszVal.0;
             if v.Anonymous.Anonymous.vt.0 == VT_LPWSTR.0 && !p.is_null() {

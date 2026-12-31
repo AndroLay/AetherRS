@@ -3,6 +3,8 @@
 //! Designed to replace duplicated hand-rolled JSON scanning across Store, Settings, CLI,
 //! Weather, Lyrics, and OAuth without adding `serde`/`serde_json` to `Cargo.lock`.
 
+#![forbid(unsafe_code)]
+
 use std::fmt::Write as _;
 
 #[derive(Clone, Debug, PartialEq)]

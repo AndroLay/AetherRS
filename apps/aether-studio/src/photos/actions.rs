@@ -105,6 +105,7 @@ pub fn confirm_delete(h: HWND, name: &str) -> bool {
     let mut never = BOOL(0);
     // SAFETY: dynamically resolve TaskDialogIndirect (ComCtl32 v6) so unmanifested test runners also load cleanly.
     type TaskDialogIndirectFn = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut BOOL) -> windows::core::HRESULT;
+    // SAFETY: the documented type of TaskDialogIndirect; everything it is given lives for the call.
     let ok = unsafe {
         let hmod = windows::Win32::System::LibraryLoader::LoadLibraryW(w!("comctl32.dll")).ok();
         let f: Option<TaskDialogIndirectFn> = hmod

@@ -403,6 +403,7 @@ pub fn close_gracefully(app: &AppUpdate) -> bool {
         return true;
     }
     unsafe extern "system" fn close_matching(h: HWND, lp: LPARAM) -> BOOL {
+        // SAFETY: `lp` is the Vec of the caller, alive for the whole enumeration.
         let targets = unsafe { &*(lp.0 as *const Vec<u32>) };
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };

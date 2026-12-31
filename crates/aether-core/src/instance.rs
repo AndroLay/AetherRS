@@ -15,7 +15,9 @@ impl SingleInstance {
         let w = to_wide_z(name);
         // SAFETY: `w` is a valid NUL-terminated UTF-16 string.
         let h = unsafe { CreateMutexW(None, false, pcw(&w)) }.ok()?;
+        // SAFETY: only a number of this thread.
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            // SAFETY: ours, and closed once.
             let _ = unsafe { CloseHandle(h) };
             return None;
         }

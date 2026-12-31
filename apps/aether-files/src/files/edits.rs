@@ -65,6 +65,7 @@ pub(crate) fn enable_path_autocomplete(edit: HWND) {
     const SHACF_FILESYSTEM: u32 = 0x0000_0001;
     const SHACF_AUTOSUGGEST_FORCE_ON: u32 = 0x1000_0000;
     const SHACF_AUTOAPPEND_FORCE_ON: u32 = 0x4000_0000;
+    // SAFETY: the documented type of SHAutoComplete.
     unsafe {
         let Ok(dll) = LoadLibraryW(w!("shlwapi.dll")) else { return };
         if let Some(p) = GetProcAddress(dll, PCSTR(b"SHAutoComplete\0".as_ptr())) {

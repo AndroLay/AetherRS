@@ -39,6 +39,7 @@ fn api() -> Option<Api> {
         unsafe fn get<T: Copy>(m: HMODULE, name: PCSTR) -> Option<T> {
             let p = unsafe { GetProcAddress(m, name) }?;
             debug_assert_eq!(std::mem::size_of::<T>(), std::mem::size_of_val(&p));
+            // SAFETY: callers name the documented type of the function, and it is as large as a pointer.
             Some(unsafe { std::mem::transmute_copy::<_, T>(&p) })
         }
         Some(Api {

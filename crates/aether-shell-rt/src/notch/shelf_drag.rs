@@ -109,6 +109,7 @@ pub(super) fn nt_alloc_hdrop(paths: &[String]) -> Option<HGLOBAL> {
         let _ = unsafe { GlobalFree(Some(g)) };
         return None;
     }
+    // SAFETY: the block has room for the head and all names.
     unsafe {
         let df = ptr as *mut DROPFILES;
         (*df).pFiles = hdr_bytes as u32;

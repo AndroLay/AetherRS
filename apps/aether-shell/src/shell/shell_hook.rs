@@ -52,6 +52,7 @@ pub(super) fn shell_hook_msg(wp: WPARAM, lp: LPARAM) -> LRESULT {
         let hwnd = unsafe { (*info).hwnd };
         return match min_rect_for(hwnd) {
             Some(rc) => {
+                // SAFETY: as above.
                 unsafe { (*info).rc = rc };
                 LRESULT(1)
             }

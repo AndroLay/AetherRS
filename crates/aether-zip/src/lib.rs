@@ -4,6 +4,8 @@
 //! result is as small as from one piece, and any ZIP program can open it. Reading and writing keep only a few pieces in
 //! memory, however large the files are.
 
+#![forbid(unsafe_code)]
+
 mod read;
 mod write;
 

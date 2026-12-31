@@ -81,13 +81,16 @@ pub fn scale_ms(base_ms: f32) -> f32 {
 
 /// Returns the ideal animation timer interval in milliseconds matching the current monitor refresh rate.
 pub fn frame_ms() -> u32 {
+    // SAFETY: only a question to Windows.
     let now = unsafe { GetTickCount64() };
     let last = CACHED_AT.load(Ordering::Relaxed);
     if last != 0 && now.saturating_sub(last) < 5_000 {
         return CACHED_MS.load(Ordering::Relaxed);
     }
+    // SAFETY: plain numbers, for which zeros are valid.
     let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
     dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    // SAFETY: the output is ours and lives for the call.
     let hz = if unsafe { EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut dm).as_bool() }
         && dm.dmDisplayFrequency >= 30
         && dm.dmDisplayFrequency <= 1000
@@ -108,6 +111,7 @@ pub fn boost_begin() {
         return;
     }
     if BOOST_REF.fetch_add(1, Ordering::AcqRel) == 0 {
+        // SAFETY: given back by `timeEndPeriod` when this goes.
         unsafe {
             timeBeginPeriod(1);
         }
@@ -126,6 +130,7 @@ pub fn boost_end() {
             .is_ok()
         {
             if cur == 1 {
+                // SAFETY: belongs to the `timeBeginPeriod` when this was made.
                 unsafe {
                     timeEndPeriod(1);
                 }
@@ -391,5 +396,6 @@ unsafe extern "system" fn frame_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
         }
         return windows::Win32::Foundation::LRESULT(0);
     }
+    // SAFETY: only passes the message on.
     unsafe { windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, m, wp, lp) }
 }

@@ -624,6 +624,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         0x001A | 0x031A | 0x0320 => {
             // Programs opened from here get the new variables.
             if msg == 0x001A {
+                // SAFETY: Windows copies the text of WM_SETTINGCHANGE into this process; it has a zero at its end.
                 let is_env = lp.0 != 0 && unsafe {
                     let p = lp.0 as *const u16;
                     let mut n = 0usize;

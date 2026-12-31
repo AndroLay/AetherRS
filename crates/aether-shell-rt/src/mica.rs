@@ -48,6 +48,7 @@ pub fn mica_moved(h: HWND, lp: LPARAM) {
             }
         }
     }
+    // SAFETY: a WINDOWPOS that lives during WM_WINDOWPOSCHANGED.
     let p = unsafe { &*(lp.0 as *const WINDOWPOS) };
     if (p.flags.0 & SWP_NOMOVE.0) != 0 {
         return;

@@ -1,5 +1,6 @@
 //! AetherRS Store v2 (`aetherstore.exe`) — borderless indigo-Mica Community Hub on `crates/aether-ui`.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
 #![windows_subsystem = "windows"]
 #![deny(unsafe_op_in_unsafe_fn)]
 

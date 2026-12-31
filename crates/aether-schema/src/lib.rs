@@ -1,6 +1,8 @@
 //! Layer 1 (`aether-schema`): canonical `settings.ini` schema, Look vs Backup contracts,
 //! centralized shortcuts model, and shared strongly-typed configuration enums (zero dependencies).
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 pub mod bar_fields;
 pub mod bar_plan;
 pub mod cal_logic;

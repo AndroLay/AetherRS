@@ -4,6 +4,8 @@
 //! so Cargo workspace feature unification never pulls optional WinRT media/sensor dependencies
 //! into binaries that do not need them (`aetherwidgets`, `aetherwall`).
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::ffi::c_void;
 
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};

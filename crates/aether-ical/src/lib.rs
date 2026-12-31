@@ -4,6 +4,8 @@
 //! `read` gives every `Entry` once, with its rule. `Entry::times` says when it happens. `parse_ics` does both and gives what the
 //! panels show: one `CalEvent` for each day.
 
+#![forbid(unsafe_code)]
+
 mod date;
 mod entry;
 mod read;

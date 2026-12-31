@@ -119,6 +119,7 @@ pub fn encode_png_file(path: &Path, img: &BgraImage) -> Result<(), String> {
     }
     let f = wic_factory()?;
     let pw = to_wide_z(&path.to_string_lossy());
+    // SAFETY: WIC objects of this thread; the pixels live for the call.
     unsafe {
         let stream = f.CreateStream().map_err(|e| e.to_string())?;
         stream
@@ -208,6 +209,8 @@ pub fn copy_bgra_to_clipboard(owner: HWND, img: &BgraImage) -> bool {
     let hdr_size = std::mem::size_of::<BITMAPINFOHEADER>();
     let pix_bytes = (img.w as usize) * (img.h as usize) * 4;
     let total = hdr_size + pix_bytes;
+    // SAFETY: the block has `total` bytes, which is what is written; Windows owns it once SetClipboardData has
+    // worked.
     unsafe {
         if OpenClipboard(Some(owner)).is_err() {
             return false;
@@ -243,6 +246,7 @@ pub fn copy_bgra_to_clipboard(owner: HWND, img: &BgraImage) -> bool {
 
 /// Read an image from the Windows clipboard (`CF_DIB`) into BGRA pixels.
 pub fn paste_bgra_from_clipboard(owner: HWND) -> Option<BgraImage> {
+    // SAFETY: another program made the block: every size in it is compared with the block's own before reading.
     unsafe {
         OpenClipboard(Some(owner)).ok()?;
         let h = GetClipboardData(CF_DIB.0 as u32).ok();

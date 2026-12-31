@@ -4,6 +4,8 @@
 //! already-downscaled premultiplied BGRA wallpaper buffer in a single zero-allocation pass (<0.1 ms),
 //! harmonizes it into accessible dark/light UI accents, and computes high-contrast foreground ink.
 
+#![forbid(unsafe_code)]
+
 /// Convert 8-bit RGB into normalized `(hue, saturation, lightness)` in `0.0..=1.0`.
 pub fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     let (rf, gf, bf) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);

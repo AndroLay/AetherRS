@@ -173,6 +173,7 @@ impl Gpu {
             CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
             MiscFlags: 0,
         };
+        // SAFETY: only the rows the texture has are read, while it is mapped.
         unsafe {
             let mut staging = None;
             self.dev.CreateTexture2D(&desc, None, Some(&mut staging)).ok()?;

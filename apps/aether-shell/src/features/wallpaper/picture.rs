@@ -230,6 +230,7 @@ fn wall_copy(
         let len = (stride * (r.Height - 1) + r.Width * 4) as usize;
         let off = ((m.top - virt.top + dy + y0) as isize) * (stride as isize)
             + ((m.left - virt.left + dx + x0) as isize) * 4;
+        // SAFETY: x0..x1 and y0..y1 are cut to the monitor, which lies inside the bitmap of the whole desktop.
         let buf = unsafe { std::slice::from_raw_parts_mut(base.offset(off), len) };
         let _ = unsafe { src.CopyPixels(&r as *const WICRect, stride as u32, buf) };
     }
@@ -337,6 +338,7 @@ fn wall_decode(job: &WallJob, base: *mut u8, vw: i32, vh: i32, stride: i32) {
                 };
                 let len = (stride * (r.Height - 1) + r.Width * 4) as usize;
                 let off = (ty * stride + tx * 4) as isize;
+                // SAFETY: the tile is cut to the bitmap of the whole desktop.
                 let buf = unsafe { std::slice::from_raw_parts_mut(base.offset(off), len) };
                 let _ = unsafe { mem.CopyPixels(&r as *const WICRect, stride as u32, buf) };
                 tx += sw_i;
@@ -372,6 +374,7 @@ fn wall_render(job: &WallJob) -> Option<HBITMAP> {
 
     if job.see_through {
         // Premultiplied black at alpha 1: the live wallpaper below shows, the desktop still takes clicks.
+        // SAFETY: `bits` belongs to a bitmap of `n` pixels.
         let px = unsafe { std::slice::from_raw_parts_mut(bits as *mut u32, n) };
         px.fill(0x0100_0000);
         unsafe {
@@ -381,11 +384,13 @@ fn wall_render(job: &WallJob) -> Option<HBITMAP> {
     }
     // First the background, then the picture, then full alpha.
     {
+        // SAFETY: `bits` belongs to a bitmap of `n` pixels.
         let px = unsafe { std::slice::from_raw_parts_mut(bits as *mut u32, n) };
         px.fill(job.bg);
     }
     wall_decode(job, base, vw, vh, stride);
     {
+        // SAFETY: `bits` belongs to a bitmap of `n` pixels.
         let px = unsafe { std::slice::from_raw_parts_mut(bits as *mut u32, n) };
         for p in px.iter_mut() {
             *p |= 0xFF00_0000;

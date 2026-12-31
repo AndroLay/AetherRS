@@ -325,6 +325,7 @@ fn dpapi_protect(plain: &[u8]) -> Option<Vec<u8>> {
     if ok == 0 || blob_out.pb_data.is_null() {
         return None;
     }
+    // SAFETY: Windows filled the blob and says how long it is.
     let res = unsafe { std::slice::from_raw_parts(blob_out.pb_data, blob_out.cb_data as usize).to_vec() };
     unsafe {
         LocalFree(blob_out.pb_data as *mut c_void);
@@ -361,6 +362,7 @@ fn dpapi_unprotect(cipher: &[u8]) -> Option<Vec<u8>> {
     if ok == 0 || blob_out.pb_data.is_null() {
         return None;
     }
+    // SAFETY: Windows filled the blob and says how long it is.
     let res = unsafe { std::slice::from_raw_parts(blob_out.pb_data, blob_out.cb_data as usize).to_vec() };
     unsafe {
         LocalFree(blob_out.pb_data as *mut c_void);

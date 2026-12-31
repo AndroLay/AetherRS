@@ -28,6 +28,7 @@ pub fn with<T>(hwnd: HWND, f: impl FnOnce(&mut App) -> T) -> Option<T> {
     if p.is_null() || BUSY.with(|b| b.replace(true)) {
         return None;
     }
+    // SAFETY: the window's own App; the guard above keeps a second reference from being made.
     let out = f(unsafe { &mut *p });
     BUSY.with(|b| b.set(false));
     Some(out)

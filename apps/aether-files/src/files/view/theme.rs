@@ -49,6 +49,7 @@ pub(crate) fn apply_view_theme(view_hwnd: HWND, dark: bool) {
     let dll = to_wide_z("uxtheme.dll");
     let ux = unsafe { GetModuleHandleW(pcw(&dll)) }.ok();
     let allow: Option<unsafe extern "system" fn(HWND, BOOL) -> BOOL> = ux.and_then(|m| {
+        // SAFETY: function 133 of uxtheme is AllowDarkModeForWindow(HWND, BOOL) since Windows 10 1809.
         unsafe { GetProcAddress(m, PCSTR(133usize as *const u8)) }.map(|f| unsafe { std::mem::transmute(f) })
     });
     if let Some(f) = allow {
@@ -118,18 +119,22 @@ pub(crate) fn fm_dark_shell(w: &FmWin) {
     let flush = unsafe { GetProcAddress(ux, PCSTR(136usize as *const u8)) };
     if let Some(f) = set_pref {
         // ForceDark (2) / ForceLight (3) so ExplorerBrowser matches AetherRS even when Windows AppsUseLightTheme differs.
+        // SAFETY: function 135 of uxtheme, SetPreferredAppMode; before 1903 it took a BOOL, which is passed alike.
         let f: unsafe extern "system" fn(i32) -> i32 = unsafe { std::mem::transmute(f) };
         let _ = unsafe { f(if w.dark { 2 } else { 3 }) };
     }
     if let Some(f) = refresh_pol {
+        // SAFETY: function 104 of uxtheme, RefreshImmersiveColorPolicyState.
         let f: unsafe extern "system" fn() = unsafe { std::mem::transmute(f) };
         unsafe { f() };
     }
     if let Some(f) = allow {
+        // SAFETY: function 133 of uxtheme, AllowDarkModeForWindow.
         let f: unsafe extern "system" fn(HWND, BOOL) -> BOOL = unsafe { std::mem::transmute(f) };
         let _ = unsafe { f(w.h, BOOL(w.dark as i32)) };
     }
     if let Some(f) = flush {
+        // SAFETY: function 136 of uxtheme, FlushMenuThemes.
         let f: unsafe extern "system" fn() = unsafe { std::mem::transmute(f) };
         unsafe { f() };
     }
@@ -137,6 +142,7 @@ pub(crate) fn fm_dark_shell(w: &FmWin) {
     for eh in [w.addr, w.search] {
         if !eh.0.is_null() {
             if let Some(f) = allow {
+                // SAFETY: function 133 of uxtheme, AllowDarkModeForWindow.
                 let f: unsafe extern "system" fn(HWND, BOOL) -> BOOL = unsafe { std::mem::transmute(f) };
                 let _ = unsafe { f(eh, BOOL(w.dark as i32)) };
             }

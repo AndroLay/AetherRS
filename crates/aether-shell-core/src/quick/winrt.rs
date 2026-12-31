@@ -12,6 +12,7 @@ fn async_status<T: Interface>(op: &T) -> i32 {
     type StatusFn = unsafe extern "system" fn(*mut c_void, *mut i32) -> HRESULT;
     const IID_IASYNCINFO: GUID = GUID::from_u128(0x00000036_0000_0000_c000_000000000046);
     let mut info: *mut c_void = std::ptr::null_mut();
+    // SAFETY: places in the function tables of IUnknown and IAsyncInfo, which never change.
     unsafe {
         let vtbl = *(op.as_raw() as *const *const *const c_void);
         let query: QueryFn = std::mem::transmute(*vtbl.add(0));

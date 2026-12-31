@@ -319,6 +319,7 @@ impl CurrentUserPipeSec {
         use windows::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
         use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
+        // SAFETY: the buffer has the size that the first call asked for, and lives while the SID in it is read.
         unsafe {
             let mut tok = HANDLE::default();
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() {

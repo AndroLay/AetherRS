@@ -59,8 +59,10 @@ unsafe fn read_process_cmdline(pid: u32) -> Option<String> {
 
     // SAFETY: read-only process handle, closed on every return path below.
     let h = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) }.ok()?;
+    // SAFETY: plain numbers, for which zeros are valid.
     let mut pbi: ProcessBasicInfo = unsafe { std::mem::zeroed() };
     let mut ret: u32 = 0;
+    // SAFETY: the output is ours, with its size.
     let st = unsafe {
         NtQueryInformationProcess(
             h,
@@ -71,11 +73,13 @@ unsafe fn read_process_cmdline(pid: u32) -> Option<String> {
         )
     };
     if st != 0 || pbi.peb_base_address == 0 {
+        // SAFETY: ours, and closed once.
         let _ = unsafe { CloseHandle(h) };
         return None;
     }
     // 64-bit PEB: ProcessParameters pointer at offset 0x20; RTL_USER_PROCESS_PARAMETERS.CommandLine at offset 0x70.
     let mut proc_params: usize = 0;
+    // SAFETY: a failed read gives an error, and the size given is the one of our own buffer.
     let ok1 = unsafe {
         ReadProcessMemory(
             h,
@@ -87,10 +91,13 @@ unsafe fn read_process_cmdline(pid: u32) -> Option<String> {
     }
     .is_ok();
     if !ok1 || proc_params == 0 {
+        // SAFETY: ours, and closed once.
         let _ = unsafe { CloseHandle(h) };
         return None;
     }
+    // SAFETY: plain numbers, for which zeros are valid.
     let mut cmd_us: UnicodeString = unsafe { std::mem::zeroed() };
+    // SAFETY: a failed read gives an error, and the size given is the one of our own buffer.
     let ok2 = unsafe {
         ReadProcessMemory(
             h,
@@ -102,11 +109,13 @@ unsafe fn read_process_cmdline(pid: u32) -> Option<String> {
     }
     .is_ok();
     if !ok2 || cmd_us.length == 0 || cmd_us.buffer == 0 {
+        // SAFETY: ours, and closed once.
         let _ = unsafe { CloseHandle(h) };
         return None;
     }
     let byte_len = (cmd_us.length as usize).min(4096);
     let mut buf = vec![0u16; byte_len / 2];
+    // SAFETY: a failed read gives an error, and the size given is the one of our own buffer.
     let ok3 = unsafe {
         ReadProcessMemory(
             h,
@@ -117,6 +126,7 @@ unsafe fn read_process_cmdline(pid: u32) -> Option<String> {
         )
     }
     .is_ok();
+    // SAFETY: ours, and closed once.
     let _ = unsafe { CloseHandle(h) };
     if !ok3 {
         return None;
@@ -163,19 +173,23 @@ pub fn is_task_window(h: HWND) -> bool {
     if !unsafe { IsWindowVisible(h) }.as_bool() {
         return false;
     }
+    // SAFETY: no pointers; a window that is gone gives an error.
     if unsafe { IsIconic(h) }.as_bool() && is_admin_question(h) {
         return true;
     }
+    // SAFETY: no pointers; a window that is gone gives an error.
     let ex = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
     if (ex & WS_EX_APPWINDOW.0) == 0 {
         if (ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0)) != 0 {
             return false;
         }
+        // SAFETY: no pointers; a window that is gone gives an error.
         if matches!(unsafe { GetWindow(h, GW_OWNER) }, Ok(o) if !o.0.is_null()) {
             return false;
         }
     }
     let mut cloaked: u32 = 0;
+    // SAFETY: the output is ours and lives for the call.
     let _ = unsafe {
         DwmGetWindowAttribute(
             h,
@@ -191,11 +205,14 @@ pub fn is_task_window(h: HWND) -> bool {
             return false;
         }
     }
+    // SAFETY: no pointers; a window that is gone gives an error.
     if unsafe { GetWindowTextLengthW(h) } == 0 {
         return false;
     }
     let mut pid: u32 = 0;
+    // SAFETY: the output is ours and lives for the call.
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid as *mut u32)) };
+    // SAFETY: only a question to Windows.
     if pid == unsafe { GetCurrentProcessId() } {
         return false;
     }
@@ -301,17 +318,21 @@ pub fn process_running(exe: &str) -> bool {
     let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return false;
     };
+    // SAFETY: plain numbers, for which zeros are valid.
     let mut pe: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
     pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
     let mut found = false;
+    // SAFETY: `pe` says how large it is, and the snapshot is open.
     let mut ok = unsafe { Process32FirstW(snap, &mut pe) }.is_ok();
     while ok {
         if crate::wide::from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe) {
             found = true;
             break;
         }
+        // SAFETY: `pe` says how large it is, and the snapshot is open.
         ok = unsafe { Process32NextW(snap, &mut pe) }.is_ok();
     }
+    // SAFETY: ours, and closed once.
     let _ = unsafe { CloseHandle(snap) };
     found
 }
@@ -479,6 +500,7 @@ pub fn run_elevated(
     let params = to_wide_z(args);
     let dir = to_wide_z(&work_dir.to_string_lossy());
     let verb = to_wide_z("runas");
+    // SAFETY: no pointers; a window that is gone gives an error.
     let hwnd = if !owner.0.is_null() && unsafe { IsWindow(Some(owner)) }.as_bool() {
         owner
     } else {

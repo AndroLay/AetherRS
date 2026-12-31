@@ -92,6 +92,7 @@ pub fn scan_with_wia(owner: HWND, device_id: Option<&str>) -> Result<Vec<Sheet>,
     std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("Could not create temp scan folder: {e}"))?;
 
     let mut pages = Vec::new();
+    // SAFETY: COM objects of this thread; WIA gives `num_files` names, and each is freed once.
     let res: Result<(), String> = unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let Ok(mgr): windows::core::Result<IWiaDevMgr2> = CoCreateInstance(&WiaDevMgr2, None, CLSCTX_LOCAL_SERVER) else {

@@ -436,6 +436,7 @@ fn try_create_restore_point(desc: &str) -> bool {
     };
     let mut ok = false;
     if let Some(proc) = unsafe { GetProcAddress(lib, windows::core::PCSTR(b"SRSetRestorePointW\0".as_ptr())) } {
+        // SAFETY: the documented type of SRSetRestorePointW.
         let func: FnSrSetRestorePointW = unsafe { std::mem::transmute(proc) };
         let mut rpi = RestorePointInfoW {
             event_type: 100,      // BEGIN_SYSTEM_CHANGE

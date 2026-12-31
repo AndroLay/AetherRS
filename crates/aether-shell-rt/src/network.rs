@@ -69,6 +69,7 @@ pub fn net_update() -> bool {
         if r == NO_ERROR.0 {
             let mut a = head;
             while !a.is_null() {
+                // SAFETY: an entry of the list that Windows wrote into `buf`; the last one points to nothing.
                 let ad = unsafe { &*a };
                 a = ad.Next;
                 if ad.OperStatus != IfOperStatusUp || ad.FirstGatewayAddress.is_null() {
@@ -88,12 +89,16 @@ pub fn net_update() -> bool {
                     if eth_ip.is_empty() {
                         let mut u = ad.FirstUnicastAddress;
                         while !u.is_null() {
+                            // SAFETY: an address in the same buffer; the last one points to nothing.
                             let ua = unsafe { &*u };
                             u = ua.Next;
                             let sa = ua.Address.lpSockaddr;
+                            // SAFETY: every address begins with its family.
                             if !sa.is_null() && unsafe { (*sa).sa_family } == AF_INET {
                                 let sin = sa as *const SOCKADDR_IN;
+                                // SAFETY: the family says that it is a SOCKADDR_IN.
                                 let base = unsafe { std::ptr::addr_of!((*sin).sin_addr) }.cast::<u8>();
+                                // SAFETY: an IPv4 address has four bytes.
                                 let b = unsafe { std::slice::from_raw_parts(base, 4) };
                                 eth_ip = copy_wide(
                                     &format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3]),

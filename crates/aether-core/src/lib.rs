@@ -5,6 +5,7 @@
 //! - `crash`: local-only panic hook writing diagnostics to `%LOCALAPPDATA%\AetherRS\logs\crash.log`
 //!   (zero telemetry, zero network).
 
+#![deny(clippy::undocumented_unsafe_blocks)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod anim;

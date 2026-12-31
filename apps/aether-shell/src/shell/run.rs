@@ -263,6 +263,7 @@ fn prepare_process() {
         let f = unsafe {
             GetProcAddress(k32, PCSTR(b"GetApplicationUserModelId\0".as_ptr()))
         };
+        // SAFETY: the documented type of GetApplicationUserModelId; no address becomes None.
         let pfn = unsafe { std::mem::transmute::<FARPROC, Option<PfnGetAppUserModelId>>(f) };
         PFN_GET_APP_USER_MODEL_ID.set(pfn);
     }

@@ -1929,6 +1929,7 @@ fn decode_wic_dib(path: &Path, size: i32) -> Option<(HBITMAP, Vec<u32>)> {
 
     let stride = (size * 4) as u32;
     let mut pixels = vec![0u32; (size * size) as usize];
+    // SAFETY: the same memory, seen as bytes.
     let buf = unsafe {
         std::slice::from_raw_parts_mut(pixels.as_mut_ptr() as *mut u8, pixels.len() * 4)
     };
@@ -1994,6 +1995,7 @@ fn hicon_to_menu_bmp(icon: HICON, size: i32) -> Option<HBITMAP> {
         return None;
     };
     let n = (size * size) as usize;
+    // SAFETY: `bits` belongs to the bitmap of `n` pixels, which lives until the end.
     unsafe {
         std::slice::from_raw_parts_mut(bits as *mut u32, n).fill(0);
         let old = SelectObject(dc, HGDIOBJ(bmp.0));

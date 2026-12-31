@@ -28,7 +28,9 @@ unsafe extern "system" fn on_event(d: *mut L2_NOTIFICATION_DATA, ctx: *mut c_voi
     if ctx.is_null() || d.is_null() {
         return;
     }
+    // SAFETY: the worker takes the callback away before its Context goes.
     let cx = unsafe { &*(ctx as *const Context) };
+    // SAFETY: Windows gives a structure that lives during the call; not null (checked above).
     let (src, code) = unsafe { ((*d).NotificationSource.0, (*d).NotificationCode) };
     if src == WLAN_NOTIFICATION_SOURCE_ACM.0
         && (code == cx.want1.load(Ordering::SeqCst) || code == cx.want2.load(Ordering::SeqCst))
@@ -81,6 +83,7 @@ fn work(q: Request) {
         let mut il: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
         let e = unsafe { wlan_enum_interfaces(h, std::ptr::null(), &mut il) };
         if WIN32_ERROR(e) == ERROR_SUCCESS && !il.is_null() {
+            // SAFETY: Windows' own list, with the number of entries it says; it is freed once.
             unsafe {
                 let n = (*il).dwNumberOfItems as usize;
                 let items = std::slice::from_raw_parts(
