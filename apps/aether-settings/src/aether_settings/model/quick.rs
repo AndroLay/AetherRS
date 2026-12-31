@@ -1,6 +1,5 @@
 //! What Quick Settings can switch, as rows of Settings: both use the same functions, so they always say the same.
 
-use aether_shell_core::{qs_link, qs_ops as q};
 
 /// Switches of this PC that Windows keeps.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -34,22 +33,34 @@ pub enum PcSwitch {
     Consent(&'static str),
 }
 use PcSwitch::*;
+use aether_shell_core::quick::hotspot::hotspot_set;
+use aether_shell_core::quick::access::{
+    acc_color_filter_on, acc_high_contrast_on, acc_magnifier_on, acc_mono_audio_on, acc_narrator_on,
+    acc_set_color_filter, acc_set_high_contrast, acc_set_magnifier, acc_set_mono_audio, acc_set_narrator,
+    acc_set_sticky_keys, acc_sticky_keys_on, live_captions_on, toggle_live_captions,
+};
+use aether_shell_core::quick::display::{
+    display_query, display_set_hz, display_set_orientation, project_apply, project_current_mode, ProjectMode,
+};
+use aether_shell_core::quick::switches::{
+    apply_battery_saver, battery_saver_on, dnd_is_on, dnd_set, nearby_level, nearby_set_level,
+};
 
 const LOOK: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
 pub fn pc_switch(s: PcSwitch) -> bool {
     match s {
-        Hotspot => qs_link::hotspot().on,
+        Hotspot => aether_shell_core::quick::hotspot::hotspot().on,
         DarkWindows => crate::reg::get_dword(LOOK, "AppsUseLightTheme") == Some(0),
-        EnergySaver => q::battery_saver_on(),
-        Quiet => q::dnd_is_on(),
-        Magnifier => q::acc_magnifier_on(),
-        ColorFilter => q::acc_color_filter_on(),
-        Contrast => q::acc_high_contrast_on(),
-        Narrator => q::acc_narrator_on(),
-        StickyKeys => q::acc_sticky_keys_on(),
-        MonoAudio => q::acc_mono_audio_on(),
-        Captions => q::live_captions_on(),
+        EnergySaver => battery_saver_on(),
+        Quiet => dnd_is_on(),
+        Magnifier => acc_magnifier_on(),
+        ColorFilter => acc_color_filter_on(),
+        Contrast => acc_high_contrast_on(),
+        Narrator => acc_narrator_on(),
+        StickyKeys => acc_sticky_keys_on(),
+        MonoAudio => acc_mono_audio_on(),
+        Captions => live_captions_on(),
         AutoClock => super::clock::automatic(),
         OptCopilot => aether_shell_core::takeover::win_components::is_disabled(aether_shell_core::takeover::win_components::WinComp::Copilot),
         OptWidgetsHost => aether_shell_core::takeover::win_components::is_disabled(aether_shell_core::takeover::win_components::WinComp::WidgetsHost),
@@ -74,16 +85,16 @@ pub fn set_pc_switch(s: PcSwitch, on: bool) -> Option<&'static str> {
     }
     match s {
         Hotspot => {
-            qs_link::hotspot_set(on);
+            hotspot_set(on);
             // Hotspot transitions asynchronously via WinRT; do not falsely report error while starting/stopping,
             // wait briefly and re-check if an immediate error happened.
             for _ in 0..8 {
                 std::thread::sleep(std::time::Duration::from_millis(80));
-                if qs_link::hotspot().on == on {
+                if aether_shell_core::quick::hotspot::hotspot().on == on {
                     return None;
                 }
             }
-            if qs_link::hotspot().on != on {
+            if aether_shell_core::quick::hotspot::hotspot().on != on {
                 return Some("Mobile hotspot could not be changed. Verify Wi-Fi/internet adapter support.");
             }
         }
@@ -97,48 +108,48 @@ pub fn set_pc_switch(s: PcSwitch, on: bool) -> Option<&'static str> {
             }
         }
         EnergySaver => {
-            if !q::apply_battery_saver(on) || pc_switch(s) != on {
+            if !apply_battery_saver(on) || pc_switch(s) != on {
                 return Some("Energy saver could not be changed");
             }
         }
         Quiet => {
-            q::dnd_set(on);
+            dnd_set(on);
             if pc_switch(s) != on {
                 return Some("Could not change Do Not Disturb.");
             }
         }
         Magnifier => {
-            if let Err(msg) = q::acc_set_magnifier(on) {
+            if let Err(msg) = acc_set_magnifier(on) {
                 return Some(msg);
             }
         }
         ColorFilter => {
-            if let Err(msg) = q::acc_set_color_filter(on) {
+            if let Err(msg) = acc_set_color_filter(on) {
                 return Some(msg);
             }
         }
         Contrast => {
-            if let Err(msg) = q::acc_set_high_contrast(on) {
+            if let Err(msg) = acc_set_high_contrast(on) {
                 return Some(msg);
             }
         }
         Narrator => {
-            if let Err(msg) = q::acc_set_narrator(on) {
+            if let Err(msg) = acc_set_narrator(on) {
                 return Some(msg);
             }
         }
         StickyKeys => {
-            if let Err(msg) = q::acc_set_sticky_keys(on) {
+            if let Err(msg) = acc_set_sticky_keys(on) {
                 return Some(msg);
             }
         }
         MonoAudio => {
-            if let Err(msg) = q::acc_set_mono_audio(on) {
+            if let Err(msg) = acc_set_mono_audio(on) {
                 return Some(msg);
             }
         }
         Captions => {
-            q::toggle_live_captions();
+            toggle_live_captions();
             for _ in 0..10 {
                 std::thread::sleep(std::time::Duration::from_millis(60));
                 if pc_switch(s) == on {
@@ -251,7 +262,7 @@ pub const NEARBY_OPTS: &[(&str, &str)] = &[("0", "Off"), ("1", "My devices only"
 pub fn rate_opts() -> &'static [(&'static str, &'static str)] {
     static OPTS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
     OPTS.get_or_init(|| {
-        q::display_query()
+        display_query()
             .avail_hz
             .iter()
             .map(|hz| {
@@ -263,23 +274,23 @@ pub fn rate_opts() -> &'static [(&'static str, &'static str)] {
 }
 
 fn project_now() -> usize {
-    match q::project_current_mode() {
-        q::ProjectMode::Internal => 0,
-        q::ProjectMode::Clone => 1,
-        q::ProjectMode::Extend => 2,
-        q::ProjectMode::External => 3,
+    match project_current_mode() {
+        ProjectMode::Internal => 0,
+        ProjectMode::Clone => 1,
+        ProjectMode::Extend => 2,
+        ProjectMode::External => 3,
     }
 }
 
 pub fn pc_choice(c: PcChoice) -> usize {
     match c {
         PcChoice::RefreshRate => {
-            let now = q::display_query().hz.to_string();
+            let now = display_query().hz.to_string();
             rate_opts().iter().position(|o| o.0 == now).unwrap_or(0)
         }
-        PcChoice::Orientation => q::display_query().orientation.min(3) as usize,
+        PcChoice::Orientation => display_query().orientation.min(3) as usize,
         PcChoice::Project => project_now(),
-        PcChoice::Nearby => q::nearby_level().min(2) as usize,
+        PcChoice::Nearby => nearby_level().min(2) as usize,
         PcChoice::Hours => super::clock::hours(),
         PcChoice::FirstDay => super::clock::first_day(),
     }
@@ -289,11 +300,11 @@ pub fn set_pc_choice(c: PcChoice, i: usize) -> String {
     let ok = match c {
         PcChoice::Hours => return super::clock::set_hours(i),
         PcChoice::FirstDay => return super::clock::set_first_day(i),
-        PcChoice::RefreshRate => rate_opts().get(i).and_then(|o| o.0.parse().ok()).is_some_and(q::display_set_hz),
-        PcChoice::Orientation => q::display_set_orientation(i as u32),
-        PcChoice::Project => q::project_apply([q::ProjectMode::Internal, q::ProjectMode::Clone, q::ProjectMode::Extend, q::ProjectMode::External][i.min(3)]),
+        PcChoice::RefreshRate => rate_opts().get(i).and_then(|o| o.0.parse().ok()).is_some_and(display_set_hz),
+        PcChoice::Orientation => display_set_orientation(i as u32),
+        PcChoice::Project => project_apply([ProjectMode::Internal, ProjectMode::Clone, ProjectMode::Extend, ProjectMode::External][i.min(3)]),
         PcChoice::Nearby => {
-            q::nearby_set_level(i as u32);
+            nearby_set_level(i as u32);
             true
         }
     };

@@ -3,13 +3,13 @@
 use super::update::{Effect, Focus};
 use super::with;
 use crate::features::panel_area;
-use crate::shell::{calendar_sync, notch, notifications, qs_ops};
+use crate::shell::{calendar_sync, notch, notifications};
 
 /// `false`: it could not be done, and the panel has to be drawn again.
 pub(super) fn run(e: Effect) -> bool {
     match e {
         Effect::Sync => calendar_sync::sync_async(),
-        Effect::Dnd => qs_ops::dnd_set(!qs_ops::dnd_is_on()),
+        Effect::Dnd => aether_shell_core::quick::switches::dnd_set(!aether_shell_core::quick::switches::dnd_is_on()),
         Effect::Focus(f) => focus(f),
         Effect::ClearAll => notifications::clear_notifications(),
         Effect::Dismiss(id) => notifications::dismiss_notification(id),

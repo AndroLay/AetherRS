@@ -25,8 +25,6 @@ pub mod media;
 pub mod personal_cfg;
 pub mod places;
 pub mod programs;
-pub mod qs_link;
-pub mod qs_ops;
 pub mod quick;
 pub mod search;
 pub mod takeover;

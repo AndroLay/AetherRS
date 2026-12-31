@@ -7,13 +7,15 @@ use aether_shell_rt::session::RAD_WIFI;
 use aether_shell_rt::theme::PALETTE;
 use aether_shell_rt::win::sf;
 use crate::features::{panel_area, power};
-use crate::shell::{qs_link, qs_ops, theme_fade};
+use crate::shell::theme_fade;
 use super::{night, radio, repaint, vpn, with};
 use super::form::{self, field, two};
 use super::pages::*;
 use super::parts::*;
 use super::state::State;
 use super::tiles::*;
+use aether_shell_core::quick::hotspot::{hotspot_busy, hotspot_name, hotspot_refresh, hotspot_set};
+use aether_shell_core::quick::switches::{battery_saver_on, set_mic_endpoint_mute};
 
 // Ids of this file; the others of 851..=899 are in `parts.rs`, `form.rs` and `vpn.rs`.
 const MORE: i32 = 880;
@@ -22,7 +24,7 @@ const SHOW: i32 = 884;
 pub fn opened(sub: i32) {
     with(State::forget_typed);
     match sub {
-        SUB_HOTSPOT => qs_link::hotspot_refresh(),
+        SUB_HOTSPOT => hotspot_refresh(),
         SUB_POWER => read_power(),
         _ => {}
     }
@@ -51,8 +53,8 @@ pub fn header(sub: i32) -> (&'static str, String, Option<bool>) {
             ("Airplane mode", if on { "Wi-Fi and Bluetooth are off" } else { "Off" }.into(), Some(on))
         }
         SUB_HOTSPOT => {
-            let h = qs_link::hotspot();
-            let s = if qs_link::hotspot_busy() {
+            let h = aether_shell_core::quick::hotspot::hotspot();
+            let s = if hotspot_busy() {
                 "One moment...".to_string()
             } else if !h.said.is_empty() {
                 h.said.clone()
@@ -80,7 +82,7 @@ pub fn switch(sub: i32) {
     match sub {
         SUB_DARK => qs_toggle_dark(),
         SUB_AIR => qs_toggle_airplane(),
-        SUB_HOTSPOT => qs_link::hotspot_set(!qs_link::hotspot().on),
+        SUB_HOTSPOT => hotspot_set(!aether_shell_core::quick::hotspot::hotspot().on),
         _ => {}
     }
 }
@@ -106,7 +108,7 @@ pub fn draw(sub: i32, l: f32, r: f32, y: &mut f32, t: f32, b: f32) {
         }
         SUB_HOTSPOT => hotspot(&a, y),
         SUB_POWER => {
-            row(&a, y, 0xE83F, "Battery saver", "Always while the PC runs on battery", qs_ops::battery_saver_on(), ROW);
+            row(&a, y, 0xE83F, "Battery saver", "Always while the PC runs on battery", battery_saver_on(), ROW);
             label(&a, y, "Power mode");
             let (mode, own) = with(|s| s.power);
             if own || mode < 0 {
@@ -132,7 +134,7 @@ fn hotspot(a: &At, y: &mut f32) {
         *y += sf(4.0);
         return two(a, y, "Save");
     }
-    let h = qs_link::hotspot();
+    let h = aether_shell_core::quick::hotspot::hotspot();
     if !h.able {
         return note(a, y, "The hotspot shares this PC's connection. It needs an internet connection and Wi-Fi.");
     }
@@ -154,7 +156,7 @@ fn hotspot(a: &At, y: &mut f32) {
 
 /// Saves name and password of the hotspot.
 pub fn hotspot_save([name, password, ..]: &form::Text) -> bool {
-    qs_link::hotspot_name(name.clone(), password.clone());
+    hotspot_name(name.clone(), password.clone());
     true
 }
 
@@ -188,13 +190,13 @@ pub fn activate(sub: i32, id: i32) {
         }
         (SUB_PRIVACY, ROW) => {
             qs_toggle_consent(QS_MIC_SUB);
-            qs_ops::set_mic_endpoint_mute(!qs_consent_allowed(QS_MIC_SUB));
+            set_mic_endpoint_mute(!qs_consent_allowed(QS_MIC_SUB));
         }
         (SUB_PRIVACY, _) => qs_toggle_consent(QS_LOC_SUB),
         (SUB_NIGHT, _) => night::activate(id),
         (SUB_HOTSPOT, SHOW) => with(|s| s.plain = !s.plain),
         (SUB_HOTSPOT, ADD) => {
-            let h = qs_link::hotspot();
+            let h = aether_shell_core::quick::hotspot::hotspot();
             form::open([h.name, h.password, String::new(), String::new(), String::new()]);
         }
         _ => {}

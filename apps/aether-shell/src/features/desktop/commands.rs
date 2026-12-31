@@ -16,7 +16,7 @@ use windows::core::PCSTR;
 use aether_shell_core::links::menu_link::What;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::{DIR, SHELL_MODE};
-use crate::shell::foreign_menu::NoMenu;
+use aether_shell_core::links::foreign_menu::NoMenu;
 use crate::shell::open::shell_open;
 use super::icons::{desk_icons_reload, schedule_reload};
 use super::items::user_desktop_dir;
@@ -113,7 +113,7 @@ fn invoke_id(cm: &IContextMenu, id: usize, pt: Option<POINT>) -> bool {
 /// Runs a verb on the selection (delete, copy, cut, properties) without showing a menu.
 pub(super) fn verb_on_selection(verb: &str) {
     if let Some(what) = selected_items() {
-        crate::shell::foreign_menu::verb(what, verb);
+        aether_shell_core::links::foreign_menu::verb(what, verb);
     }
 }
 
@@ -122,7 +122,7 @@ pub(super) fn verb_on_selection(verb: &str) {
 pub(super) fn item_menu(pt: POINT, extended: bool) {
     let Some(what) = selected_items() else { return };
     let flags = CMF_NORMAL | CMF_CANRENAME | if extended { CMF_EXTENDEDVERBS } else { 0 };
-    let asked = crate::shell::foreign_menu::ask(what, flags);
+    let asked = aether_shell_core::links::foreign_menu::ask(what, flags);
     let (_open, entries) = match asked.wait(std::time::Duration::from_secs(8)) {
         Ok(menu) => menu,
         Err(NoMenu::Replaced) => return,
@@ -130,7 +130,7 @@ pub(super) fn item_menu(pt: POINT, extended: bool) {
     };
     // SAFETY: a new menu, destroyed below.
     let Ok(hm) = (unsafe { CreatePopupMenu() }) else { return };
-    crate::shell::foreign_menu::fill(hm, &entries);
+    aether_shell_core::links::foreign_menu::fill(hm, &entries);
     let cmd = track_shell_menu(hm, pt, None);
     let _ = unsafe { DestroyMenu(hm) };
     let Ok(id @ 1..) = u32::try_from(cmd) else { return };
@@ -161,10 +161,10 @@ pub(super) fn item_menu(pt: POINT, extended: bool) {
             {
                 return;
             }
-            crate::shell::foreign_menu::run(id, pt);
+            aether_shell_core::links::foreign_menu::run(id, pt);
         }
         _ => {
-            crate::shell::foreign_menu::run(id, pt);
+            aether_shell_core::links::foreign_menu::run(id, pt);
         }
     }
 }
@@ -183,7 +183,7 @@ pub(super) fn can_paste() -> bool {
 }
 
 pub(super) fn paste(verb: &str) {
-    crate::shell::foreign_menu::verb(What::Desktop, verb);
+    aether_shell_core::links::foreign_menu::verb(What::Desktop, verb);
 }
 
 pub fn desk_paste(shortcut: bool) {
@@ -324,7 +324,7 @@ pub(super) fn open_icon(i: usize) {
         // A virtual item that isn't a folder (e.g. Control Panel): the default verb of its shell menu.
         let item = state().icons.get(i).filter(|i| !i.pidl.is_null()).map(|i| pidl_bytes(i.pidl));
         if let Some(item) = item {
-            crate::shell::foreign_menu::verb(What::Items(vec![item]), "");
+            aether_shell_core::links::foreign_menu::verb(What::Items(vec![item]), "");
         }
     }
 }

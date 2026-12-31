@@ -7,11 +7,11 @@ use aether_shell_rt::theme::PALETTE;
 use aether_shell_rt::win::sf;
 use crate::features::panel_area::pan_hit;
 use crate::features::panel_area::ids::{PAN_HOV, QS_ON_INK};
-use crate::shell::qs_ops;
 use super::{repaint, with};
 use super::form::{self, Text, field, two};
 use super::pages::*;
 use super::parts::*;
+use aether_shell_core::quick::vpn::{vpn_add, vpn_entries, vpn_remove, vpn_say, vpn_toggle, VpnNew};
 
 pub const REMOVE: i32 = 885; // VPN rows, 885..=899
 const TUNNELS: [(&str, &str); 4] = [("Automatic", "Automatic"), ("IKEv2", "Ikev2"), ("L2TP", "L2tp"), ("SSTP", "Sstp")];
@@ -83,7 +83,7 @@ pub fn draw(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
     if add_form(lx, rx, y, vt, vb) {
         return;
     }
-    let list = qs_ops::vpn_entries();
+    let list = vpn_entries();
     if list.is_empty() {
         draw_card(lx, *y, rx, *y + sf(66.0), sf(12.0), pal.chip, pal.line);
         text("No VPN yet", TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.text, 1.0);
@@ -187,15 +187,15 @@ pub fn save(f: &Text) -> bool {
     let (name, server) = (f[0].trim().to_string(), f[1].trim().to_string());
     if name.is_empty() || server.is_empty() {
         with(|s| s.form.at = usize::from(!name.is_empty()));
-        qs_ops::vpn_say("A name and a server address are needed");
+        vpn_say("A name and a server address are needed");
         return false;
     }
-    if qs_ops::vpn_entries().iter().any(|v| v.name.eq_ignore_ascii_case(&name)) {
+    if vpn_entries().iter().any(|v| v.name.eq_ignore_ascii_case(&name)) {
         with(|s| s.form.at = 0);
-        qs_ops::vpn_say("There is already a VPN with this name");
+        vpn_say("There is already a VPN with this name");
         return false;
     }
-    qs_ops::vpn_add(qs_ops::VpnNew { name, server, kind: TUNNELS[with(|s| s.form.tunnel)].1, user: f[2].trim().into(), password: f[3].clone().into(), key: f[4].clone().into() });
+    vpn_add(VpnNew { name, server, kind: TUNNELS[with(|s| s.form.tunnel)].1, user: f[2].trim().into(), password: f[3].clone().into(), key: f[4].clone().into() });
     true
 }
 
@@ -220,7 +220,7 @@ fn edit(f: impl FnOnce(bool, &mut String) -> bool) -> bool {
 fn connect() {
     let l = with(|s| (s.login.target.take(), s.login.user.clone(), std::mem::take(&mut s.login.pass)));
     if let (Some(target), user, pass) = l {
-        qs_ops::vpn_toggle(target, false, Some(user), Some(pass));
+        vpn_toggle(target, false, Some(user), Some(pass));
     }
 }
 
@@ -254,7 +254,7 @@ pub fn typed(ch: u16) -> bool {
 
 /// A click on something of this page.
 pub fn activate(id: i32) -> bool {
-    let entry = |from: i32| qs_ops::vpn_entries().get((id - from) as usize).cloned();
+    let entry = |from: i32| vpn_entries().get((id - from) as usize).cloned();
     let go = |pass: bool| with(|s| s.login.in_pass = pass);
     match id {
         SUB_ID_VPN_USER_BOX => go(false),
@@ -263,7 +263,7 @@ pub fn activate(id: i32) -> bool {
         SUB_ID_VPN_LOGIN_CANCEL => with(|s| s.login.end()),
         _ if (SUB_ID_VPN_BASE..SUB_ID_VPN_BASE + 15).contains(&id) => {
             if let Some(v) = entry(SUB_ID_VPN_BASE) {
-                qs_ops::vpn_toggle(v.name, v.connected, None, None);
+                vpn_toggle(v.name, v.connected, None, None);
             }
         }
         _ if (SUB_ID_VPN_CRED_BASE..SUB_ID_VPN_CRED_BASE + 15).contains(&id) => {
@@ -284,7 +284,7 @@ pub fn activate(id: i32) -> bool {
                 // The first click asks, the second removes.
                 if with(|s| std::mem::replace(&mut s.sure, v.name.clone())) == v.name {
                     with(|s| s.sure.clear());
-                    qs_ops::vpn_remove(&v);
+                    vpn_remove(&v);
                 }
             }
             repaint();

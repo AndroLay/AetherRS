@@ -4,6 +4,7 @@
 use aether_shell_rt::prefs::{ini_int, ini_string};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::FULLSCREEN;
+use aether_shell_core::quick::switches::{dnd_is_on, dnd_set};
 
 /// Set while the switch is on because of this and not because of the user. Kept over a restart.
 const OURS: &str = "DoNotDisturbByItself";
@@ -41,14 +42,14 @@ pub fn look() {
         return;
     }
     let ours = crate::reg::get_dword(crate::reg::OUR_KEY, OURS) == Some(1);
-    let on = crate::shell::qs_ops::dnd_is_on();
+    let on = dnd_is_on();
     if want && !on && !ours {
         crate::reg::set_dword(crate::reg::OUR_KEY, OURS, 1);
-        crate::shell::qs_ops::dnd_set(true);
+        dnd_set(true);
     } else if !want && ours {
         crate::reg::delete_value(crate::reg::OUR_KEY, OURS);
         if on {
-            crate::shell::qs_ops::dnd_set(false);
+            dnd_set(false);
         }
     }
 }

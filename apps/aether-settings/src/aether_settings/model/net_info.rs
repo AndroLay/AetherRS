@@ -446,7 +446,7 @@ pub fn proxy_summary(s: &NetSnapshot) -> String {
 }
 
 pub fn hotspot_summary() -> String {
-    let h = aether_shell_core::qs_link::hotspot();
+    let h = aether_shell_core::quick::hotspot::hotspot();
     if !h.able && !h.on {
         return "Connect to the internet first to share your connection".into();
     }

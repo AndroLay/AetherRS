@@ -261,7 +261,7 @@ struct App {
     drag_val: Option<(usize, i32)>,
     /// Active inline numeric edit on a `Kind::Slider` row: `(entry_idx, buffer)`.
     num_edit: Option<(usize, String)>,
-    /// Inline Mobile Hotspot editor state (synced with `qs_link::hotspot()`).
+    /// Inline Mobile Hotspot editor state (synced with `quick::hotspot::hotspot()`).
     hs_ssid: String,
     hs_pass: String,
     hs_band: u8,

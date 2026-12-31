@@ -20,6 +20,11 @@ use super::pages::{
     self, SUB_ACCESS, SUB_AIR, SUB_BT, SUB_DARK, SUB_DEVICES, SUB_DISPLAY, SUB_HOTSPOT, SUB_NEARBY, SUB_NIGHT, SUB_NONE,
     SUB_POWER, SUB_PRIVACY, SUB_PROJECT, SUB_VPN,
 };
+use aether_shell_core::quick::hotspot::hotspot_set;
+use aether_shell_core::quick::switches::{
+    apply_battery_saver, battery_saver_on, dnd_is_on, dnd_set, set_mic_endpoint_mute,
+};
+use aether_shell_core::quick::vpn::vpn_is_any_connected;
 
 pub const QS_NTILE: usize = 16;
 
@@ -277,20 +282,20 @@ pub fn qs_toggle_airplane() {
 }
 
 fn qs_toggle_hotspot() {
-    let on = !crate::shell::qs_link::hotspot().on;
-    crate::shell::qs_link::hotspot_set(on);
+    let on = !aether_shell_core::quick::hotspot::hotspot().on;
+    hotspot_set(on);
     say(if on { "Mobile hotspot: Turning on..." } else { "Mobile hotspot: Turning off..." });
 }
 
 fn qs_toggle_dnd() {
-    let on = !crate::shell::qs_ops::dnd_is_on();
-    crate::shell::qs_ops::dnd_set(on);
+    let on = !dnd_is_on();
+    dnd_set(on);
     say(if on { "Do not disturb: On" } else { "Do not disturb: Off" });
 }
 
 pub fn qs_toggle_saver() {
-    let on = !crate::shell::qs_ops::battery_saver_on();
-    if !crate::shell::qs_ops::apply_battery_saver(on) {
+    let on = !battery_saver_on();
+    if !apply_battery_saver(on) {
         return say("Battery saver could not be changed");
     }
     with(|s| s.saver = on);
@@ -331,7 +336,7 @@ pub fn qs_tile_act(d: &QsTileDef) {
         QK_MIC => {
             qs_toggle_consent(QS_MIC_SUB);
             let allowed = qs_consent_allowed(QS_MIC_SUB);
-            crate::shell::qs_ops::set_mic_endpoint_mute(!allowed);
+            set_mic_endpoint_mute(!allowed);
             say(if allowed { "Microphone: Active" } else { "Microphone: Muted & blocked" });
         }
         QK_LOC => {
@@ -401,14 +406,14 @@ pub fn qs_on(d: &QsTileDef) -> bool {
         QST_DARK => with(|s| s.dark),
         QST_SAVER => with(|s| s.saver),
         QST_AIRPLANE => with(|s| s.airplane),
-        QST_HOTSPOT => crate::shell::qs_link::hotspot().on,
+        QST_HOTSPOT => aether_shell_core::quick::hotspot::hotspot().on,
         QST_NIGHT => crate::shell::nightlight::is_on(),
-        QST_DND => crate::shell::qs_ops::dnd_is_on(),
+        QST_DND => dnd_is_on(),
         QST_NEARBY => qs_is_nearby_on(),
         QST_MIC => qs_consent_allowed(QS_MIC_SUB),
         QST_LOC => qs_consent_allowed(QS_LOC_SUB),
         QST_CAST => qs_is_casting_active(),
-        QST_VPN => crate::shell::qs_ops::vpn_is_any_connected(),
+        QST_VPN => vpn_is_any_connected(),
         _ => false,
     }
 }

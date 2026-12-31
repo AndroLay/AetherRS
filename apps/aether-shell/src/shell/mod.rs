@@ -2,15 +2,12 @@
 //! Shared standalone-safe surface modules live in `aether_shell_rt` (Layer 1) and are re-exported here.
 #![deny(dead_code, unused_imports, unused_variables)]
 
-pub use aether_shell_core::{qs_link, qs_ops};
-pub use aether_shell_core::agenda::cal_oauth;
 pub use aether_shell_rt::{
     away, calendar_sync, hooks, island_host, lyrics, media_worker, monitors, nightlight, notch, notifications, popups, shell_downloads as downloads, standalone, starting, sys_metrics, theme_fade, widgets,
 };
 
 pub mod shell_mode;
 pub mod elevate;
-pub(crate) use aether_shell_core::links::foreign_menu;
 pub mod other_windows;
 pub mod icon_worker;
 pub mod menu;

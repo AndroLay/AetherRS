@@ -248,8 +248,8 @@ impl App {
             self.stroke(card_r, 12.0, p.line, 1.0);
         }
 
-        let h = aether_shell_core::qs_link::hotspot();
-        let busy = aether_shell_core::qs_link::hotspot_busy();
+        let h = aether_shell_core::quick::hotspot::hotspot();
+        let busy = aether_shell_core::quick::hotspot::hotspot_busy();
         let ssid_val = if self.hs_dirty { &self.hs_ssid } else if !h.name.is_empty() { &h.name } else { &self.hs_ssid };
         let pass_val = if self.hs_dirty { &self.hs_pass } else if !h.password.is_empty() { &h.password } else { &self.hs_pass };
         let band_val = if self.hs_dirty { self.hs_band } else { h.band };
@@ -1143,7 +1143,7 @@ impl App {
                 }
             }
             model::Act::HotspotConfig => {
-                let h = aether_shell_core::qs_link::hotspot();
+                let h = aether_shell_core::quick::hotspot::hotspot();
                 let Some(ssid) = crate::app_frame::prompt_text(
                     self.h,
                     "Mobile Hotspot network name",
@@ -1160,7 +1160,7 @@ impl App {
                 ) else {
                     return;
                 };
-                aether_shell_core::qs_link::hotspot_name(ssid, pass);
+                aether_shell_core::quick::hotspot::hotspot_name(ssid, pass);
                 self.set_status("Updating Mobile Hotspot credentials\u{2026}".into(), true);
             }
             model::Act::ProxySetScript => {
@@ -2191,7 +2191,7 @@ impl App {
             }
             "network" | "net_wifi" | "net_wifi_known" | "net_ethernet" | "net_bluetooth" | "net_vpn" | "net_hotspot" | "net_proxy" => {
                 model::net_info::refresh_async(true);
-                aether_shell_core::qs_link::hotspot_refresh();
+                aether_shell_core::quick::hotspot::hotspot_refresh();
                 if let Some(pg) = self.pages.iter().position(|pg| pg.id == "net_wifi") {
                     self.pages[pg].items = model::wifi_page_items();
                 }
@@ -3021,7 +3021,7 @@ impl App {
     }
 
     fn sync_hotspot_draft(&mut self) {
-        let h = aether_shell_core::qs_link::hotspot();
+        let h = aether_shell_core::quick::hotspot::hotspot();
         let key = (h.name.clone(), h.password.clone(), h.band);
         if !self.hs_dirty || self.hs_synced != key {
             if !self.hs_dirty {
@@ -3046,7 +3046,7 @@ impl App {
         }
         self.hs_dirty = false;
         self.hs_field = 0;
-        aether_shell_core::qs_link::hotspot_configure(ssid, pass, Some(self.hs_band));
+        aether_shell_core::quick::hotspot::hotspot_configure(ssid, pass, Some(self.hs_band));
         self.set_status("Saving Mobile Hotspot configuration\u{2026}".into(), true);
     }
 
@@ -3310,7 +3310,7 @@ impl App {
             }
             Some(Hit::HotspotRefresh) => {
                 self.hs_dirty = false;
-                aether_shell_core::qs_link::hotspot_refresh();
+                aether_shell_core::quick::hotspot::hotspot_refresh();
                 self.set_status("Refreshing Mobile Hotspot status\u{2026}".into(), true);
             }
             Some(Hit::GuidePrev) => {

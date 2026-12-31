@@ -8,37 +8,39 @@ use aether_shell_rt::theme::PALETTE;
 use aether_shell_rt::win::sf;
 use crate::features::panel_area::{pan_down, pan_hit, pan_hover};
 use crate::features::panel_area::ids::PAN_HOV;
-use crate::shell::qs_ops::{self, BtAuthKind};
+use aether_shell_core::quick::bt_ask::BtAuthKind;
 use super::{radio, with};
 use super::pages::*;
 use super::parts::*;
+use aether_shell_core::quick::bluetooth::{bt_devices, bt_refresh_fast, bt_start_scan, bt_toggle_or_pair, bt_unpair};
+use aether_shell_core::quick::bt_ask::{bt_auth_prompt, bt_cancel_auth, bt_is_scanning, bt_status_text, bt_submit_auth};
 
 /// The longest PIN.
 const MOST: usize = 16;
 
 /// The page opens.
 pub fn opened() {
-    qs_ops::bt_refresh_fast();
+    bt_refresh_fast();
     // Whoever opens this page looks for a device. But searching makes the sound of a connected headset stutter, so
     // then it waits for the button.
-    if radio::bluetooth() == 1 && !qs_ops::bt_devices().iter().any(|d| d.connected) {
-        qs_ops::bt_start_scan();
+    if radio::bluetooth() == 1 && !bt_devices().iter().any(|d| d.connected) {
+        bt_start_scan();
     }
 }
 
 /// The line below the title, and whether Bluetooth is on.
 pub fn header() -> (String, bool) {
     let bt_on = radio::bluetooth() == 1;
-    let said = if qs_ops::bt_is_scanning() {
+    let said = if bt_is_scanning() {
         "Looking for devices nearby...".into()
     } else if !bt_on {
         "Bluetooth is turned off".into()
     } else {
-        let s = qs_ops::bt_status_text();
+        let s = bt_status_text();
         if !s.is_empty() {
             s
         } else {
-            let c = qs_ops::bt_devices().iter().filter(|d| d.connected).count();
+            let c = bt_devices().iter().filter(|d| d.connected).count();
             if c > 0 { format!("{c} connected") } else { "No device is connected".into() }
         }
     };
@@ -50,7 +52,7 @@ pub fn tile_label(bt_on: bool) -> String {
     if !bt_on {
         return "Bluetooth".into();
     }
-    let devs = qs_ops::bt_devices();
+    let devs = bt_devices();
     let conn: Vec<_> = devs.iter().filter(|d| d.connected).collect();
     match conn.len() {
         0 => "Not connected".into(),
@@ -64,7 +66,7 @@ pub fn draw(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
     let bt_on = radio::bluetooth() == 1;
 
     // Inline Pairing / Auth Card (PIN / Passkey / Numeric Comparison)
-    if let Some(prompt) = qs_ops::bt_auth_prompt() {
+    if let Some(prompt) = bt_auth_prompt() {
         let needs_input = matches!(prompt.kind, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput);
         let ch = if needs_input { sf(128.0) } else { sf(116.0) };
         let c1 = *y + ch;
@@ -139,10 +141,10 @@ pub fn draw(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
         return;
     }
 
-    let devs = qs_ops::bt_devices();
+    let devs = bt_devices();
     if devs.is_empty() {
         draw_card(lx, *y, rx, *y + sf(66.0), sf(12.0), pal.chip, pal.line);
-        text(if qs_ops::bt_is_scanning() { "Looking for devices..." } else { "No Bluetooth devices found" }, TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.text, 1.0);
+        text(if bt_is_scanning() { "Looking for devices..." } else { "No Bluetooth devices found" }, TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.text, 1.0);
         text("Put the device in pairing mode. The arrow above looks again", TF_SUB.borrow().as_ref(), lx + sf(14.0), *y + sf(33.0), rx - sf(14.0), *y + sf(54.0), pal.sub, 1.0);
         return;
     }
@@ -266,21 +268,21 @@ fn edit(f: impl FnOnce(&mut String)) {
 
 fn give_up() {
     drop(with(|s| std::mem::take(&mut s.pin)));
-    qs_ops::bt_cancel_auth();
+    bt_cancel_auth();
 }
 
 fn submit() {
-    qs_ops::bt_submit_auth(with(|s| std::mem::take(&mut s.pin)));
+    bt_submit_auth(with(|s| std::mem::take(&mut s.pin)));
 }
 
 /// The kind of pairing that waits for something to be typed.
 fn asks() -> Option<BtAuthKind> {
-    qs_ops::bt_auth_prompt().map(|p| p.kind).filter(|k| matches!(k, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput))
+    bt_auth_prompt().map(|p| p.kind).filter(|k| matches!(k, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput))
 }
 
 /// A key while the page is open. `true` = it was for the pairing.
 pub fn key(vk: u16) -> bool {
-    if qs_ops::bt_auth_prompt().is_none() {
+    if bt_auth_prompt().is_none() {
         return false;
     }
     if vk == VK_ESCAPE.0 {
@@ -315,19 +317,19 @@ pub fn typed(ch: u16, c: char) -> bool {
 
 /// A click on something of this page.
 pub fn activate(id: i32) -> bool {
-    let device = |from: i32| qs_ops::bt_devices().get((id - from) as usize).cloned();
+    let device = |from: i32| bt_devices().get((id - from) as usize).cloned();
     match id {
-        SUB_ID_BT_SCAN => qs_ops::bt_start_scan(),
+        SUB_ID_BT_SCAN => bt_start_scan(),
         SUB_ID_BT_AUTH_OK => submit(),
         SUB_ID_BT_AUTH_CANCEL => give_up(),
         _ if (SUB_ID_BT_BASE..SUB_ID_BT_BASE + 15).contains(&id) => {
             if let Some(d) = device(SUB_ID_BT_BASE) {
-                qs_ops::bt_toggle_or_pair(d);
+                bt_toggle_or_pair(d);
             }
         }
         _ if (SUB_ID_BT_RM_BASE..SUB_ID_BT_RM_BASE + 15).contains(&id) => {
             if let Some(d) = device(SUB_ID_BT_RM_BASE) {
-                qs_ops::bt_unpair(d);
+                bt_unpair(d);
             }
         }
         _ => return false,

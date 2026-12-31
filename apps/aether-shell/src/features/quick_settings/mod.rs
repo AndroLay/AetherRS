@@ -46,6 +46,8 @@ pub use brightness::arrived as brightness_arrived;
 pub use levels::{drag, drag_end, toggle_mute, wheel};
 pub use tiles::{qs_is_tile as is_tile, qs_tile_hold as hold, qs_toggle_dark as toggle_dark};
 pub use view::draw;
+use aether_shell_core::quick::hotspot::hotspot_refresh;
+use aether_shell_core::quick::switches::{battery_saver_on, refresh_aside};
 
 /// The timer that takes a short message away, a little after its time.
 const TOAST_TIMER: usize = 88;
@@ -183,12 +185,12 @@ pub fn opened() {
     let dark = !windows_uses_light();
     let mut sps = SYSTEM_POWER_STATUS::default();
     let ok = unsafe { GetSystemPowerStatus(&mut sps) }.is_ok();
-    let saver = ok && (sps.SystemStatusFlag & 1) != 0 || crate::shell::qs_ops::battery_saver_on();
+    let saver = ok && (sps.SystemStatusFlag & 1) != 0 || battery_saver_on();
     brightness::read();
     let out = output_name();
     with(|s| s.out = out);
-    crate::shell::qs_ops::refresh_aside();
-    crate::shell::qs_link::hotspot_refresh();
+    refresh_aside();
+    hotspot_refresh();
     crate::shell::nightlight::follow_windows();
     radio::start(0, false);
     with(|s| {

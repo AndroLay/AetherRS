@@ -129,7 +129,7 @@ pub(super) fn changed(wp: WPARAM, lp: LPARAM) -> LRESULT {
     crate::features::dock::tooltip::tip_refresh(IT_VOL, VOL_WHEEL.replace(false));
     super::widgets::widgets_on_volume();
     notch_volume(pv, pm); // the volume shown in the notch (or popup HUD when notch is off)
-    if pv >= 0 && (new_vol != pv || (pm && !new_mute)) && !new_mute && new_vol > 0 && !super::qs_ops::dnd_is_on() {
+    if pv >= 0 && (new_vol != pv || (pm && !new_mute)) && !new_mute && new_vol > 0 && !aether_shell_core::quick::switches::dnd_is_on() {
         if ini_int("shell", "volsound", 1) != 0 {
             let theme = ini_string("shell", "sounds", "windows", 16);
             let sv = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;

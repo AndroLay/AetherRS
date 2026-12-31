@@ -14,11 +14,14 @@ use aether_shell_rt::win::sf;
 use crate::features::panel_area;
 use crate::features::panel_area::{Ask, pan_down, pan_hover};
 use crate::features::panel_area::ids::PAN_HOV;
-use crate::shell::qs_ops;
 use super::{access, bluetooth, form, night, radio, repaint, screen, sound, switches, vpn, with};
 use super::parts::*;
 use super::state::{State, slide_ms};
 use super::vpn::Login;
+use aether_shell_core::quick::bluetooth::bt_refresh_fast;
+use aether_shell_core::quick::bt_ask::{bt_cancel_auth, bt_is_scanning};
+use aether_shell_core::quick::switches::nearby_level;
+use aether_shell_core::quick::vpn::{vpn_is_any_connected, vpn_refresh, vpn_status_text};
 
 pub const SUB_NONE: i32 = 0;
 pub const SUB_BT: i32 = 1;
@@ -77,7 +80,7 @@ pub fn close() {
         s.pin = Secret::NEW;
         s.login = Login::NEW;
     });
-    qs_ops::bt_cancel_auth();
+    bt_cancel_auth();
     with(State::forget_typed);
 }
 
@@ -91,11 +94,11 @@ pub fn open(sub: i32) {
     match sub {
         SUB_BT => bluetooth::opened(),
         SUB_AUDIO => sound::refresh(),
-        SUB_VPN => qs_ops::vpn_refresh(),
+        SUB_VPN => vpn_refresh(),
         SUB_PROJECT => screen::read_projecting(),
         SUB_DISPLAY => screen::read(),
         SUB_DEVICES => {
-            qs_ops::bt_refresh_fast();
+            bt_refresh_fast();
             sound::refresh();
             access::read_printers();
         }
@@ -207,10 +210,10 @@ pub fn draw(w: f32, h: f32) {
         }
         SUB_AUDIO => ("Sound & Volume Mixer", "Output devices & app volume".into(), false, false),
         SUB_VPN => {
-            let st = qs_ops::vpn_status_text();
+            let st = vpn_status_text();
             let sub_s = if !st.is_empty() {
                 st
-            } else if qs_ops::vpn_is_any_connected() {
+            } else if vpn_is_any_connected() {
                 "Connected".into()
             } else {
                 "Not connected".into()
@@ -225,7 +228,7 @@ pub fn draw(w: f32, h: f32) {
         }
         SUB_ACCESS => ("Accessibility", "Seeing, hearing, and typing".into(), false, false),
         SUB_NEARBY => {
-            let lvl = qs_ops::nearby_level();
+            let lvl = nearby_level();
             let s = match lvl {
                 1 => "My devices only",
                 2 => "Everyone nearby",
@@ -265,7 +268,7 @@ pub fn draw(w: f32, h: f32) {
             (sx0 + sx1) * 0.5,
             hdr_cy,
             sf(9.0),
-            if qs_ops::bt_is_scanning() { pal.accent_ink } else { pal.glyph },
+            if bt_is_scanning() { pal.accent_ink } else { pal.glyph },
             1.0,
         );
     }

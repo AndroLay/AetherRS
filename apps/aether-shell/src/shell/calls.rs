@@ -95,7 +95,7 @@ pub(super) fn install() {
         });
     });
     aether_shell_core::devices::printers::set_bt_devices_hook(|| {
-        super::qs_ops::bt_devices()
+        aether_shell_core::quick::bluetooth::bt_devices()
             .into_iter()
             .map(|d| aether_shell_core::devices::printers::BtDeviceLite {
                 name: d.name,
@@ -106,7 +106,7 @@ pub(super) fn install() {
             })
             .collect()
     });
-    aether_shell_core::qs_ops::set_panel_repaint_hook(|| {
+    aether_shell_core::quick::panel::set_panel_repaint_hook(|| {
         let h = PAN.get();
         if !h.0.is_null() {
             w12_invalidate(h, None, false);
@@ -115,5 +115,5 @@ pub(super) fn install() {
             false
         }
     });
-    aether_shell_core::qs_ops::set_dnd_flush_hook(super::popups::flush_dnd_digest);
+    aether_shell_core::quick::switches::set_dnd_flush_hook(super::popups::flush_dnd_digest);
 }

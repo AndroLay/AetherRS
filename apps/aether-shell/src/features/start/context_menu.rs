@@ -24,7 +24,7 @@ use super::state::{START, ST_ALL_APPS_MODE, ST_Q_LEN};
 
 /// Menu messages passed on by Start's window procedure. True when handled.
 pub fn start_context_menu_message(_h: HWND, m: u32, wp: WPARAM, _lp: LPARAM, result: &mut LRESULT) -> bool {
-    let ours = crate::shell::foreign_menu::on_message(m, wp);
+    let ours = aether_shell_core::links::foreign_menu::on_message(m, wp);
     if ours {
         *result = LRESULT(0);
     }
@@ -160,10 +160,10 @@ fn start_keyboard_context_hit() -> Option<i32> {
 fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
     // Set first: nothing may open a second menu while the entries of other programs are being read.
     START_CONTEXT_MENU_OPEN.set(true);
-    let asked = crate::shell::foreign_menu::ask(What::Name(parsing.to_string()), CMF_NORMAL | CMF_EXTENDEDVERBS);
+    let asked = aether_shell_core::links::foreign_menu::ask(What::Name(parsing.to_string()), CMF_NORMAL | CMF_EXTENDEDVERBS);
     let app = ctx_app(parsing, file_hit);
     let answer = asked.wait(std::time::Duration::from_millis(2500));
-    let replaced = matches!(answer, Err(crate::shell::foreign_menu::NoMenu::Replaced));
+    let replaced = matches!(answer, Err(aether_shell_core::links::foreign_menu::NoMenu::Replaced));
     let (_open, mut others) = answer.ok().unzip();
     let sv = others.as_mut().map(|v| take_own_verbs(v, file_hit)).unwrap_or_default();
     // Start may have been closed while the entries were read.
@@ -172,7 +172,7 @@ fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
     let Some((m, sub)) = still_open.then(|| unsafe { CreatePopupMenu().ok().zip(CreatePopupMenu().ok()) }).flatten() else {
         return START_CONTEXT_MENU_OPEN.set(false);
     };
-    crate::shell::foreign_menu::fill(sub, others.as_deref().unwrap_or_default());
+    aether_shell_core::links::foreign_menu::fill(sub, others.as_deref().unwrap_or_default());
     menu_build(m, &app, &sv, Some(sub));
     // An empty submenu isn't added to m, so it is destroyed here.
     if unsafe { GetMenuItemCount(Some(sub)) } <= 0 {
@@ -184,7 +184,7 @@ fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
     let command = crate::shell::menu::track_menu_ex(m, owner, pt, flags) as u32;
     START_CONTEXT_MENU_OPEN.set(false);
     let _ = unsafe { DestroyMenu(m) };
-    let mut invoke_shell = |id: u32| crate::shell::foreign_menu::run(id, pt);
+    let mut invoke_shell = |id: u32| aether_shell_core::links::foreign_menu::run(id, pt);
     if command >= 0x9000 {
         menu_run(command, &app, parsing, &sv, &mut invoke_shell);
     } else if command != 0 {

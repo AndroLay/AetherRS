@@ -81,7 +81,7 @@ pub(super) fn device(wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
     let had = USB_COUNT.get() > 0;
     crate::features::usb::refresh(ev == DBT_DEVICEARRIVAL);
-    if !super::qs_ops::dnd_is_on() {
+    if !aether_shell_core::quick::switches::dnd_is_on() {
         use std::sync::atomic::{AtomicU64, Ordering};
         static LAST_DEV_SND: AtomicU64 = AtomicU64::new(0);
         let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };

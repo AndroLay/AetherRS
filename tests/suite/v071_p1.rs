@@ -167,7 +167,7 @@ fn settings_store_undo_and_smart_dialog_placement() {
 
 #[test]
 fn bluetooth_pairing_api_loads_from_bthprops_never_error_127() {
-    use aether_rs::shell::qs_ops::{bt_auth_dll_available, bt_error_text};
+    use aether_shell_core::quick::bluetooth::{bt_auth_dll_available, bt_error_text};
     assert!(
         bt_auth_dll_available(),
         "BluetoothAuthenticateDeviceEx must resolve from bthprops.cpl on Windows (prevents error 127)"

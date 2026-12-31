@@ -1,6 +1,6 @@
 //! What Quick Settings remembers while it is open, without Windows.
 
-use aether_shell_core::qs_ops::DisplaySummary;
+use aether_shell_core::quick::display::DisplaySummary;
 use aether_shell_core::quick::secret::Secret;
 
 use super::brightness::Brightness;

@@ -25,7 +25,7 @@ You want to change something and don't know where it is? This page answers that.
 | Which edge a taskbar is at, how thick it is, what it keeps free | `apps/aether-shell/src/features/bar_place.rs` |
 | Tray icons | `apps/aether-shell/src/features/tray/` (the example for new code) |
 | Start and search | `apps/aether-shell/src/features/start` (see its README) |
-| Quick Settings | `apps/aether-shell/src/features/quick_settings/`, `crates/aether-shell-core/src/qs_ops.rs` |
+| Quick Settings | `apps/aether-shell/src/features/quick_settings/`, `crates/aether-shell-core/src/quick/` |
 | Shortcuts, the Win key, screen corners | `apps/aether-shell/src/features/hotkeys/`, `apps/aether-shell/src/shell/shell_key.rs`, `apps/aether-shell/src/shell/keyboard_hook.rs`, `apps/aether-shell/src/features/personal/` |
 | Opening programs, folders, Windows apps and Settings | `apps/aether-shell/src/shell/open/` |
 | Popup menus, windows of other programs, short messages | `apps/aether-shell/src/shell/menu.rs`, `apps/aether-shell/src/shell/other_windows.rs`, `apps/aether-shell/src/shell/toast.rs` |

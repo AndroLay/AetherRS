@@ -239,9 +239,9 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
         // Win+Ctrl+<key>
         match vk {
             0x4C => {
-                let _ = crate::shell::qs_ops::toggle_live_captions();
+                let _ = aether_shell_core::quick::access::toggle_live_captions();
             }
-            0x43 => crate::shell::qs_ops::acc_toggle_color_filter(),
+            0x43 => aether_shell_core::quick::access::acc_toggle_color_filter(),
             0x4F => {
                 let _ = unsafe {
                     ShellExecuteW(None, w!("open"), w!("osk.exe"), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)

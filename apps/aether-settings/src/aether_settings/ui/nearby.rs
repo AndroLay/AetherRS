@@ -2,11 +2,15 @@
 //! the rest. A click opens a line where it stands: with the password box, the code to compare, or what else can be done.
 
 use super::*;
-use aether_shell_core::qs_ops as bt;
-use aether_shell_core::qs_ops::{BtAuthKind, BtAuthPrompt, BtDevice, VpnEntry};
+use aether_shell_core::quick::bt_ask::{BtAuthKind, BtAuthPrompt, BtDevice};
+use aether_shell_core::quick::vpn::VpnEntry;
 use aether_shell_core::devices::audio_outputs as qs_sub;
 use aether_shell_core::devices::wifi;
 use aether_shell_core::devices::wifi::{Lock, Net};
+use aether_shell_core::quick::bluetooth::{bt_devices, bt_refresh_fast, bt_start_scan, bt_toggle_or_pair, bt_unpair};
+use aether_shell_core::quick::bt_ask::{bt_auth_prompt, bt_cancel_auth, bt_is_scanning, bt_status_text, bt_submit_auth};
+use aether_shell_core::quick::panel::{bt_tell, invalidate_panel};
+use aether_shell_core::quick::vpn::{vpn_entries, vpn_refresh, vpn_status_text, vpn_toggle};
 
 const LINE: f32 = 50.0;
 const HEAD: f32 = 34.0;
@@ -163,17 +167,17 @@ impl Near {
 
         let mut out = Vec::new();
         if model::live_switch_state(model::LiveSwitch::Bluetooth) {
-            if let Some(a) = bt::bt_auth_prompt() {
+            if let Some(a) = bt_auth_prompt() {
                 out.push(What::Ask(a));
             }
-            let (known, new): (Vec<BtDevice>, Vec<BtDevice>) = bt::bt_devices().into_iter().filter(|d| !d.name.trim().is_empty()).partition(|d| d.remembered || d.connected);
+            let (known, new): (Vec<BtDevice>, Vec<BtDevice>) = bt_devices().into_iter().filter(|d| !d.name.trim().is_empty()).partition(|d| d.remembered || d.connected);
             if !known.is_empty() {
                 out.push(What::Head("My devices", false));
                 out.extend(known.into_iter().map(What::Dev));
             }
-            out.push(What::Head("Devices nearby", bt::bt_is_scanning()));
+            out.push(What::Head("Devices nearby", bt_is_scanning()));
             if new.is_empty() {
-                out.push(What::Say(if bt::bt_is_scanning() { "Looking for devices. Put the new one into pairing mode\u{2026}" } else { "No other devices found" }.into()));
+                out.push(What::Say(if bt_is_scanning() { "Looking for devices. Put the new one into pairing mode\u{2026}" } else { "No other devices found" }.into()));
             }
             out.extend(new.into_iter().map(What::Dev));
         } else {
@@ -181,7 +185,7 @@ impl Near {
         }
         self.devs = self.put(out);
 
-        let all = bt::vpn_entries();
+        let all = vpn_entries();
         self.vpns = self.put(if all.is_empty() { vec![What::Say("No VPN yet. Add one in Quick Settings".into())] } else { all.into_iter().map(What::Vpn).collect() });
         let outs = OUTS.lock().map(|o| o.clone()).unwrap_or_default();
         let none = vec![What::Say("No speakers or headphones found".into())];
@@ -235,7 +239,7 @@ fn refresh_printers_bg() {
         if let Ok(mut g) = PRINTERS.lock() {
             *g = list;
         }
-        bt::invalidate_panel();
+        invalidate_panel();
     });
 }
 
@@ -243,10 +247,10 @@ fn scan_printers_bg() {
     if PRINTER_SCANNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    bt::invalidate_panel();
+    invalidate_panel();
     let _ = std::thread::Builder::new().name("printers-scan".into()).spawn(|| {
         aether_shell_core::devices::printers::set_bt_devices_hook(|| {
-            bt::bt_devices()
+            bt_devices()
                 .into_iter()
                 .map(|d| aether_shell_core::devices::printers::BtDeviceLite {
                     name: d.name,
@@ -263,7 +267,7 @@ fn scan_printers_bg() {
         }
         PRINTER_SCANNED.store(true, std::sync::atomic::Ordering::Relaxed);
         PRINTER_SCANNING.store(false, std::sync::atomic::Ordering::SeqCst);
-        bt::invalidate_panel();
+        invalidate_panel();
     });
 }
 
@@ -283,7 +287,7 @@ fn look_for_outputs(choose: Option<String>) {
         if com {
             unsafe { CoUninitialize() };
         }
-        bt::invalidate_panel();
+        invalidate_panel();
     });
 }
 
@@ -322,13 +326,13 @@ impl App {
         // SAFETY: a timer of our own window.
         unsafe {
             if !self.near_page() || self.on_folder_page() {
-                bt::bt_tell(HWND::default());
+                bt_tell(HWND::default());
                 let _ = KillTimer(Some(self.h), T_NEAR);
                 return self.near_changed();
             }
             let _ = SetTimer(Some(self.h), T_NEAR, 12_000, None);
         }
-        bt::bt_tell(self.h);
+        bt_tell(self.h);
         if self.pages[self.page].id == "display" {
             look_for_outputs(None);
             return self.near_changed();
@@ -338,13 +342,13 @@ impl App {
             return self.near_changed();
         }
         wifi::look(self.h);
-        bt::vpn_refresh();
+        vpn_refresh();
         // Asking Windows for the paired devices can take a moment.
         let _ = std::thread::Builder::new().name("bt-known".into()).spawn(|| {
-            bt::bt_refresh_fast();
-            bt::invalidate_panel();
+            bt_refresh_fast();
+            invalidate_panel();
             if model::live_switch_state(model::LiveSwitch::Bluetooth) {
-                bt::bt_start_scan();
+                bt_start_scan();
             }
         });
         self.near_changed();
@@ -360,14 +364,14 @@ impl App {
         if self.pages[self.page].id == "printers" {
             return refresh_printers_bg();
         }
-        bt::vpn_refresh();
+        vpn_refresh();
         // While somebody types nothing should move under the pointer.
         if self.near.open.is_empty() {
             wifi::look(self.h);
         }
         let _ = std::thread::Builder::new().name("bt-known".into()).spawn(|| {
-            bt::bt_refresh_fast();
-            bt::invalidate_panel();
+            bt_refresh_fast();
+            invalidate_panel();
         });
     }
 
@@ -383,7 +387,7 @@ impl App {
         if self.on_folder_page() {
             return redraw(self.h);
         }
-        let said = [bt::bt_status_text(), bt::vpn_status_text()].into_iter().find(|s| !s.is_empty() && *s != self.near_said).unwrap_or_default();
+        let said = [bt_status_text(), vpn_status_text()].into_iter().find(|s| !s.is_empty() && *s != self.near_said).unwrap_or_default();
         if !said.is_empty() && said != self.near_said {
             self.near_said = said.clone();
             self.set_status(said, true);
@@ -423,8 +427,8 @@ impl App {
                 true
             }
             VK_ESCAPE => {
-                if bt::bt_auth_prompt().is_some() {
-                    bt::bt_cancel_auth();
+                if bt_auth_prompt().is_some() {
+                    bt_cancel_auth();
                 }
                 self.near_open(String::new());
                 true
@@ -492,7 +496,7 @@ impl App {
                     scan_printers_bg();
                 } else {
                     wifi::look(self.h);
-                    bt::bt_start_scan();
+                    bt_start_scan();
                 }
                 self.near_changed();
             }
@@ -511,30 +515,30 @@ impl App {
             (What::Net(n), _) if !l.open && !n.connected && n.lock == Lock::Other && n.profile.is_empty() => self.near_join(n),
             (What::Dev(d), MAIN) => {
                 self.near_open(String::new());
-                bt::bt_toggle_or_pair(d);
+                bt_toggle_or_pair(d);
                 self.near_changed();
             }
             (What::Dev(d), SECOND) => {
                 self.near_open(String::new());
-                bt::bt_unpair(d);
+                bt_unpair(d);
                 self.near_changed();
             }
             (What::Dev(d), _) if !d.remembered && !d.connected => {
-                bt::bt_toggle_or_pair(d);
+                bt_toggle_or_pair(d);
                 self.near_changed();
             }
             (What::Ask(a), MAIN) => {
                 let code = if wants_code(&a) { std::mem::take(&mut self.near.q) } else { a.code.unwrap_or_default() };
-                bt::bt_submit_auth(code.into());
+                bt_submit_auth(code.into());
                 self.near_open(String::new());
             }
             (What::Ask(_), SECOND) => {
-                bt::bt_cancel_auth();
+                bt_cancel_auth();
                 self.near_open(String::new());
             }
             (What::Vpn(v), MAIN) => {
                 self.near_open(String::new());
-                bt::vpn_toggle(v.name, v.connected, None, None);
+                vpn_toggle(v.name, v.connected, None, None);
                 self.near_changed();
             }
             (What::Out(id, name, ..), _) => {
@@ -608,7 +612,7 @@ impl App {
                             if let Ok(mut g) = PRINTERS.lock() {
                                 *g = list;
                             }
-                            bt::invalidate_panel();
+                            invalidate_panel();
                         });
                     }
                     aether_shell_core::devices::printers::ConnKind::Usb => {

@@ -208,7 +208,7 @@ fn on_key(vk: u32) -> bool {
 /// The desktop window's messages this module handles (mouse, keyboard, menu, rename, changes). `None` = pass on to
 /// desk_proc/DefWindowProc.
 pub fn desk_icons_on_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-    if crate::shell::foreign_menu::on_message(m, wp) {
+    if aether_shell_core::links::foreign_menu::on_message(m, wp) {
         return Some(LRESULT(0));
     }
     if let Some(r) = menu_msg(m, wp, lp) {

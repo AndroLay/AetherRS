@@ -25,7 +25,7 @@ opens Windows' Settings, except connecting a wireless display: Windows gives tha
 | `switches.rs` | the pages for colours, airplane mode, hotspot, power, microphone and location |
 | `preview.rs` | pictures with made-up data (debug builds only) |
 
-What talks to Bluetooth, VPN and the hotspot is in `crates/aether-shell-core/src/qs_ops.rs`.
+What talks to Bluetooth, VPN and the hotspot is in `crates/aether-shell-core/src/quick/`.
 
 ## What must stay as it is
 

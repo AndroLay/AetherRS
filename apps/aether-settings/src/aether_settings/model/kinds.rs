@@ -219,7 +219,7 @@ pub enum Kind {
     Place { def: &'static str, off: bool },
     /// The Wi-Fi networks around, to join one (`aether_shell_core::devices::wifi`).
     WifiList,
-    /// The Bluetooth devices around, to connect or pair them (`shell::qs_ops`).
+    /// The Bluetooth devices around, to connect or pair them (`aether_shell_core::quick`).
     BtList,
     /// The VPN connections of this PC.
     VpnList,
@@ -439,7 +439,7 @@ pub enum Act {
     NotchResetDefault,
     /// Install an application by WinGet package ID from Aether App Manager.
     InstallAppWinget,
-    /// Network and Internet actions (`model::net_info` & `qs_link`).
+    /// Network and Internet actions (`model::net_info` & `quick::hotspot`).
     NetInfo(u8),
     NetForgetWifi,
     /// Forget a specific saved Wi-Fi profile by index from `net_info::snapshot().wifi_known`.

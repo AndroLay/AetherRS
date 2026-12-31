@@ -133,7 +133,7 @@ pub fn draw(w: f32, h: f32) {
     } else {
         "Notifications".to_string()
     };
-    let dnd_on = crate::shell::qs_ops::dnd_is_on();
+    let dnd_on = aether_shell_core::quick::switches::dnd_is_on();
     let dnd_r = if notifs.is_empty() { rx } else { rx - sf(66.0) };
     let dnd_w = if dnd_on { sf(74.0) } else { sf(30.0) };
     let dnd_l = dnd_r - dnd_w;

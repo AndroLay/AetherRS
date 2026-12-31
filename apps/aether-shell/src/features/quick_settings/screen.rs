@@ -5,19 +5,22 @@ use aether_shell_rt::theme::PALETTE;
 use aether_shell_rt::win::sf;
 use crate::features::panel_area::pan_hover;
 use crate::features::panel_area::ids::QS_ON_INK;
-use crate::shell::qs_ops::{self, DisplaySummary, ProjectMode};
+use aether_shell_core::quick::display::{DisplaySummary, ProjectMode};
 use super::with;
 use super::pages::*;
 use super::parts::*;
+use aether_shell_core::quick::display::{
+    display_query, display_set_hz, display_set_orientation, project_apply, project_current_mode,
+};
 
 /// Asks Windows for the screen; not while the state is borrowed.
 pub fn read() {
-    let now = qs_ops::display_query();
+    let now = display_query();
     with(|s| s.screen = Some(now));
 }
 
 pub fn read_projecting() {
-    let now = qs_ops::project_current_mode() as i32;
+    let now = project_current_mode() as i32;
     with(|s| s.projecting = now);
 }
 
@@ -137,18 +140,18 @@ pub fn activate(id: i32) -> bool {
                 2 => ProjectMode::Extend,
                 _ => ProjectMode::External,
             };
-            if qs_ops::project_apply(mode) {
+            if project_apply(mode) {
                 with(|s| s.projecting = mode as i32);
             }
         }
         _ if (SUB_ID_DISP_HZ_BASE..SUB_ID_DISP_HZ_BASE + 8).contains(&id) => {
             let idx = (id - SUB_ID_DISP_HZ_BASE) as usize;
-            if with(|s| s.screen.as_ref()?.avail_hz.get(idx).copied()).is_some_and(qs_ops::display_set_hz) {
+            if with(|s| s.screen.as_ref()?.avail_hz.get(idx).copied()).is_some_and(display_set_hz) {
                 read();
             }
         }
         _ if (SUB_ID_DISP_ORI_BASE..SUB_ID_DISP_ORI_BASE + 4).contains(&id) => {
-            if qs_ops::display_set_orientation((id - SUB_ID_DISP_ORI_BASE) as u32) {
+            if display_set_orientation((id - SUB_ID_DISP_ORI_BASE) as u32) {
                 read();
             }
         }
