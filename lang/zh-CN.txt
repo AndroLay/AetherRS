@@ -5814,3 +5814,7 @@ Middle, right of the notch = 中间，刘海右侧
 Light glass = 浅色玻璃
 Clearer and greyer glass for the taskbar, panels, and widgets in dark mode = 深色模式下任务栏、面板和小组件使用更通透的灰色玻璃
 Wide numbers = 宽数字
+Title and buttons = 标题和按钮
+Title in one line = 单行标题
+Cover only = 仅封面
+Size while music plays = 播放音乐时的大小

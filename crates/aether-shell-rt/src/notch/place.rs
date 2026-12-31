@@ -387,7 +387,7 @@ pub(super) fn nt_target(st: i32) -> NtGeo {
             if nt_compact() {
                 // persistent compact: icon-only pill (cover + equalizer + optional shelf count)
                 let shelf_extra = if NOTCH.shelf.items.borrow().is_empty() { 0.0 } else { sf(26.0) };
-                g.w = sf(120.0) + shelf_extra;
+                g.w = sf(if crate::prefs::NOTCH_COMPACT.get() == 2 { 226.0 } else { 120.0 }) + shelf_extra;
                 g.h = sf(30.0);
                 g.rad = sf(15.0);
             } else {

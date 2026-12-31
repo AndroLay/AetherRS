@@ -184,7 +184,13 @@ fn nt_draw_live(w: f32, h: f32) {
         fill_rr(x, cy - bh * 0.5, x + bw, cy + bh * 0.5, bw * 0.5, tone, 1.0);
     }
     // Live privacy dots inside compact pill if camera/mic is active.
-    let _ = nt_draw_privacy_dots(x_end - 4.0 * (bw + gap) - sf(4.0), cy);
+    let end = nt_draw_privacy_dots(x_end - 4.0 * (bw + gap) - sf(4.0), cy);
+    // The title in one line; while the island still grows there is no room for it.
+    let from = if media_has_art() { sf(32.0) } else { sf(14.0) };
+    if end - from > sf(80.0) {
+        let title = nt_fit(&nt_wstr(&MEDIA.borrow().title), TF_XS.borrow().as_ref(), end - from);
+        text(crate::lang::keep(&title), TF_XS.borrow().as_ref(), from, 0.0, end, h, p.text, 1.0);
+    }
 }
 
 pub(super) fn nt_draw_peek(w: f32, h: f32) {

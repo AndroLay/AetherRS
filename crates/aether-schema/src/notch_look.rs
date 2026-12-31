@@ -257,7 +257,9 @@ pub const HOLD: Pick =
 pub const HUD: Flag = flag("notchhud", "Volume, brightness, and battery", true);
 pub const LIVE: Flag = flag("notchlive", "Show media by itself", false);
 pub const BRIEF: Flag = flag("notchmedtemp", "Only for a moment", false);
-pub const COMPACT: Flag = flag("notchcompact", "Compact media", false);
+/// While music plays by itself. 1 comes from older versions.
+pub const COMPACT: Pick =
+    pick("notchcompact", "Compact media", "0", &[("0", "Title and buttons"), ("2", "Title in one line"), ("1", "Cover only")]);
 pub const LYRICS: Flag = flag("notchlyrics", "Synced lyrics", true);
 pub const ALERTS: Flag = flag("notchnotif", "Show notifications", true);
 pub const ONLY: Flag = flag("notchonly", "Hide Windows banners", true);

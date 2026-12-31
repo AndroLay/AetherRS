@@ -153,7 +153,7 @@ pub static NOTCH_LYRICS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static NOTCH_MEDIA_TEMP: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 // [shell] notchcompact: 1 = small media view (cover + bar, no title). Default 0: title, artist and controls are shown
 // while something plays.
-pub static NOTCH_COMPACT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+pub static NOTCH_COMPACT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Notch appearance: 0=Default(theme), 1=Transparent, 2=Solid, 3=Accent, 4=Custom color.
 /// `[shell] notchshape`: 0 = an island below the edge, 1 = hangs from the edge or the bar there, 3 = lies in the upper bar.
 pub static NOTCH_SHAPE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));

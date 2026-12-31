@@ -5814,3 +5814,7 @@ Middle, right of the notch = Tengah, di kanan notch
 Light glass = Kaca terang
 Clearer and greyer glass for the taskbar, panels, and widgets in dark mode = Kaca yang lebih jernih dan abu-abu untuk bilah tugas, panel, dan widget dalam mode gelap
 Wide numbers = Angka lebar
+Title and buttons = Judul dan tombol
+Title in one line = Judul satu baris
+Cover only = Hanya sampul
+Size while music plays = Ukuran saat musik diputar

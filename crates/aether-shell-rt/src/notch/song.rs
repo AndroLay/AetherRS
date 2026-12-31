@@ -143,7 +143,7 @@ pub(super) fn nt_live_on() -> bool {
 // Persistent compact island (only when notchcompact=1): media playing and not expanded by hover or peek.
 // Default: the full media island (title, artist, controls) whenever there is media, via the non-compact branch in nt_target.
 pub(super) fn nt_compact() -> bool {
-    NOTCH_COMPACT.get() && nt_live_on() && !NOTCH.hover_peek.get() && !NOTCH.full.get() && !NOTCH.drop.hover.get() && !NOTCH.drop.peek.get()
+    NOTCH_COMPACT.get() != 0 && nt_live_on() && !NOTCH.hover_peek.get() && !NOTCH.full.get() && !NOTCH.drop.hover.get() && !NOTCH.drop.peek.get()
 }
 
 // States that may accept hover to expand the island. The idle line does not: only the screen edge or a click opens it.

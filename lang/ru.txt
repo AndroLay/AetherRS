@@ -5814,3 +5814,7 @@ Middle, right of the notch = В середине, справа от выреза
 Light glass = Светлое стекло
 Clearer and greyer glass for the taskbar, panels, and widgets in dark mode = Более прозрачное и серое стекло для панели задач, панелей и виджетов в тёмном режиме
 Wide numbers = Широкие цифры
+Title and buttons = Название и кнопки
+Title in one line = Название в одну строку
+Cover only = Только обложка
+Size while music plays = Размер при воспроизведении

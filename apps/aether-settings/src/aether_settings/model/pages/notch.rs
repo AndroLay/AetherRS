@@ -48,7 +48,7 @@ pub(crate) fn page_notch() -> Page {
             notch(notch_flag(&notch_look::ALWAYS, "Keep the notch line on screen instead of hiding it")).i('\u{E7B3}').g("General"),
             notch(notch_flag(&notch_look::LIVE, "Off: music only appears when you open the notch")).i('\u{E8D6}').g("Media"),
             notch(notch_flag(&notch_look::BRIEF, "Show media when the track changes, then hide it")).i('\u{E916}').g("Media").req("shell", "notchlive", "1", "0"),
-            notch(notch_flag(&notch_look::COMPACT, "Hide the track title")).i('\u{E73F}').g("Media"),
+            notch(notch_pick(&notch_look::COMPACT, "Size while music plays")).i('\u{E73F}').g("Media"),
             notch(notch_flag(&notch_look::LYRICS, "Get lyrics from LRCLIB while music plays")).i('\u{E90B}').g("Media"),
             notch_flag(&notch_look::ALERTS, "What apps tell you appears for a moment").i('\u{EA8F}').g("Notifications"),
             item("shell", "notifstyle", "How notifications look", "In the notch, or as cards at the edge of the screen like in Windows. Without a notch they are always cards", Kind::Choice {

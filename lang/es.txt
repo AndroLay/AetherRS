@@ -5814,3 +5814,7 @@ Middle, right of the notch = Centro, a la derecha del notch
 Light glass = Cristal claro
 Clearer and greyer glass for the taskbar, panels, and widgets in dark mode = Cristal más claro y gris para la barra de tareas, los paneles y los widgets en modo oscuro
 Wide numbers = Números anchos
+Title and buttons = Título y botones
+Title in one line = Título en una línea
+Cover only = Solo la portada
+Size while music plays = Tamaño mientras suena música

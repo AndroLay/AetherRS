@@ -27,7 +27,7 @@ pub fn notch_load() {
     crate::shell_downloads::ON.store(notch_flag(&notch_look::DOWNLOADS), std::sync::atomic::Ordering::Relaxed);
     NOTCH_MEDIA_TEMP.set(notch_flag(&notch_look::BRIEF));
     // Default 0: media shows title and controls. notchcompact=1 brings back the small version without a title.
-    NOTCH_COMPACT.set(notch_flag(&notch_look::COMPACT));
+    NOTCH_COMPACT.set(notch_pick(&notch_look::COMPACT));
     crate::prefs::NOTCH_SIZE.set(notch_num(&notch_look::SIZE));
     crate::prefs::NOTCH_NOTE_ROW.set(notch_flag(&notch_look::NOTE));
     // An older theme or backup may still bring the shape that has another name now.

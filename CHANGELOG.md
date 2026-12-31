@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Notch: while music plays it can show the title in one small line.
 - **Light glass** (Settings, Personalization): clearer, greyer glass for the taskbar, panels, and widgets in dark mode. The desktops on the taskbar can also be shown as wide numbers.
 - Taskbar: Start and the clock can stand in the upper bar of "Top bar and dock" (the clock in its middle), the weather at the left end with words, desktops as Roman numerals, and a frame in a color of your own.
 Ready-made desktops fill the screen: a poster of the time or the date, cards that belong together, and letters of their own
