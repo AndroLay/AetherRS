@@ -5,6 +5,7 @@ mod icons;
 mod plan;
 mod state;
 mod view;
+pub mod ways;
 
 use std::cell::RefCell;
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;

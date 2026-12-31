@@ -13,6 +13,7 @@ Windows. (`docs/decisions/0001-features-in-the-shell.md`)
 | `state.rs` | the history and its file format, the plan as it was read last; its tests | no |
 | `plan.rs` | reads and changes the power plan, asks the battery | yes |
 | `view.rs`, `icons.rs` | drawing | yes |
+| `ways.rs` | the ways to leave the PC (sign out, sleep, restart …) for Start and Win+X; its tests | yes |
 
 ## What comes in
 
@@ -27,6 +28,7 @@ Windows. (`docs/decisions/0001-features-in-the-shell.md`)
 - `battery-history.dat` stays 144 bytes: 24 hours, 24 charges, 24 marks for charging. It is written once an hour.
 - The hours are counted in UTC, so nothing jumps when the clock changes.
 - Nothing is made up: a PC without a battery, or one that doesn't say how much it draws, shows no number.
+- The menus of Start and Win+X offer only what this PC can do: `Can::now`, asked when a menu opens.
 - With a power plan of its own there are no modes; a click leads to the page that says why.
 
 ## What it costs

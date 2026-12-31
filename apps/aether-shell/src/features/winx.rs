@@ -4,7 +4,7 @@ use aether_shell_rt::bar::{ITEMS, IT_START, NBOTTOM, NITEMS, PILLS};
 use aether_shell_rt::ids::WM_WINKEY;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::win::MSG;
-use crate::features::start::start_power_do;
+use crate::features::power::ways::{self, Can, Way};
 use crate::ui_logic::W12_STARTKEY_SEARCH;
 
 // Ids of the commands.
@@ -25,7 +25,7 @@ const WX_SEARCH: i32 = 14;
 const WX_RUN: i32 = 15;
 const WX_DESKTOP: i32 = 16;
 const WX_SWITCH: i32 = 17;
-/// WX_PWR_BASE + a power code: 1 Sleep, 2 Restart, 3 Shut down, 4 Sign out.
+/// WX_PWR_BASE + a way to leave the PC (`power::ways::Way`).
 const WX_PWR_BASE: i32 = 100;
 
 /// ShellExecuteW with an isize result (above 32 = success). `ms-settings:` without a verb goes through `shell_open`
@@ -50,8 +50,9 @@ fn winx_open(file: &str, verb: Option<&str>) -> isize {
 
 /// `WinXRun`.
 fn winx_run(cmd: i32) {
-    if cmd > WX_PWR_BASE && cmd <= WX_PWR_BASE + 6 {
-        start_power_do(cmd - WX_PWR_BASE);
+    if let Some(way) = Way::of(cmd - WX_PWR_BASE) {
+        aether_shell_rt::hooks::panel_close();
+        ways::go(way);
         return;
     }
     match cmd {
@@ -199,14 +200,11 @@ pub fn menu(owner: Option<HWND>) {
             return;
         }
     };
-    winx_item(pw, MF_STRING, (WX_PWR_BASE + 4) as usize, "Sign out");
-    winx_item(pw, MF_STRING, (WX_PWR_BASE + 1) as usize, "Sleep");
-    if aether_core::pe_info::update_reboot_ready() {
-        winx_item(pw, MF_STRING, (WX_PWR_BASE + 5) as usize, "Update and restart");
-        winx_item(pw, MF_STRING, (WX_PWR_BASE + 6) as usize, "Update and shut down");
-    }
-    winx_item(pw, MF_STRING, (WX_PWR_BASE + 2) as usize, "Restart");
-    winx_item(pw, MF_STRING, (WX_PWR_BASE + 3) as usize, "Shut down");
+    let can = Can::now();
+    let way = |w: Way| winx_item(pw, MF_STRING, (WX_PWR_BASE + w as i32) as usize, w.label());
+    can.list().into_iter().for_each(way);
+    winx_sep(pw);
+    can.elsewhere().into_iter().for_each(way);
     winx_item(m, MF_STRING, WX_APPS as usize, "Installed apps");
     winx_item(m, MF_STRING, WX_POWER_OPTS as usize, "Power Options");
     winx_item(m, MF_STRING, WX_EVENTS as usize, "Event Viewer");

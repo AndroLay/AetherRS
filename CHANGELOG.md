@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Power menu** in Start and Win+X: *Sign out*, *Switch user* (when somebody else uses the PC), *Hibernate* (when the PC can), and restarting to recovery or to the UEFI settings. Shift with *Restart* goes to recovery, as in Windows.
 - **Brightness of external screens**: the slider in Quick Settings sets the screen with the taskbar, also one with a cable of its own that supports it (DDC/CI). On a desktop PC the slider appears for the first time.
 - **A background for each screen**: with more than one screen, *Settings > Background > Choose for* says which one gets the picture. What was chosen per screen in Windows is taken over, and programs that set a picture for one screen work too. A picture chosen for all screens replaces them, as in Windows.
 - **What another program may do**: besides where its widgets and cards appear, *Settings > Store & Add-ons* now says for each program whether its links open and whether the notch announces its news.

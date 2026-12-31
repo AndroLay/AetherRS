@@ -15,12 +15,11 @@ use crate::features::panel_area::ids::{
     PAN_ID_START_FOLDER, PAN_ID_START_FOLDER_ADD, PAN_ID_START_FOLDER_BACK, PAN_ID_START_FOLDER_CLOSE,
     PAN_ID_START_FOLDER_RENAME, PAN_ID_START_FOOT_DL, PAN_ID_START_FOOT_DOCS, PAN_ID_START_FOOT_EXP,
     PAN_ID_START_FOOT_PIC, PAN_ID_START_GEAR, PAN_ID_START_HOME, PAN_ID_START_LOCK, PAN_ID_START_NL,
-    PAN_ID_START_NOTE_NEW, PAN_ID_START_NOTE_OPEN, PAN_ID_START_OFF, PAN_ID_START_OPEN, PAN_ID_START_PHONE,
-    PAN_ID_START_PIN, PAN_ID_START_PIN_ADD, PAN_ID_START_PIN_EXPAND, PAN_ID_START_PMENU, PAN_ID_START_POWER,
+    PAN_ID_START_NOTE_NEW, PAN_ID_START_NOTE_OPEN, PAN_ID_START_OPEN, PAN_ID_START_PHONE,
+    PAN_ID_START_PIN, PAN_ID_START_PIN_ADD, PAN_ID_START_PIN_EXPAND, PAN_ID_START_POWER,
     PAN_ID_START_QL_ADD, PAN_ID_START_QL_DEL, PAN_ID_START_QL_EDIT, PAN_ID_START_QL_OPEN, PAN_ID_START_Q_CLEAR,
-    PAN_ID_START_REC, PAN_ID_START_RES, PAN_ID_START_RESTART, PAN_ID_START_SIDE_COLLAPSE, PAN_ID_START_SIDE_TAB,
-    PAN_ID_START_SLEEP, PAN_ID_START_UPD_OFF, PAN_ID_START_UPD_RESTART, PAN_ID_START_USER, PAN_ID_START_VIEW_MODE,
-    PAN_ID_START_WINDOWS, PAN_ID_START_YES,
+    PAN_ID_START_REC, PAN_ID_START_RES, PAN_ID_START_SIDE_COLLAPSE, PAN_ID_START_SIDE_TAB,
+    PAN_ID_START_USER, PAN_ID_START_VIEW_MODE,
 };
 use super::query::{w12_query_classify, w12_url_encode};
 use super::pan_uri;
@@ -34,7 +33,7 @@ use super::folders::{
 use super::home::start_reset;
 use super::index::st_idx_target;
 use super::notes::{add_note_interactive, load_notes_cache, notes_path};
-use super::power::start_power_do;
+use super::power::{start_power_click, start_power_open};
 use super::quick_links::{
     add_quick_link_interactive, expand_env_str, open_quick_link, open_quick_links_editor, remove_quick_link,
 };
@@ -160,25 +159,7 @@ pub(super) fn start_pick(ai: i32) {
 
 pub fn start_activate(id: i32) {
     if START.power.menu.get() != 0 {
-        if id == PAN_ID_START_SLEEP {
-            start_power_do(1);
-        } else if id == PAN_ID_START_RESTART {
-            START.power.menu.set(2);
-        } else if id == PAN_ID_START_OFF {
-            START.power.menu.set(3);
-        } else if id == PAN_ID_START_UPD_RESTART {
-            START.power.menu.set(5);
-        } else if id == PAN_ID_START_UPD_OFF {
-            START.power.menu.set(6);
-        } else if id == PAN_ID_START_WINDOWS {
-            START.power.menu.set(0);
-            panel_close();
-            aether_shell_core::takeover::to_windows::ask();
-        } else if id == PAN_ID_START_YES {
-            start_power_do(START.power.menu.get());
-        } else if id != PAN_ID_START_PMENU {
-            START.power.menu.set(0);
-        }
+        start_power_click(id);
         return;
     }
 
@@ -333,8 +314,7 @@ pub fn start_activate(id: i32) {
         return;
     }
     if id == PAN_ID_START_POWER {
-        START.power.update_ready.set(aether_core::pe_info::update_reboot_ready());
-        START.power.menu.set(1);
+        start_power_open();
         return;
     }
     if id == PAN_ID_START_QL_ADD {

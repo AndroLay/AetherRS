@@ -21,8 +21,8 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::Shutdown::{
     InitiateShutdownW, SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_OPERATINGSYSTEM,
-    SHTDN_REASON_MINOR_UPGRADE, SHUTDOWN_FLAGS, SHUTDOWN_INSTALL_UPDATES, SHUTDOWN_POWEROFF,
-    SHUTDOWN_REASON, SHUTDOWN_RESTART,
+    SHTDN_REASON_MAJOR_OTHER, SHTDN_REASON_MINOR_UPGRADE, SHUTDOWN_FLAGS, SHUTDOWN_INSTALL_UPDATES, SHUTDOWN_POWEROFF,
+    SHUTDOWN_REASON, SHUTDOWN_RESTART, SHUTDOWN_RESTART_BOOTOPTIONS,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath};
@@ -179,8 +179,8 @@ pub fn update_reboot_ready() -> bool {
     hklm_key_exists(KEY_REBOOT) || hklm_dword(KEY_ORCH, "ShutdownFlyoutOptions") != 0
 }
 
-/// Initiate "Update and restart" / "Update and shut down" using `InitiateShutdownW`.
-pub fn update_initiate_shutdown(restart: bool) -> bool {
+/// Switches on the right to shut down, which every user has but no program starts with.
+pub fn allow_shutdown() {
     let mut tok = HANDLE::default();
     let mut tp = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
     tp.Privileges[0] = LUID_AND_ATTRIBUTES { Attributes: SE_PRIVILEGE_ENABLED, ..Default::default() };
@@ -193,22 +193,30 @@ pub fn update_initiate_shutdown(restart: bool) -> bool {
             let _ = CloseHandle(tok);
         }
     }
+}
+
+/// Initiate "Update and restart" / "Update and shut down" using `InitiateShutdownW`.
+pub fn update_initiate_shutdown(restart: bool) -> bool {
     let flags = SHUTDOWN_FLAGS(
         SHUTDOWN_INSTALL_UPDATES.0
             | if restart { SHUTDOWN_RESTART.0 } else { SHUTDOWN_POWEROFF.0 },
     );
-    let reason = SHUTDOWN_REASON(
-        SHTDN_REASON_MAJOR_OPERATINGSYSTEM.0
-            | SHTDN_REASON_MINOR_UPGRADE.0
-            | SHTDN_REASON_FLAG_PLANNED.0,
-    );
+    let reason = SHUTDOWN_REASON(SHTDN_REASON_MAJOR_OPERATINGSYSTEM.0 | SHTDN_REASON_MINOR_UPGRADE.0);
+    initiate(if restart { "update and restart" } else { "update and shut down" }, flags, reason)
+}
+
+/// Restarts to the place where Windows is repaired: a fixed point in time, safe mode, the settings of the firmware.
+pub fn restart_to_recovery() -> bool {
+    initiate("restart to recovery", SHUTDOWN_FLAGS(SHUTDOWN_RESTART.0 | SHUTDOWN_RESTART_BOOTOPTIONS.0), SHTDN_REASON_MAJOR_OTHER)
+}
+
+fn initiate(what: &str, flags: SHUTDOWN_FLAGS, reason: SHUTDOWN_REASON) -> bool {
+    allow_shutdown();
+    let reason = SHUTDOWN_REASON(reason.0 | SHTDN_REASON_FLAG_PLANNED.0);
     // SAFETY: null pointers mean local machine with no custom message.
     let rc = unsafe { InitiateShutdownW(PCWSTR::null(), PCWSTR::null(), 0, flags, reason) };
     if rc != 0 {
-        crate::log::log(&format!(
-            "update and {}: Windows refused with error {rc}",
-            if restart { "restart" } else { "shut down" }
-        ));
+        crate::log::log(&format!("{what}: Windows refused with error {rc}"));
     }
     rc == 0
 }

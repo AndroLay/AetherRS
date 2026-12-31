@@ -259,13 +259,6 @@ fn reminder_once_a_day() {
     assert_eq!(updates::reminder::reminder_text(&list).unwrap().1, "Alpha, Beta and 1 more");
 }
 
-#[test]
-fn power_menu_offers_updates_only_when_ready() {
-    let texts = |u| aether_rs::features::start::power_entries(u).into_iter().map(|e| e.2).collect::<Vec<_>>();
-    assert_eq!(texts(false), ["Sleep", "Restart", "Shut down"]);
-    assert_eq!(texts(true), ["Sleep", "Update and restart", "Update and shut down", "Restart", "Shut down"]);
-}
-
 /// Windows' own `ITaskbarList3` against our taskbar window, on a desktop of its own: nothing shows on the screen.
 #[test]
 fn live_taskbar_list_reaches_us() {

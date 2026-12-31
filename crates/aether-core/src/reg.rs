@@ -226,11 +226,20 @@ pub fn delete_value(subkey: &str, name: &str) -> bool {
 
 /// Names of the keys directly below a key of the current user. Empty if there are none.
 pub fn subkeys(subkey: &str) -> Vec<String> {
+    subkeys_of(HKEY_CURRENT_USER, subkey)
+}
+
+/// The same for the whole PC.
+pub fn subkeys_lm(subkey: &str) -> Vec<String> {
+    subkeys_of(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, subkey)
+}
+
+fn subkeys_of(root: HKEY, subkey: &str) -> Vec<String> {
     use windows::Win32::System::Registry::{RegEnumKeyExW, RegOpenKeyExW, KEY_READ};
     let path = to_wide_z(subkey);
     let mut key = HKEY::default();
     // SAFETY: the path ends with a zero; the handle is closed below.
-    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, pcw(&path), None, KEY_READ, &mut key) }.is_err() {
+    if unsafe { RegOpenKeyExW(root, pcw(&path), None, KEY_READ, &mut key) }.is_err() {
         return Vec::new();
     }
     let mut out = Vec::new();
