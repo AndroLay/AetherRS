@@ -514,8 +514,8 @@ fn bar_drag_to() {
         });
         let mut shown = bar_shown(at, second, upper);
         if upper.is_some() {
-            // The left end of the upper bar has an order of its own.
-            shown.retain(|o| base.get(o.1).is_some_and(|p| p.beside_title() == part.beside_title()));
+            // The left end and the middle of the upper bar have an order of their own.
+            shown.retain(|o| base.get(o.1).is_some_and(|p| crate::prefs::own_group(*p) == crate::prefs::own_group(part)));
         }
         let n = bar_plan::landing(&shown, along(bar_measured(second, upper), c.x, c.y) as f32);
         Some(if second { n.clamp((mark + 1).min(base.len()), base.len()) } else { n.min(mark) })

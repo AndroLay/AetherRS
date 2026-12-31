@@ -101,8 +101,14 @@ pub const G_TRAY: i32 = 5;
 pub const G_COUNT: i32 = 6;
 /// Things on the second taskbar, and its window.
 pub const G_SECOND: i32 = 6;
-/// The left end of the upper bar in "Top bar and dock".
+/// The left end of the upper bar in "Top bar and dock", and of the classic bar.
 pub const G_TITLE: i32 = 7;
+/// The middle of the upper bar.
+pub const G_MIDDLE: i32 = 8;
+
+/// Length of the weather with words.
+pub const WEATHER_WORDS: f32 = 164.0;
+
 pub const P_SECOND: i32 = 3;
 
 #[derive(Clone, Copy)]

@@ -3,7 +3,7 @@
 
 use crate::bar::{IT_DESKS, ITEMS, NITEMS, PILLS};
 use crate::bar_fields::Look;
-use crate::drawing::{TF_GLYPH_SM, TF_XS, fill_rr, glyph, measure_text, text};
+use crate::drawing::{TF_GLYPH_SM, TF_XS, fill_rr, glyph, measure_text, stroke_rr, text};
 use crate::prefs::{look, look_on};
 use crate::prelude::*;
 use crate::theme::PALETTE;
@@ -48,10 +48,11 @@ pub enum DeskHit {
 impl Desks {
     /// Length of the place of desktop `i`.
     fn cell(self, i: i32) -> f32 {
-        sf(match (look(Look::DeskForm) == 1, i == self.now) {
-            (false, _) => 22.0,
-            (true, true) => 22.0,
-            (true, false) => 14.0,
+        sf(match look(Look::DeskForm) {
+            0 => 22.0,
+            1 if i == self.now => 22.0,
+            1 => 14.0,
+            _ => 32.0,
         })
     }
 
@@ -117,13 +118,19 @@ pub(super) fn bar_desks_draw(from: f32, mid: f32, stands: bool) {
             }
         } else {
             let half = sf(10.0);
-            if on {
+            // The forms with room: a pane in the accent color instead of a full patch.
+            let wide = look(Look::DeskForm) >= 2;
+            if on && wide {
+                let (a, b) = (sf(14.0), sf(11.0));
+                fill_rr(x - a, y - b, x + a, y + b, sf(7.0), pal.accent, 0.26);
+                stroke_rr(x - a, y - b, x + a, y + b, sf(7.0), pal.accent, 0.9, 1.0);
+            } else if on {
                 fill_rr(x - half, y - half, x + half, y + half, sf(6.0), pal.accent, 1.0);
             }
-            let t = (i + 1).to_string();
+            let t = if look(Look::DeskForm) == 2 { roman(i + 1) } else { (i + 1).to_string() };
             let f = TF_XS.borrow();
             let w = measure_text(&t, f.as_ref());
-            text(&t, f.as_ref(), x - w / 2.0, y - half, x + half, y + half, if on { on_accent(pal.accent) } else { pal.text }, 1.0);
+            text(&t, f.as_ref(), x - w / 2.0, y - half, x + half, y + half, if on && !wide { on_accent(pal.accent) } else { pal.text }, 1.0);
         }
         at += len;
     }
@@ -131,6 +138,12 @@ pub(super) fn bar_desks_draw(from: f32, mid: f32, stands: bool) {
         let (x, y) = put((at + d.plus() / 2.0).round());
         glyph(0xE710, TF_GLYPH_SM.borrow().as_ref(), x, y, sf(5.0), pal.sub, 1.0);
     }
+}
+
+/// 1 to 39; Windows itself has more desktops only in theory.
+fn roman(n: i32) -> String {
+    let (tens, ones) = ((n / 10).clamp(0, 3) as usize, (n % 10) as usize);
+    "X".repeat(tens) + ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"][ones]
 }
 
 pub(super) fn bar_desks_tip() -> String {

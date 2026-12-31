@@ -287,12 +287,12 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
             fill_rr(l, cy - half, r, cy + half, half, pal.text, if it.hov > 0.01 { 0.13 } else { 0.08 });
             glyph(0xE721, TF_GLYPH.borrow().as_ref(), l + sf(17.0), cy, sf(14.0), pal.glyph, 1.0);
             // A long field has room to say what it finds.
-            let hint = if r - l >= sf(250.0) { "Search apps, files and settings" } else { "Search" };
-            text(hint, TF_TRAY.borrow().as_ref(), l + sf(33.0), cy - half, r - sf(8.0), cy + half, pal.sub, 1.0);
+            let hint = if r - l >= sf(204.0) { "Search apps, files and settings" } else { "Search" };
+            text(hint, TF_S.borrow().as_ref(), l + sf(33.0), cy - half, r - sf(8.0), cy + half, pal.sub, 1.0);
         }
         IT_SEARCH => glyph(0xE721, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         // These two grow with the app icons.
-        IT_START => super::icons::draw_start_logo(cx, cy, if small { sf(17.0) } else { sf(22.0) } * crate::features::bar_place::bar_scale()),
+        IT_START => super::icons::draw_start_logo(cx, cy, if small || slim { sf(17.0) } else { sf(22.0) } * crate::features::bar_place::bar_scale()),
         IT_TASKVIEW => super::icons::draw_task_view(cx, cy, if small { sf(16.0) } else { sf(19.0) } * crate::features::bar_place::bar_scale()),
         IT_NET => super::icons::draw_net(cx, cy),
         IT_VOL if look_on(Look::VolPercent) => {

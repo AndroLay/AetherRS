@@ -83,9 +83,13 @@ pub enum Look {
     Pinned,
     Digits,
     TitleLen,
+    FrameColor,
+    StartTop,
+    ClockMiddle,
+    WeatherLeft,
 }
 
-pub const LOOKS: usize = Look::TitleLen as usize + 1;
+pub const LOOKS: usize = Look::WeatherLeft as usize + 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Looks(pub [i32; LOOKS]);
@@ -151,6 +155,8 @@ pub mod frame {
     pub const ACCENT: i32 = 4;
     /// The same, as thin as the screen allows.
     pub const ACCENT_THIN: i32 = 5;
+    /// Thin, in `framecolor`.
+    pub const OWN: i32 = 6;
 }
 
 /// How a running app is marked.
@@ -168,7 +174,7 @@ const VISIBLE: Kind = Kind::Choice(&["Always visible", "Auto hide", "Dodge windo
 const PERCENT: Kind = range(SIZES.0, SIZES.1, 1, "%");
 
 /// The order here is the order on the screen.
-pub static FIELDS: [Field; 74] = [
+pub static FIELDS: [Field; 78] = [
     own("mode", "Kind", At::Place, Kind::Choice(&["Segmented", "Dock", "Classic", "Top bar and dock"]), 1, |b| b.mode, |b, v| b.mode = v),
     own("barpos", "Edge of the screen", At::Place, Kind::Choice(&["Bottom", "Top", "Left", "Right"]), 0, |b| b.edge, |b, v| b.edge = v),
     look(Look::DockSide, "dockside", "Edge of the dock", At::Place, Kind::Choice(&["Bottom", "Left", "Right"]), 0),
@@ -183,7 +189,8 @@ pub static FIELDS: [Field; 74] = [
     styled(look(Look::Dist, "bardist", "Distance from the edge", At::Size, range(0, 32, 1, ""), 12)),
     styled(look(Look::Shape, "barshape", "Shape", At::Look, Kind::Choice(&["Capsule", "Shelf", "Line", "Tiles", "Clear"]), shape::CAPSULE)),
     styled(own("barcorners", "Corners", At::Look, range(0, 100, 1, "%"), ROUND, |b| b.round, |b, v| b.round = v)),
-    styled(look(Look::Frame, "barframe", "Frame", At::Look, Kind::Choice(&["Theme", "None", "Thin", "Bright", "Accent", "Thin accent"]), frame::THEME)),
+    styled(look(Look::Frame, "barframe", "Frame", At::Look, Kind::Choice(&["Theme", "None", "Thin", "Bright", "Accent", "Thin accent", "Custom color"]), frame::THEME)),
+    styled(look(Look::FrameColor, "framecolor", "Color of the frame", At::Look, Kind::Color, 0x4A67B5)),
     styled(look(Look::Mark, "barmark", "Running apps", At::Look, Kind::Choice(&["Dot and line", "Dot", "Line", "Wide line", "Dot per window", "Light", "No mark"]), mark::DOT_LINE)),
     styled(look(Look::MarkSide, "barmarkside", "Side of the mark", At::Look, Kind::Choice(&["Usual", "Opposite"]), 0)),
     look(Look::Digits, "digits", "Numbers", At::Look, Kind::Choice(&["Usual", "Monospace"]), 0),
@@ -215,6 +222,7 @@ pub static FIELDS: [Field; 74] = [
     look(Look::Pinned, "barpins", "Pinned apps", At::Part(Part::Apps), Kind::Choice(&["Always", "Only while open"]), 0),
     look(Look::Labels, "applabels", "Names next to the icons", At::Part(Part::Apps), Kind::Switch, 0),
     look(Look::LabelLen, "labelwidth", "Longest name", At::Part(Part::Apps), range(60, 260, 2, ""), 132),
+    look(Look::StartTop, "starttop", "In the upper bar", At::Part(Part::Start), Kind::Switch, 0),
     look(Look::Search, "searchform", "Search", At::Part(Part::Search), Kind::Choice(&["Icon", "Field"]), 0),
     look(Look::SearchLen, "searchwidth", "Width of the field", At::Part(Part::Search), range(120, 420, 4, ""), 168),
     look(Look::GapLen, "gapwidth", "Width", At::Part(Part::Gap), range(6, 80, 1, ""), 18),
@@ -230,17 +238,19 @@ pub static FIELDS: [Field; 74] = [
     look(Look::StatWhich, "statshow", "Show", At::Part(Part::Stat), Kind::Choice(&["Both", "Processor", "Memory"]), 0),
     look(Look::StatForm, "statform", "As", At::Part(Part::Stat), Kind::Choice(&["Numbers", "Bars"]), 0),
     look(Look::Face, "stackface", "Show", At::Part(Part::Weather), Kind::Choice(&["Weather", "Processor", "Network speed", "Next event", "Focus timer", "Music"]), 0),
+    look(Look::WeatherLeft, "weatherleft", "At the left end, with words", At::Part(Part::Weather), Kind::Switch, 0),
     look(Look::FaceDots, "stackdots", "Dots below", At::Part(Part::Weather), Kind::Switch, 1),
     look(Look::BinCount, "bincount", "Number of items", At::Part(Part::Bin), Kind::Switch, 0),
     look(Look::VolPercent, "volpercent", "Percent", At::Part(Part::Sound), Kind::Switch, 0),
     look(Look::Battery, "batstyle", "Battery", At::Part(Part::Battery), Kind::Choice(&["Icon and percent", "Percent inside", "Icon only", "Percent only"]), 0),
+    look(Look::ClockMiddle, "clockmiddle", "Place", At::Part(Part::Clock), Kind::Choice(&["Usual", "Middle", "Middle, right of the notch"]), 0),
     look(Look::ClockForm, "clockfmt", "Time format", At::Part(Part::Clock), Kind::Choice(&["Windows", "24-hour", "12-hour"]), 0),
     look(Look::ClockSec, "clocksec", "Seconds", At::Part(Part::Clock), Kind::Switch, 0),
     look(Look::ClockDay, "clockday", "Date", At::Part(Part::Clock), Kind::Switch, 1),
     look(Look::ClockDate, "clockdate", "Date format", At::Part(Part::Clock), Kind::Choice(&["Windows", "Short", "ISO"]), 0),
     look(Look::ClockZone, "clocktz", "Time zone", At::Part(Part::Clock), Kind::Choice(&["Name", "UTC offset", "Hidden"]), 0),
     look(Look::Corner, "desktopform", "Button", At::Part(Part::Desktop), Kind::Choice(&["Icon", "Thin strip"]), 0),
-    look(Look::DeskForm, "desksform", "As", At::Part(Part::Desks), Kind::Choice(&["Numbers", "Dots"]), 0),
+    look(Look::DeskForm, "desksform", "As", At::Part(Part::Desks), Kind::Choice(&["Numbers", "Dots", "Roman numerals", "Wide numbers"]), 0),
     look(Look::DeskAdd, "desksadd", "Button for a new desktop", At::Part(Part::Desks), Kind::Switch, 1),
     look(Look::TitleLen, "titlewidth", "Longest", At::Part(Part::Title), range(80, 420, 2, ""), 260),
 ];
@@ -335,6 +345,9 @@ impl Field {
             "dockside" => b.mode == SPLIT,
             "baralign" | "barlen" | "bardist" | "barshape" | "barframe" => b.mode != CLASSIC,
             "barcorners" => b.mode != CLASSIC && !matches!(l(Look::Shape), shape::LINE | shape::CLEAR),
+            "framecolor" => b.mode != CLASSIC && l(Look::Frame) == frame::OWN,
+            "starttop" | "clockmiddle" => b.mode == SPLIT,
+            "weatherleft" => b.mode == CLASSIC,
             "barglow" => !matches!(b.mode, CLASSIC | SEGMENTED),
             "iconsleft" => b.mode == CLASSIC,
             "segspace" => b.mode == SEGMENTED,

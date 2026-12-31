@@ -28,7 +28,7 @@ use super::messages::nt_notif_tab;
 use super::notes::{nt_note_row, nt_note_visible, nt_notes_tab};
 use super::pages::{CARDS, PAGES, nt_cards, nt_columns, nt_content, nt_custom_tab, nt_k, nt_page_label, nt_pages};
 use super::parts::{NotchAccent, nt_card, nt_hit, nt_hover, nt_text_r};
-use super::place::{nt_cur, nt_ear, nt_hanging, nt_target};
+use super::place::{beside_clock, nt_cur, nt_ear, nt_hanging, nt_target};
 use super::settings_tab::nt_settings_tab;
 use super::shelf::nt_shelf_tab;
 use super::song::{nt_always, nt_has_media};
@@ -287,7 +287,7 @@ pub(super) fn notch_render() {
     let left_of = |w: f32| match crate::prefs::NOTCH_ALIGN.get() {
         1 => mon.left as f32 + align_margin,
         2 => (mon.right as f32 - w - align_margin).max(mon.left as f32 + align_margin),
-        _ => mon.left as f32 + (sw as f32 - w) * 0.5,
+        _ => mon.left as f32 + beside_clock(w, g.e, sw as f32).unwrap_or((sw as f32 - w) * 0.5),
     };
     let shape_x = left_of(g.w);
     let shape_y = mon.top as f32 + g.y;

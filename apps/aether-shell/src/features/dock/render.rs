@@ -75,7 +75,9 @@ pub fn render_pill(h: HWND, pi: i32) {
     } else if classic {
         0.0
     } else {
-        (bar_h_vis.min(bar_w_vis) * 0.5 * aether_shell_rt::prefs::BAR_ROUND.get() as f32 / 100.0).round()
+        // The upper bar gets the same corners as the dock, as far as its height allows.
+        let of = if crate::features::bar_place::split() && pi == 2 { crate::features::bar_place::bar_h() as f32 } else { bar_h_vis.min(bar_w_vis) };
+        (of * 0.5 * aether_shell_rt::prefs::BAR_ROUND.get() as f32 / 100.0).min(bar_h_vis * 0.5).round()
     };
     mica_begin(h, &wr);
     let pal = *PALETTE.borrow();

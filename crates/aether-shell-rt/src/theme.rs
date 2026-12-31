@@ -3,7 +3,7 @@
 use crate::contrast;
 use crate::reg;
 use crate::drawing::rgba;
-use crate::prefs::{GLASS, THEME_PREF};
+use crate::prefs::{GLASS, Glass, THEME_PREF};
 use crate::prelude::*;
 use crate::ui_logic::{W12Rgb8, w12_tint_surface};
 
@@ -163,7 +163,7 @@ pub fn windows_transparency() -> bool {
 /// Glass on the dock and panels: `[shell] glass` and Windows' Transparency effects (off = solid, as in Windows). None in a
 /// contrast theme.
 pub fn glass_wanted() -> bool {
-    contrast::now().is_none() && GLASS.get() && windows_transparency()
+    contrast::now().is_none() && GLASS.get() != Glass::Off && windows_transparency()
 }
 
 /// Linear interpolation, alpha 1.0.
@@ -272,14 +272,21 @@ pub fn apply_wallpaper_surface_tint() {
         return;
     }
     let light = LIGHT.get();
-    let veil = wallpaper_tinted_surface(THEME_VEIL_BASE.get(), if light { 28 } else { 72 });
-    let panel = wallpaper_tinted_surface(THEME_PANEL_BASE.get(), if light { 22 } else { 56 });
     let glass = GLASS_OK.get();
+    let clear = glass && !light && GLASS.get() == Glass::Light;
+    let (veil, panel) = if clear {
+        (wallpaper_tinted_surface(rgba(46, 54, 66, 1.0), 40), wallpaper_tinted_surface(rgba(36, 42, 54, 1.0), 40))
+    } else {
+        (
+            wallpaper_tinted_surface(THEME_VEIL_BASE.get(), if light { 28 } else { 72 }),
+            wallpaper_tinted_surface(THEME_PANEL_BASE.get(), if light { 22 } else { 56 }),
+        )
+    };
     let mut p = PALETTE.borrow_mut();
     p.veil = veil;
     p.panel = panel;
     if glass {
-        p.veil.a = if light { 0.70 } else { 0.66 };
+        p.veil.a = if light { 0.70 } else if clear { 0.52 } else { 0.66 };
         p.panel.a = if light { 0.82 } else { 0.80 };
     }
 }

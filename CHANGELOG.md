@@ -5,6 +5,8 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Light glass** (Settings, Personalization): clearer, greyer glass for the taskbar, panels, and widgets in dark mode. The desktops on the taskbar can also be shown as wide numbers.
+- Taskbar: Start and the clock can stand in the upper bar of "Top bar and dock" (the clock in its middle), the weather at the left end with words, desktops as Roman numerals, and a frame in a color of your own.
 Ready-made desktops fill the screen: a poster of the time or the date, cards that belong together, and letters of their own
 Widgets have 31 more designs: meters, calendars with the next events, tasks, a card with network and music, sliders for volume and brightness
 Widgets can have narrow letters or letters of one width, and corners of 14 px
@@ -75,6 +77,7 @@ Widgets can have narrow letters or letters of one width, and corners of 14 px
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- Notch: turning "Show media by itself" on or off in Settings now counts at once, not only from the next song.
 - **Start search:** a tool of Windows is listed once, and the one with exactly the typed name comes first ("services" opens Services).
 - A window that cannot get as small as half the screen goes to a corner with Win+Up and Win+Down after it was snapped, instead of being minimized.
 - File Explorer: the search box no longer shows leftovers of its old text when the window gets narrower.

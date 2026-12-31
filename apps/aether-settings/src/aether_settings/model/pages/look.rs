@@ -75,6 +75,10 @@ pub(crate) fn page_appearance() -> Page {
                 .i('\u{E8D7}')
                 .g("Effects"),
             t("shell", "glass", "Glass effect", "See-through background on the taskbar and panels", true).i('\u{EB42}').g("Effects"),
+            t("shell", "glasslight", "Light glass", "Clearer and greyer glass for the taskbar, panels, and widgets in dark mode", false)
+                .i('\u{EB42}')
+                .g("Effects")
+                .req("shell", "glass", "1", "1"),
             item("shell", "animpreset", "Animations", "Quality is the smoothest, Fast is the lightest", Kind::Choice {
                 def: "performance",
                 opts: &[("quality", "Quality"), ("performance", "Fast"), ("off", "Off")],

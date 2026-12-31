@@ -125,7 +125,15 @@ pub static BAR_EDGE_ACT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 /// `[shell] topbaredge`: enable 2px top-edge reveal strip for Top Bar in `Top bar and dock` (default true).
 pub static TOP_BAR_EDGE_ACT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static WIDGETS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
-pub static GLASS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
+/// Glass behind the bars, panels, and widgets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Glass {
+    Off,
+    On,
+    /// `[shell] glasslight`: dark glass is a clear grey that lets more of the wallpaper through.
+    Light,
+}
+pub static GLASS: SyncCell<Cell<Glass>> = SyncCell::new(Cell::new(Glass::On));
 pub static DESK_LAYER: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static NOTCH_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 /// [shell] alttab / alttabanim: Alt+Tab style and opening transition (`switcher_logic`).
@@ -200,6 +208,20 @@ pub fn look(l: Look) -> i32 {
 /// Is this switch on?
 pub fn look_on(l: Look) -> bool {
     look(l) != 0
+}
+
+/// The group a part has besides the usual ones on both sides of the apps: `G_TITLE`, `G_MIDDLE`, or 0 for none.
+pub fn own_group(p: crate::bar_plan::Part) -> i32 {
+    use crate::bar_plan::Part;
+    let split = MODE.get() == crate::bar::MODE_SPLIT;
+    match p {
+        Part::Title => crate::bar::G_TITLE,
+        Part::Desks if split => crate::bar::G_TITLE,
+        Part::Start if split && look_on(Look::StartTop) => crate::bar::G_TITLE,
+        Part::Clock if split && look_on(Look::ClockMiddle) => crate::bar::G_MIDDLE,
+        Part::Weather if MODE.get() == crate::bar::MODE_CLASSIC && look_on(Look::WeatherLeft) => crate::bar::G_TITLE,
+        _ => 0,
+    }
 }
 
 pub fn look_set(l: Look, v: i32) {

@@ -116,7 +116,7 @@ fn wg_apply(pi: i32, x: i32, y: i32, sc: f32, resize: bool) {
         scales[ku] = clamped;
         WG_SCALE.set(scales);
         if let Some(pl) = WG.board.borrow_mut().get_mut(&id) {
-            pl.scale = clamped;
+            super::place::set_shown_scale(pl, clamped);
         }
         let (bw, bh) = wg_base(pi);
         p.w = (bw as f32 * clamped).round() as i32;

@@ -95,6 +95,22 @@ pub fn in_bar() -> bool {
     crate::prefs::NOTCH_SHAPE.get() == INLINE && MODE.get() == crate::bar::MODE_SPLIT
 }
 
+/// Room (at 96 DPI) that a small notch takes beside the clock in the middle of the upper bar.
+pub const BESIDE_CLOCK: f32 = 250.0;
+
+/// Left edge of a notch `w` wide on a screen `sw` wide when the clock has the middle of the upper bar: on the chosen side
+/// of it. Open (`e` = 1), it is below the bar and grows to both sides from there.
+pub(super) fn beside_clock(w: f32, e: f32, sw: f32) -> Option<f32> {
+    if !in_bar() {
+        return None;
+    }
+    let n = crate::bar::NITEMS.get().max(0) as usize;
+    let clock = crate::bar::ITEMS.borrow().iter().take(n).find(|i| i.group == crate::bar::G_MIDDLE).map(|i| i.w)?;
+    let more = (w - sf(BESIDE_CLOCK)).max(0.0) * 0.5 * e;
+    let (side, gap) = ((sw - clock) * 0.5, sf(8.0));
+    Some(if crate::prefs::look(crate::bar_fields::Look::ClockMiddle) == 2 { side - gap - w + more } else { side + clock + gap - more })
+}
+
 /// The curves where a notch that hangs begins.
 pub(super) fn nt_ear(h: f32) -> f32 {
     if crate::prefs::NOTCH_SHAPE.get() != 0 && is_on(&look::CURVE) { sf(9.0).min(h * 0.5) } else { 0.0 }
@@ -155,7 +171,11 @@ pub fn edge_rel(px: i32, py: i32, mon_l: i32, mon_t: i32, mon_r: i32, dpi: i32) 
 // Pointer relative to the top center of the notch monitor.
 fn nt_edge_pos(pt: POINT) -> (i32, i32) {
     let mon = crate::monitors::target_monitor().monitor;
-    edge_rel(pt.x, pt.y, mon.left, mon.top, mon.right, DPI.get())
+    let sw = (mon.right - mon.left) as f32;
+    let w = sf(120.0);
+    // Its own middle, when it stands beside the clock.
+    let aside = beside_clock(w, 0.0, sw).map_or(0, |x| (x + (w - sw) * 0.5) as i32);
+    edge_rel(pt.x - aside, pt.y, mon.left, mon.top, mon.right, DPI.get())
 }
 
 /// Milliseconds between two checks while the pointer isn't near the edge.

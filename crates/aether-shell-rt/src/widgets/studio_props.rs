@@ -3,7 +3,7 @@
 use aether_core::canvas::{Color as Ink, Rect as CR};
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
 use aether_ui::dock_picture::{DockLook, dock_picture, dock_wallpaper};
-use aether_widget_sdk::{WidgetBoard, WidgetCorners, WidgetStyle, WidgetSurface};
+use aether_widget_sdk::{WidgetCorners, WidgetStyle, WidgetSurface};
 use crate::bar::{MODE_DOCK, MODE_SPLIT};
 use crate::bar_fields::{At, FIELDS, Field, Kind, field};
 use crate::bar_plan::{Part, Setup};
@@ -127,7 +127,7 @@ fn studio_put_widget(key: &str, v: i32, keep: bool) {
                     st.border = v == 4;
                 }
             }
-            "w.scale" => pl.scale = WidgetBoard::clamp_scale(v as f32 / 100.0),
+            "w.scale" => super::place::set_shown_scale(pl, v as f32 / 100.0),
             "w.font" => st.font_scale = v.clamp(80, 130) as u8,
             "w.letters" => st.letters = v.clamp(0, 2) as u8,
             "w.opacity" => st.opacity = v.clamp(0, 100) as u8,

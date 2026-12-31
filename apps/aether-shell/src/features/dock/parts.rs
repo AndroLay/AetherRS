@@ -1,12 +1,13 @@
 //! What stands on the taskbar: the list of its items, from the settings and the programs that run.
 
 use aether_shell_rt::bar::{
-    G_COUNT, G_LEFT, G_NOTE, G_TRAY, ITEMS, IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT,
+    G_COUNT, G_LEFT, G_MIDDLE, G_NOTE, G_TITLE, G_TRAY, ITEMS, IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT,
     IT_MEDIA_PLAY, IT_MEDIA_PREV, IT_NET, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, Item, MAXITEMS,
     MODE_SEGMENTED, NITEMS, PILLS, P_CLOCK, P_MEDIA, items_ensure,
 };
 use aether_shell_rt::battery::HAS_BAT;
 use aether_shell_rt::clock::{DATE_SHORT, TIME_TZ};
+use aether_shell_rt::prefs::own_group;
 use aether_shell_rt::drawing::{TF_SS, TF_TRAY, TF_XS, measure_number, measure_text};
 use aether_shell_rt::media::MEDIA;
 use aether_shell_rt::prefs::{MODE, SMALL, TRAY_CLOCK, look, look_on};
@@ -140,6 +141,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
         Part::Gap => (aether_shell_rt::bar::IT_GAP, sf(look(Look::GapLen) as f32)),
         Part::Line => (aether_shell_rt::bar::IT_LINE, sf(13.0)),
         Part::Stat => (aether_shell_rt::bar::IT_STAT, if look(Look::StatForm) == 1 { small("RAM") + sf(58.0) } else { measure_number("100%", TF_XS.borrow().as_ref()) + small("RAM") + sf(24.0) }),
+        Part::Weather if own_group(p) != 0 => (aether_shell_rt::bar::IT_WEATHER, sf(aether_shell_rt::bar::WEATHER_WORDS)),
         Part::Weather => (aether_shell_rt::bar::IT_WEATHER, crate::features::bar_place::tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0)),
         Part::Hidden => (IT_CHEV, sf(if SMALL.get() { 24.0 } else { 28.0 })),
         Part::Keyboard => {
@@ -225,16 +227,20 @@ pub fn build_bottom() {
             }
         } else if crate::features::bar_place::bar_on(p) {
             let split = crate::features::bar_place::split();
-            let group = if p == Part::Title || split && p.beside_title() && group != aether_shell_rt::bar::G_SECOND { aether_shell_rt::bar::G_TITLE } else { group };
+            let own = own_group(p);
+            let group = if own != 0 && (p == Part::Title || group != aether_shell_rt::bar::G_SECOND) { own } else { group };
             let on = match group {
                 aether_shell_rt::bar::G_SECOND => aether_shell_rt::bar::P_SECOND,
-                G_TRAY | aether_shell_rt::bar::G_TITLE if split => 2,
+                G_TRAY | G_TITLE | G_MIDDLE if split => 2,
                 _ => 0,
             };
             let stands = crate::features::bar_place::side_of(on) != 0;
             if let Some((ty, mut w)) = bar_part(p, stands) {
-                if group == G_TRAY && p == Part::Clock && split {
+                if on == 2 && p == Part::Clock {
                     w = slim_clock_w();
+                }
+                if on == 2 && p == Part::Start {
+                    w = crate::features::bar_place::tray_w() + sf(6.0);
                 }
                 add_item(ty, if p.spacer() { n as i32 } else { -1 }, group, w);
             }

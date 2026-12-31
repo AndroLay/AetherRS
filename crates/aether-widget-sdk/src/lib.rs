@@ -696,6 +696,8 @@ pub struct WidgetPlacement {
     pub size: u8,
     /// Width and height in DIP that a ready-made layout gives it, on a screen of 1440 x 810. None = the size of its kind.
     pub room: Option<(u16, u16)>,
+    /// `fit=1`: part of a layout that grows and shrinks with the screen and counts from its edges, not from the bars.
+    pub fit: bool,
     pub style: WidgetStyle,
 }
 
@@ -710,6 +712,7 @@ impl WidgetPlacement {
             scale: 1.0,
             size: 0,
             room: None,
+            fit: false,
             style: WidgetStyle::default(),
         }
     }
@@ -737,7 +740,7 @@ impl WidgetPlacement {
 
     /// Does it grow and shrink with the screen? Only as long as nobody has moved it.
     pub fn is_fitted(&self) -> bool {
-        self.room.is_some() && self.gives_way()
+        self.fit && self.gives_way()
     }
 
     /// Does it have a place of its own?
@@ -979,6 +982,7 @@ impl WidgetBoard {
                     }
                 }
                 "at" => p.at = Anchor::parse(val),
+                "fit" => p.fit = val == "1",
                 "scale" => {
                     if let Ok(pct) = val.parse::<i32>() {
                         p.scale = Self::clamp_scale(pct as f32 / 100.0);
@@ -1056,6 +1060,9 @@ impl WidgetBoard {
             out.push_str(&format!("scale={}\r\n", pct));
             if let Some(n) = [None, Some("small"), Some("medium"), Some("large")].get(p.size as usize).copied().flatten() {
                 out.push_str(&format!("size={n}\r\n"));
+            }
+            if p.is_fitted() {
+                out.push_str("fit=1\r\n");
             }
             if let Some((w, h)) = p.room {
                 out.push_str(&format!("box={w}x{h}\r\n"));

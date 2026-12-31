@@ -3,12 +3,12 @@
 use std::cell::Cell;
 use windows::Win32::Foundation::RECT;
 use aether_shell_rt::bar::{
-    G_COUNT, G_LEFT, G_NOTE, G_TRAY, HOT, ITEMS, IT_CLOCK, IT_MEDIA_MAIN, IT_SPEED, IT_STAT, IT_WEATHER, MARGIN_B, MODE_CLASSIC, MODE_SEGMENTED,
+    G_COUNT, G_LEFT, G_MIDDLE, G_NOTE, G_TITLE, G_TRAY, HOT, ITEMS, IT_CLOCK, IT_MEDIA_MAIN, IT_SPEED, IT_STAT, IT_WEATHER, MARGIN_B, MODE_CLASSIC, MODE_SEGMENTED,
     NBOTTOM, NITEMS, PILLS, P_CLOCK, P_MEDIA, items_ensure, pills_ensure,
 };
 use aether_shell_rt::clock::{DATE, TIME, TZ};
 use aether_shell_rt::drawing::{TF_B, TF_HUGE, TF_TZ, measure_text};
-use aether_shell_rt::prefs::{MODE, look};
+use aether_shell_rt::prefs::{MODE, look, look_on};
 use aether_shell_rt::session::QUITTING;
 use aether_shell_rt::widgets::widgets_place;
 use aether_shell_rt::win::{s, sf};
@@ -92,10 +92,34 @@ fn place_upper(mon: RECT) {
         let p = &mut pills[2];
         (p.x, p.y, p.w, p.ht, p.want) = (mon.left + gap, mon.top + gap, w, crate::features::bar_place::slim_h(), true);
     }
-    place_group(aether_shell_rt::bar::G_TITLE, 2, sf(8.0));
-    // On a narrow screen what only informs stays away until there is room again, or it would lie below the notch.
-    let room = if aether_shell_rt::prefs::NOTCH_ON.get() && aether_shell_rt::notch::in_bar() { w as f32 / 2.0 - sf(110.0) } else { w as f32 } - sf(8.0);
+    let pad = if crate::features::bar_place::top_groups() { sf(2.0) } else { sf(8.0) };
+    let mut left = place_group(G_TITLE, 2, pad);
     let n = NITEMS.get().max(0) as usize;
+    if crate::features::bar_place::top_groups() && look_on(Look::StartTop) {
+        // Start has a plate of its own.
+        let apart = sf(10.0);
+        ITEMS.borrow_mut().iter_mut().take(n).filter(|i| i.group == G_TITLE && i.ty != aether_shell_rt::bar::IT_START).for_each(|i| i.x += apart);
+        left += apart;
+    }
+    let middle = group_len(G_MIDDLE);
+    // On a narrow screen what only informs stays away until there is room again, or it would lie below the notch.
+    let notch = aether_shell_rt::prefs::NOTCH_ON.get() && aether_shell_rt::notch::in_bar();
+    let notch_left = look(Look::ClockMiddle) == 2;
+    let taken = match (middle > 0.0, notch) {
+        (true, true) if !notch_left => middle / 2.0 + sf(aether_shell_rt::notch::BESIDE_CLOCK),
+        (true, _) => middle / 2.0,
+        (false, true) => sf(110.0),
+        (false, false) => w as f32 / -2.0,
+    };
+    let room = w as f32 / 2.0 - taken - sf(8.0);
+    if middle > 0.0 {
+        let from = ((w as f32 - middle) / 2.0).round();
+        place_group(G_MIDDLE, 2, from);
+        if left > from - if notch && notch_left { sf(aether_shell_rt::notch::BESIDE_CLOCK) } else { 0.0 } {
+            let title = |i: &&mut aether_shell_rt::bar::Item| i.ty == aether_shell_rt::bar::IT_TITLE;
+            ITEMS.borrow_mut().iter_mut().take(n).filter(title).for_each(|it| (it.group, it.pill) = (-1, -1));
+        }
+    }
     let mut items = ITEMS.borrow_mut();
     let mut tray: f32 = items.iter().take(n).filter(|i| i.group == G_TRAY).map(|i| i.w).sum();
     for ty in [IT_SPEED, IT_STAT, IT_WEATHER] {
@@ -108,7 +132,12 @@ fn place_upper(mon: RECT) {
         }
     }
     drop(items);
-    place_group(G_TRAY, 2, w as f32 - sf(8.0) - tray);
+    place_group(G_TRAY, 2, w as f32 - pad - tray);
+}
+
+/// How long the items of group `g` are together.
+fn group_len(g: i32) -> f32 {
+    ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).filter(|i| i.group == g).map(|i| i.w).sum()
 }
 
 /// The second taskbar: a capsule in the middle of its edge, as long as what is on it.
@@ -173,7 +202,7 @@ fn place_bar(mon: RECT, up: bool) {
     let gc = G_COUNT as usize;
     // Lines, edges, and gaps between the groups take a little more.
     // In "Top bar and dock" what stands after the apps is on the upper bar and takes nothing from them.
-    let above: f32 = ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).filter(|i| split && i.group == G_TRAY).map(|i| i.w).sum();
+    let above = if split { group_len(G_TRAY) } else { -group_len(G_TITLE) };
     super::parts::squeeze_apps(sw as f32 - 2.0 * margin as f32 - sf(86.0) + above);
     let mut gw = [0.0f32; G_COUNT as usize];
     let mut has = [false; G_COUNT as usize];
@@ -203,6 +232,8 @@ fn place_bar(mon: RECT, up: bool) {
             p0.want = true;
         }
         let gapc = sf(8.0);
+        let left = place_group(G_TITLE, 0, pad);
+        let left = if left > pad { left + gapc } else { pad };
         let mut block = 0.0f32;
         let mut nb = 0usize;
         for g in 0..G_TRAY as usize {
@@ -216,7 +247,7 @@ fn place_bar(mon: RECT, up: bool) {
         }
         // In the middle, unless the tray needs that place.
         let free = sw as f32 - pad - gw[G_TRAY as usize] - gapc - block;
-        let mut ix = if aether_shell_rt::prefs::ICONS_LEFT.get() { pad } else { ((sw as f32 - block) / 2.0).floor().min(free).max(pad) };
+        let mut ix = if aether_shell_rt::prefs::ICONS_LEFT.get() { left } else { ((sw as f32 - block) / 2.0).floor().min(free).max(left) };
         let mut k = 0usize;
         for g in 0..G_TRAY as usize {
             if !has[g] {

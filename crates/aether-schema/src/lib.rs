@@ -119,6 +119,7 @@ pub const LOOK_KEYS: &[(&str, &str)] = &[
     ("shell", "iconframe"),
     ("shell", "corners"),
     ("shell", "glass"),
+    ("shell", "glasslight"),
     ("shell", "animpreset"),
 ];
 

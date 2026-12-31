@@ -103,7 +103,6 @@ pub(super) fn wg_set_design(id: &str, design: u8) {
 
 fn wg_reshape(id: &str, change: impl FnOnce(&mut WidgetPlacement)) {
     if let Some(p) = WG.board.borrow_mut().get_mut(id) {
-        p.scale = shown_scale(p);
         p.room = None;
         change(p);
     }
@@ -158,6 +157,12 @@ pub(super) fn shown_scale(p: &WidgetPlacement) -> f32 {
         Some(at) => own * screen_fit(whole_screen(at.screen), DPI.get() as i32),
         None => own,
     }
+}
+
+/// Makes the widget `size` times as large as its kind, also when it grows with the screen.
+pub(super) fn set_shown_scale(p: &mut WidgetPlacement, size: f32) {
+    p.scale = 1.0;
+    p.scale = WidgetBoard::clamp_scale(size / shown_scale(p));
 }
 
 /// Ready-made layouts are made for 1440 x 810 DIP.

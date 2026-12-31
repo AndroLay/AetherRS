@@ -122,6 +122,10 @@ fn bar_frame(rt: &ID2D1DCRenderTarget, l: f32, t: f32, r: f32, b: f32, rad: f32)
         frame::BRIGHT => (if LIGHT.get() { rgba(0, 0, 0, 0.38) } else { rgba(255, 255, 255, 0.5) }, sf(1.2)),
         frame::ACCENT => (pal.accent, sf(1.6)),
         frame::ACCENT_THIN => (pal.accent, 1.0),
+        frame::OWN => {
+            let c = look(Look::FrameColor);
+            (rgba(c >> 16 & 255, c >> 8 & 255, c & 255, 1.0), 1.0)
+        },
         _ => (pal.line, 1.0),
     };
     let q = w / 2.0;
@@ -176,7 +180,8 @@ pub(crate) fn bar_shape(pi: i32, bar: D2D_RECT_F, rad: f32, items: &[(i32, f32, 
     let mut plates: Vec<(f32, f32, bool)> = Vec::new();
     for &(ty, at, len) in items {
         let w = words(ty);
-        if !w && (kind != shape::TILES || matches!(ty, aether_shell_rt::bar::IT_GAP | aether_shell_rt::bar::IT_LINE)) {
+        let alone = ty == IT_START && pi == 2;
+        if !w && !alone && (kind != shape::TILES || matches!(ty, aether_shell_rt::bar::IT_GAP | aether_shell_rt::bar::IT_LINE)) {
             continue;
         }
         match plates.last_mut() {
@@ -184,8 +189,9 @@ pub(crate) fn bar_shape(pi: i32, bar: D2D_RECT_F, rad: f32, items: &[(i32, f32, 
             _ => plates.push((at, at + len, w)),
         }
     }
-    let (out, gap) = (sf(4.0).min(thick * 0.1), sf(1.5));
-    let rad = ((thick - 2.0 * out) * 0.5 * round).round();
+    // The groups of the upper bar are as tall as the bar, and as round as the dock.
+    let (out, gap) = if pi == 2 { (0.0, 0.0) } else { (sf(4.0).min(thick * 0.1), sf(1.5)) };
+    let rad = if pi == 2 { rad } else { ((thick - 2.0 * out) * 0.5 * round).round() };
     for (a, b, w) in plates {
         // Beside each other they need a gap; one with words gets a little more room at its ends.
         let (a, b) = if w && kind != shape::TILES { (a - sf(2.0), b + sf(2.0)) } else { (a + gap, b - gap) };

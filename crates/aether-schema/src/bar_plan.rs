@@ -101,10 +101,6 @@ impl Part {
     pub fn spacer(self) -> bool {
         matches!(self, Part::Gap | Part::Line)
     }
-    /// In "Top bar and dock" it stands at the left end of the upper bar, wherever it is in the order.
-    pub fn beside_title(self) -> bool {
-        matches!(self, Part::Title | Part::Desks)
-    }
     /// Start and the apps can be moved, but a taskbar without them would leave you stuck.
     pub fn stays(self) -> bool {
         matches!(self, Part::Start | Part::Apps | Part::Second)

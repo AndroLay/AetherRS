@@ -3,7 +3,7 @@
 use crate::bar::{MODE_DOCK, MODE_SEGMENTED};
 use crate::battery::apply_effective_power_policy;
 use crate::prefs::{
-    DESK_LAYER, FILES_OWN, GLASS, MODE, NOTCH_ALWAYS, NOTCH_COMPACT, NOTCH_HUD, NOTCH_LIVE, NOTCH_LYRICS,
+    DESK_LAYER, FILES_OWN, GLASS, Glass, MODE, NOTCH_ALWAYS, NOTCH_COMPACT, NOTCH_HUD, NOTCH_LIVE, NOTCH_LYRICS,
     NOTCH_MEDIA_TEMP, NOTCH_ON, SEARCH, SMALL, THEME_PREF, TRAY_CLOCK, WIDGETS, ini_int, ini_string, ini_write,
     notch_flag, notch_num, notch_pick,
 };
@@ -114,7 +114,11 @@ pub fn load_settings() {
     GAME_HOOK.set(ini_int("shell", "gamehook", 1) != 0); // only read, not written by save_settings
     FILES_OWN.set(ini_int("files", "own", 1) != 0);
     // Only read (save_settings doesn't write them): both are on without a key in settings.ini.
-    GLASS.set(ini_int("shell", "glass", 1) != 0);
+    GLASS.set(match (ini_int("shell", "glass", 1), ini_int("shell", "glasslight", 0)) {
+        (0, _) => Glass::Off,
+        (_, 0) => Glass::On,
+        _ => Glass::Light,
+    });
     // Background: slideshow/Spotlight pictures also become the Windows wallpaper; live wallpaper apps.
     crate::hooks::wall_flags_set(ini_int("shell", "wallsync", 1) != 0, ini_int("shell", "wallpaperapps", 1) != 0);
     DESK_LAYER.set(ini_int("shell", "desklayer", 1) != 0);
@@ -143,7 +147,7 @@ pub fn load_settings() {
     // (never writes back to settings.ini so the user's normal setup is preserved on next launch).
     if aether_shell_core::addons::is_runtime_safe_mode() {
         MODE.set(MODE_DOCK);
-        GLASS.set(false);
+        GLASS.set(Glass::Off);
         WIDGETS.set(false);
         NOTCH_ON.set(false);
     }

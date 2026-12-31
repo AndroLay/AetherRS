@@ -408,6 +408,13 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
             let face = look(Look::Face);
             match face {
                 0 => match bar_weather() {
+                    // At the left end of the classic bar: two lines on a plate of their own.
+                    Some(d) if w > sf(crate::bar::WEATHER_WORDS - 8.0) => {
+                        fill_rr(x, sf(5.0), x + w, h - sf(5.0), sf(6.0), pal.text, 0.05);
+                        sky_icon(x + sf(22.0), cy, sf(12.0), wl::sky(d.code), d.day);
+                        text(&format!("{:.0}\u{B0}", d.temp), TF_SS.borrow().as_ref(), x + sf(42.0), cy - sf(16.0), x + w, cy, pal.text, 1.0);
+                        return text(wl::sky_text(d.code), TF_XS.borrow().as_ref(), x + sf(42.0), cy, x + w - sf(6.0), cy + sf(16.0), pal.sub, 1.0);
+                    }
                     Some(d) => {
                         sky_icon(x + ic / 2.0 + sf(2.0), h / 2.0, sf(9.0), wl::sky(d.code), d.day);
                         text(&format!("{:.0}\u{B0}", d.temp), TF_TRAY.borrow().as_ref(), x + ic + sf(4.0), 0.0, x + w, h, pal.text, 1.0);
