@@ -24,6 +24,10 @@ pub const EV_ERROR: u32 = MF_MEDIA_ENGINE_EVENT_ERROR.0 as u32;
 pub const EV_DURATION: u32 = MF_MEDIA_ENGINE_EVENT_DURATIONCHANGE.0 as u32;
 pub const EV_FORMAT: u32 = MF_MEDIA_ENGINE_EVENT_FORMATCHANGE.0 as u32;
 pub const EV_SEEKED: u32 = MF_MEDIA_ENGINE_EVENT_SEEKED.0 as u32;
+/// The graphics card was reset.
+pub const EV_LOST: u32 = MF_MEDIA_ENGINE_EVENT_RESOURCELOST.0 as u32;
+/// A part of the file can't be shown (or heard) any more; the rest goes on.
+pub const EV_STREAM: u32 = MF_MEDIA_ENGINE_EVENT_STREAMRENDERINGERROR.0 as u32;
 
 #[implement(IMFMediaEngineNotify)]
 struct Notify {
@@ -373,6 +377,67 @@ mod tests {
             assert!(t.iter().find(|x| x.0 == other).unwrap().2);
             assert_eq!(t.iter().filter(|x| x.2).count(), 1);
             assert!(e.time() > before, "keeps playing");
+            e.shutdown();
+        }
+    }
+
+    /// Plays the video in AETHER_VIDEO for AETHER_SECONDS, muted and in a window that is never shown, the way the
+    /// Media Player does. Prints what the engine says and every gap between two frames that can be seen.
+    #[test]
+    #[ignore]
+    fn plays_without_stopping() {
+        use std::time::{Duration, Instant};
+        let file = std::env::var("AETHER_VIDEO").expect("AETHER_VIDEO");
+        let secs: u64 = std::env::var("AETHER_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(30);
+        // SAFETY: a hidden window, a device and an engine of this test, all used on this thread only.
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            let h = CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), windows::core::w!(""), WS_POPUP, 0, 0, 64, 64, None, None, None, None).unwrap();
+            let mut dev = None;
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, Default::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, None).unwrap();
+            let dev = dev.unwrap();
+            let _ = dev.cast::<windows::Win32::Graphics::Direct3D11::ID3D11Multithread>().unwrap().SetMultithreadProtected(true);
+            let e = Engine::new(h, &dev).unwrap();
+            e.set_volume(0.0, true);
+            e.open(&file, true).unwrap();
+            let desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC {
+                Width: 1920,
+                Height: 1080,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BindFlags: (windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 | windows::Win32::Graphics::Direct3D11::D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                ..Default::default()
+            };
+            let mut tex = None;
+            dev.CreateTexture2D(&desc, None, Some(&mut tex)).unwrap();
+            let tex = tex.unwrap();
+            let (start, mut last, mut frames, mut gaps, mut slow) = (Instant::now(), Instant::now(), 0u32, 0u32, Duration::ZERO);
+            let mut m = MSG::default();
+            while start.elapsed() < Duration::from_secs(secs) {
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    if m.message == WM_MF_EVENT && m.wParam.0 as u32 != EV_TIME {
+                        println!("{:7.2} s  at {:6.2}  event {} ({:#x})", start.elapsed().as_secs_f32(), e.time(), m.wParam.0, m.lParam.0);
+                    }
+                    DispatchMessageW(&m);
+                }
+                if e.new_frame().is_some() {
+                    let gap = last.elapsed();
+                    if gap > Duration::from_millis(60) {
+                        gaps += 1;
+                        println!("{:7.2} s  at {:6.2}  no frame for {} ms", start.elapsed().as_secs_f32(), e.time(), gap.as_millis());
+                    }
+                    last = Instant::now();
+                    let t = Instant::now();
+                    e.transfer(&tex, RECT { left: 0, top: 0, right: 1920, bottom: 1080 });
+                    slow = slow.max(t.elapsed());
+                    frames += 1;
+                } else {
+                    let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+                }
+            }
+            println!("{frames} frames in {secs} s, {gaps} gaps, slowest transfer {} ms, now at {:.2}, paused {}", slow.as_millis(), e.time(), e.paused());
             e.shutdown();
         }
     }

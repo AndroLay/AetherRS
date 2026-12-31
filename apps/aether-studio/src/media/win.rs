@@ -304,8 +304,7 @@ fn forward(other: HWND, paths: &[String]) {
 /// Paint the next video frame when the engine has one; otherwise wait for the next vertical blank.
 fn frame_tick() {
     let drew = with(|p| {
-        let fresh = p.eng.as_ref().and_then(|e| e.new_frame()).is_some();
-        p.fresh |= fresh;
+        let fresh = p.take_frame();
         if fresh {
             draw::paint(p);
         }
@@ -356,7 +355,10 @@ fn timer(h: HWND, id: usize) {
             });
         }
         T_CLICK => {
-            with(|p| p.kill(T_CLICK));
+            with(|p| {
+                p.kill(T_CLICK);
+                p.why = "click on the picture";
+            });
             command(h, C_PLAY_PAUSE);
         }
         _ => {}
@@ -374,10 +376,22 @@ fn on_event(p: &mut Player, ev: u32, code: i32) {
             }
             p.redraw();
         }
-        engine::EV_PLAYING => p.set_playing(true),
-        engine::EV_PAUSE => p.set_playing(false),
-        engine::EV_ENDED => p.next(false),
-        engine::EV_ERROR => p.on_error(code),
+        engine::EV_PLAYING => p.engine_plays(true),
+        engine::EV_PAUSE => p.engine_plays(false),
+        engine::EV_ENDED => {
+            p.why = "end";
+            p.next(false);
+        }
+        engine::EV_ERROR | engine::EV_LOST | engine::EV_STREAM => {
+            p.gpu.check();
+            if p.gpu.gone {
+                p.revive();
+            } else if ev == engine::EV_ERROR {
+                p.on_error(code);
+            } else {
+                crate::log::log(&format!("media: the engine reports event {ev} ({code:#x})"));
+            }
+        }
         engine::EV_DURATION | engine::EV_SEEKED => {
             p.sync_timeline();
             p.redraw();
@@ -514,6 +528,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 });
                 LRESULT(0)
             }
+            WM_MOUSEACTIVATE => {
+                let front = GetForegroundWindow() == h;
+                with(|p| p.raised = !front && (lp.0 >> 16) as u32 & 0xFFFF == WM_LBUTTONDOWN);
+                DefWindowProcW(h, m, wp, lp)
+            }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let (x, y) = mouse_xy(lp);
                 mouse::pressed(h, x, y, m == WM_LBUTTONDBLCLK);
@@ -553,7 +572,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     with(|p| p.poke());
                 }
                 if let Some(id) = key_cmd(vk, held(VK_CONTROL), held(VK_SHIFT), alt) {
-                    with(|p| p.poke());
+                    // A key that is held down repeats itself; on and off again would make the video stutter.
+                    if lp.0 >> 30 & 1 == 1 && matches!(id, C_PLAY_PAUSE | C_FULL | C_MUTE | C_MINI) {
+                        return LRESULT(0);
+                    }
+                    with(|p| {
+                        p.poke();
+                        p.stops_by(id, "keyboard");
+                    });
                     if (VK_MEDIA_NEXT_TRACK.0..=VK_MEDIA_PLAY_PAUSE.0).contains(&vk) {
                         transport(h, id, 1);
                     } else {
@@ -606,8 +632,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     smtc::B_PREV => C_PREV,
                     _ => return LRESULT(0),
                 };
-                // Play/Pause from the media controls map to the toggle a media key would do.
-                let id = if id == C_PLAY || id == C_PAUSE { C_PLAY_PAUSE } else { id };
                 transport(h, id, 2);
                 LRESULT(0)
             }
@@ -812,6 +836,11 @@ pub fn run() -> i32 {
 
         let mut msg = MSG::default();
         loop {
+            with(|p| {
+                if p.gpu.gone {
+                    p.revive();
+                }
+            });
             let frames = with(|p| p.wants_frames()).unwrap_or(false) && !IsIconic(h).as_bool();
             if !frames {
                 if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
@@ -829,6 +858,10 @@ pub fn run() -> i32 {
                 }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+                if msg.message == WM_PAINT {
+                    // Drawing waits for the screen. Something that asks for it all the time must not hold up the rest.
+                    break;
+                }
             }
             if quit {
                 break;

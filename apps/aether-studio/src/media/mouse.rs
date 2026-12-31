@@ -90,11 +90,11 @@ pub(super) fn pressed(h: HWND, x: f32, y: f32, twice: bool) {
     // SAFETY: plain window calls on the thread of this window.
     unsafe {
         let _ = SetFocus(Some(h));
-        let hit = with(|p| {
+        let (hit, raised) = with(|p| {
             p.poke();
-            p.hit_at(x, y)
+            (p.hit_at(x, y), std::mem::take(&mut p.raised))
         })
-        .flatten();
+        .unwrap_or_default();
         if twice && hit == Some(Hit::Content) {
             let video = with(|p| {
                 p.kill(T_CLICK);
@@ -117,7 +117,8 @@ pub(super) fn pressed(h: HWND, x: f32, y: f32, twice: bool) {
                     p.drag = Some((Hit::Volume, f));
                     p.set_volume(f, false);
                 }
-                Some(Hit::Content) if p.video_mode() => p.timer(T_CLICK, GetDoubleClickTime()),
+                // A click that only brings the window to the front doesn't stop the video.
+                Some(Hit::Content) if !raised && p.on_picture(x, y) => p.timer(T_CLICK, GetDoubleClickTime()),
                 _ => {}
             }
             p.redraw();

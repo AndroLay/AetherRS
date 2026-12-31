@@ -918,6 +918,7 @@ pub fn paint(p: &mut Player) {
     let s = p.scale;
     p.gpu.ensure_fmts(s);
     if p.gpu.begin().is_none() {
+        p.gpu.check();
         return;
     }
     let (Some(f), Some(br)) = (p.gpu.fmts.clone(), p.gpu.brush.clone()) else { return };
@@ -932,6 +933,10 @@ pub fn paint(p: &mut Player) {
     let qw = if p.queue_open || p.lib_open { QUEUE_W * s } else { 0.0 };
     let content_w = (w - qw).max(1.0);
     if video {
+        // Whatever the window is drawn for, it shows the newest picture: moving the mouse never holds the video up.
+        if p.playing {
+            p.take_frame();
+        }
         if std::mem::take(&mut p.fresh) {
             let size = p.vsize;
             if let (Some(t), Some(e)) = (p.gpu.frame_target(size), &p.eng) {

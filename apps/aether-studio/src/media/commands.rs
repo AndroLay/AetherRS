@@ -4,6 +4,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use super::steady;
 use super::{dialogs, load_queue, Aspect, Hit, Player, SPEEDS};
 use super::menus::menu;
 use super::win::*;
@@ -69,6 +70,11 @@ pub(super) const C_ROW_PROPS: u32 = 204;
 pub(super) const C_SEEK_PCT: u32 = 300;
 
 pub(super) fn command(h: HWND, id: u32) {
+    with(|p| {
+        if p.why == steady::NOBODY {
+            p.stops_by(id, "button or menu");
+        }
+    });
     match id {
         C_OPEN_FILE => {
             let files = dialogs::open_files(h);
@@ -428,7 +434,11 @@ pub(super) fn key_cmd(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<u32
 /// Transport command from a media key (`WM_APPCOMMAND`) or the system media controls; one press can arrive
 /// through both, so a repeat from the other source within 400 ms is dropped.
 pub(super) fn transport(h: HWND, id: u32, src: u32) {
-    if with(|p| p.debounce(id * 4 + src)).unwrap_or(false) {
+    let again = with(|p| {
+        p.stops_by(id, if src == 1 { "media key" } else { "Windows media controls" });
+        p.last_press.again(id, src, std::time::Instant::now())
+    });
+    if again == Some(true) {
         return;
     }
     command(h, id);

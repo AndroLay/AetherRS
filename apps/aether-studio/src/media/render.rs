@@ -42,6 +42,8 @@ pub struct Gpu {
     frame: Option<(ID3D11Texture2D, ID2D1Bitmap1, (u32, u32))>,
     /// It holds a picture. An empty one is green.
     pub framed: bool,
+    /// The graphics card was reset: nothing of this works any more.
+    pub gone: bool,
     pub fmts: Option<Fmts>,
     fmt_scale: f32,
     pub brush: Option<ID2D1SolidColorBrush>,
@@ -105,7 +107,7 @@ impl Gpu {
             let dc = d2dev.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             dc.SetDpi(96.0, 96.0);
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            Ok(Gpu { hwnd, dev, chain: None, dc, dw, target: None, size: (0, 0), frame: None, framed: false, fmts: None, fmt_scale: 0.0, brush: None })
+            Ok(Gpu { hwnd, dev, chain: None, dc, dw, target: None, size: (0, 0), frame: None, framed: false, gone: false, fmts: None, fmt_scale: 0.0, brush: None })
         }
     }
 
@@ -334,6 +336,13 @@ impl Gpu {
         unsafe { self.dc.SetTarget(None) };
         self.target = None;
         self.chain = None;
+        self.check();
+    }
+
+    /// Ask whether the graphics card is still there.
+    pub fn check(&mut self) {
+        // SAFETY: a plain question to our own device.
+        self.gone = unsafe { self.dev.GetDeviceRemovedReason() }.is_err();
     }
 
     pub fn text_w(&self, s: &str, f: &IDWriteTextFormat) -> f32 {

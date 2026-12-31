@@ -4,6 +4,7 @@
 | --- | --- |
 | `mod.rs` | `Player`: what is open and playing, the queue, the library |
 | `win.rs` | the window: starting it (one instance), the pace of the frames, and passing on what Windows says |
+| `steady.rs` | what keeps a video running: one press counts once, late pictures, a graphics card that was reset |
 | `mouse.rs` | what a click, a drag or the wheel leads to |
 | `commands.rs` | everything that can be done; buttons, menus, keys and the media controls all end up here |
 | `menus.rs`, `dialogs.rs` | the menus; choosing files and folders |

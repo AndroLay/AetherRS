@@ -16,6 +16,7 @@ mod mouse;
 pub mod recent;
 mod render;
 mod smtc;
+mod steady;
 mod win;
 
 pub use meta::{AUDIO, VIDEO};
@@ -201,9 +202,17 @@ pub struct Player {
     pub seek_track: D2D_RECT_F,
     pub vol_track: D2D_RECT_F,
     pub queue_rect: D2D_RECT_F,
-    /// Last transport command and when it ran, so a media key that arrives both as `WM_APPCOMMAND` and through
-    /// the system media controls runs once.
-    pub last_cmd: (u32, Instant),
+    /// So a media key that arrives both as `WM_APPCOMMAND` and through the system media controls runs once.
+    pub last_press: steady::LastPress,
+    /// Who asked for the next pause, for the log.
+    pub why: &'static str,
+    pub late: steady::Late,
+    /// Place of the last picture, in seconds.
+    pub seen: f64,
+    /// When the graphics card was started again.
+    pub revived: Option<Instant>,
+    /// The click that comes now brought the window to the front.
+    pub raised: bool,
     rng: u64,
     awake: u32,
     /// Remaining `T_FRAME` polls.
@@ -286,7 +295,12 @@ impl Player {
             seek_track: D2D_RECT_F::default(),
             vol_track: D2D_RECT_F::default(),
             queue_rect: D2D_RECT_F::default(),
-            last_cmd: (0, Instant::now()),
+            last_press: steady::LastPress::NONE,
+            why: steady::NOBODY,
+            late: steady::Late::default(),
+            seen: 0.0,
+            revived: None,
+            raised: false,
             rng: seed | 1,
             awake: 0,
             frame_wait: 0,
@@ -609,6 +623,7 @@ impl Player {
         self.has_video = meta::is_video_type(&path);
         self.vsize = (0, 0);
         self.gpu.framed = false;
+        self.late.restart();
         self.subs = extras::find_sidecar_subtitles(&path);
         self.playing = autoplay;
         if self.art_path != path {
@@ -814,6 +829,7 @@ impl Player {
         if let Some(e) = &self.eng {
             e.seek(t.clamp(0.0, (d - 0.05).max(0.0)));
         }
+        self.late.restart();
         self.sync_timeline();
         self.want_frame();
         self.redraw();
@@ -829,13 +845,12 @@ impl Player {
 
     /// `T_FRAME`: paint once the engine has the frame, or give up.
     pub fn frame_tick(&mut self) -> bool {
-        let fresh = self.eng.as_ref().and_then(|e| e.new_frame()).is_some();
+        let fresh = self.take_frame();
         self.frame_wait = self.frame_wait.saturating_sub(1);
         if fresh || self.frame_wait == 0 || self.playing {
             self.frame_wait = 0;
             self.kill(T_FRAME);
         }
-        self.fresh |= fresh;
         fresh
     }
 
@@ -999,13 +1014,6 @@ impl Player {
         }
         self.art_px = (a.w > 0).then_some(a);
         self.redraw();
-    }
-
-    /// Ignore a transport command that already ran in the last 400 ms (media key seen twice).
-    pub fn debounce(&mut self, cmd: u32) -> bool {
-        let dup = self.last_cmd.0 == cmd && self.last_cmd.1.elapsed().as_millis() < 400;
-        self.last_cmd = (cmd, Instant::now());
-        dup
     }
 
     pub fn on_error(&mut self, hr: i32) {
