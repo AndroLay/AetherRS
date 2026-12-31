@@ -75,107 +75,79 @@ fn read_reg_default(root: windows::Win32::System::Registry::HKEY, sub: &str) -> 
     (!s.is_empty()).then_some(s)
 }
 
-/// Find an executable across PATH, App Paths, WindowsApps, Scoop, Cargo, Chocolatey, and custom extra paths.
-fn find_in_locations(exe: &str, extras: &[PathBuf]) -> Option<String> {
-    if let Some(p) = find_program(exe) {
+/// The file `rest` below the folder that the variable `env` names, when it is there.
+#[inline(never)]
+fn below(env: &str, rest: &str) -> Option<String> {
+    let file = PathBuf::from(std::env::var_os(env)?).join(rest);
+    file.is_file().then(|| file.to_string_lossy().into_owned())
+}
+
+/// Find an executable across PATH, App Paths, the places in `extras` (variable, path below it), WindowsApps, WinGet,
+/// Scoop, Cargo, and Chocolatey.
+#[inline(never)]
+fn find_in_locations(exe: &str, extras: &[(&str, &str)]) -> Option<String> {
+    if let Some(p) = find_program(exe).or_else(|| app_path_registry(exe)) {
         return Some(p);
     }
-    if let Some(p) = app_path_registry(exe) {
+    if let Some(p) = extras.iter().find_map(|(env, rest)| below(env, rest)) {
         return Some(p);
     }
-    for c in extras {
-        if c.is_file() {
-            return Some(c.to_string_lossy().into_owned());
+    for (env, dir) in [
+        ("LOCALAPPDATA", r"Microsoft\WindowsApps\"),
+        ("LOCALAPPDATA", r"Microsoft\WinGet\Links\"),
+        ("USERPROFILE", r"scoop\shims\"),
+        ("USERPROFILE", r".cargo\bin\"),
+    ] {
+        if let Some(p) = below(env, &[dir, exe].concat()) {
+            return Some(p);
         }
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        let base = PathBuf::from(&local);
-        for cand in [
-            base.join("Microsoft").join("WindowsApps").join(exe),
-            base.join("Microsoft").join("WinGet").join("Links").join(exe),
-        ] {
-            if cand.is_file() {
-                return Some(cand.to_string_lossy().into_owned());
-            }
-        }
-    }
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        let base = PathBuf::from(&profile);
-        for cand in [
-            base.join("scoop").join("shims").join(exe),
-            base.join(".cargo").join("bin").join(exe),
-        ] {
-            if cand.is_file() {
-                return Some(cand.to_string_lossy().into_owned());
-            }
-        }
-    }
-    let choco = PathBuf::from(r"C:\ProgramData\chocolatey\bin").join(exe);
-    if choco.is_file() {
-        return Some(choco.to_string_lossy().into_owned());
-    }
-    None
+    let choco = [r"C:\ProgramData\chocolatey\bin\", exe].concat();
+    Path::new(&choco).is_file().then_some(choco)
 }
 
 /// Resolve an installed Nushell executable across PATH, WinGet, Scoop, Cargo, Chocolatey, and Program Files.
 pub fn nushell_path() -> Option<String> {
-    let mut extras: Vec<PathBuf> = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        let base = PathBuf::from(&local);
-        extras.push(base.join("Programs").join("nu").join("bin").join("nu.exe"));
-        let pkgs = base.join("Microsoft").join("WinGet").join("Packages");
-        if let Ok(rd) = std::fs::read_dir(&pkgs) {
-            for ent in rd.flatten() {
-                let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
-                if name.contains("nushell") {
-                    extras.push(ent.path().join("nu.exe"));
-                    extras.push(ent.path().join("bin").join("nu.exe"));
-                }
-            }
-        }
-    }
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        extras.push(PathBuf::from(profile).join("scoop").join("apps").join("nu").join("current").join("nu.exe"));
-    }
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        let base = PathBuf::from(&pf);
-        extras.push(base.join("nu").join("bin").join("nu.exe"));
-        extras.push(base.join("Nushell").join("bin").join("nu.exe"));
-    }
-    find_in_locations("nu.exe", &extras)
+    find_program("nu.exe")
+        .or_else(|| app_path_registry("nu.exe"))
+        .or_else(|| below("LOCALAPPDATA", r"Programs\nu\bin\nu.exe"))
+        .or_else(nushell_from_winget)
+        .or_else(|| {
+            find_in_locations("nu.exe", &[
+                ("USERPROFILE", r"scoop\apps\nu\current\nu.exe"),
+                ("ProgramFiles", r"nu\bin\nu.exe"),
+                ("ProgramFiles", r"Nushell\bin\nu.exe"),
+            ])
+        })
+}
+
+/// WinGet unpacks Nushell into a folder with its name and version.
+fn nushell_from_winget() -> Option<String> {
+    let packages = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WinGet\Packages");
+    std::fs::read_dir(packages)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().to_ascii_lowercase().contains("nushell"))
+        .flat_map(|e| [e.path().join("nu.exe"), e.path().join(r"bin\nu.exe")])
+        .find(|f| f.is_file())
+        .map(|f| f.to_string_lossy().into_owned())
 }
 
 /// Resolve PowerShell 7 (`pwsh.exe`) across PATH, Program Files, WindowsApps, and WinGet/Scoop.
 pub fn pwsh_path() -> Option<String> {
-    let mut extras = Vec::new();
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        let base = PathBuf::from(&pf).join("PowerShell");
-        extras.push(base.join("7").join("pwsh.exe"));
-        extras.push(base.join("7-preview").join("pwsh.exe"));
-    }
-    find_in_locations("pwsh.exe", &extras)
+    find_in_locations("pwsh.exe", &[("ProgramFiles", r"PowerShell\7\pwsh.exe"), ("ProgramFiles", r"PowerShell\7-preview\pwsh.exe")])
 }
 
-/// Resolve Git Bash (`bash.exe`) for ConPTY or external terminal launches.
+/// Resolve Git Bash (`bash.exe`) for ConPTY or external terminal launches. Not from PATH: `bash.exe` there is WSL's.
 pub fn git_bash_path() -> Option<String> {
-    let mut extras = Vec::new();
-    for env_k in ["ProgramFiles", "ProgramFiles(x86)"] {
-        if let Some(pf) = std::env::var_os(env_k) {
-            extras.push(PathBuf::from(&pf).join("Git").join("bin").join("bash.exe"));
-        }
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        extras.push(PathBuf::from(&local).join("Programs").join("Git").join("bin").join("bash.exe"));
-    }
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        extras.push(PathBuf::from(&profile).join("scoop").join("apps").join("git").join("current").join("bin").join("bash.exe"));
-    }
-    for c in extras {
-        if c.is_file() {
-            return Some(c.to_string_lossy().into_owned());
-        }
-    }
-    None
+    [
+        ("ProgramFiles", r"Git\bin\bash.exe"),
+        ("ProgramFiles(x86)", r"Git\bin\bash.exe"),
+        ("LOCALAPPDATA", r"Programs\Git\bin\bash.exe"),
+        ("USERPROFILE", r"scoop\apps\git\current\bin\bash.exe"),
+    ]
+    .iter()
+    .find_map(|(env, rest)| below(env, rest))
 }
 
 /// Resolve Windows Subsystem for Linux (`wsl.exe`) when actually installed.
@@ -189,53 +161,25 @@ pub fn wt_path() -> Option<String> {
 }
 
 fn wezterm_path() -> Option<String> {
-    let mut extras = Vec::new();
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        extras.push(PathBuf::from(&pf).join("WezTerm").join("wezterm-gui.exe"));
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        extras.push(PathBuf::from(&local).join("Programs").join("WezTerm").join("wezterm-gui.exe"));
-    }
-    find_in_locations("wezterm-gui.exe", &extras).or_else(|| find_in_locations("wezterm.exe", &[]))
+    find_in_locations("wezterm-gui.exe", &[("ProgramFiles", r"WezTerm\wezterm-gui.exe"), ("LOCALAPPDATA", r"Programs\WezTerm\wezterm-gui.exe")])
+        .or_else(|| find_in_locations("wezterm.exe", &[]))
 }
 
 fn alacritty_path() -> Option<String> {
-    let mut extras = Vec::new();
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        extras.push(PathBuf::from(&pf).join("Alacritty").join("alacritty.exe"));
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        extras.push(PathBuf::from(&local).join("Programs").join("Alacritty").join("alacritty.exe"));
-    }
-    find_in_locations("alacritty.exe", &extras)
+    find_in_locations("alacritty.exe", &[("ProgramFiles", r"Alacritty\alacritty.exe"), ("LOCALAPPDATA", r"Programs\Alacritty\alacritty.exe")])
 }
 
 fn tabby_path() -> Option<String> {
-    let mut extras = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        extras.push(PathBuf::from(&local).join("Programs").join("Tabby").join("Tabby.exe"));
-    }
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        extras.push(PathBuf::from(&pf).join("Tabby").join("Tabby.exe"));
-    }
-    find_in_locations("Tabby.exe", &extras)
+    find_in_locations("Tabby.exe", &[("LOCALAPPDATA", r"Programs\Tabby\Tabby.exe"), ("ProgramFiles", r"Tabby\Tabby.exe")])
 }
 
 fn hyper_path() -> Option<String> {
-    let mut extras = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        extras.push(PathBuf::from(&local).join("Programs").join("Hyper").join("Hyper.exe"));
-    }
-    find_in_locations("Hyper.exe", &extras)
+    find_in_locations("Hyper.exe", &[("LOCALAPPDATA", r"Programs\Hyper\Hyper.exe")])
 }
 
 fn conemu_path() -> Option<String> {
-    let mut extras = Vec::new();
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        extras.push(PathBuf::from(&pf).join("ConEmu").join("ConEmu64.exe"));
-        extras.push(PathBuf::from(&pf).join("Cmder").join("Cmder.exe"));
-    }
-    find_in_locations("ConEmu64.exe", &extras).or_else(|| find_in_locations("Cmder.exe", &[]))
+    find_in_locations("ConEmu64.exe", &[("ProgramFiles", r"ConEmu\ConEmu64.exe"), ("ProgramFiles", r"Cmder\Cmder.exe")])
+        .or_else(|| find_in_locations("Cmder.exe", &[]))
 }
 
 /// Extract non-hidden profile names from Windows Terminal's `settings.json` (zero-dependency parser).
@@ -434,6 +378,14 @@ pub fn remove_custom_terminal(name: &str) -> bool {
     }
 }
 
+/// Adds a terminal that is installed.
+#[inline(never)]
+fn known(out: &mut Vec<TerminalEntry>, exe: Option<String>, id: &str, label: &str, args: &str, is_conpty: bool) {
+    if let Some(exe) = exe {
+        out.push(TerminalEntry { id: id.into(), label: label.into(), exe, args: args.into(), is_conpty, is_custom: false });
+    }
+}
+
 /// Detect every installed terminal emulator, Windows Terminal profile, CLI shell, and custom terminal.
 pub fn detect_all() -> Vec<TerminalEntry> {
     let mut out = Vec::new();
@@ -457,42 +409,18 @@ pub fn detect_all() -> Vec<TerminalEntry> {
             });
         }
     }
-    if let Some(p) = wezterm_path() {
-        out.push(TerminalEntry { id: "wezterm".into(), label: "WezTerm".into(), exe: p, args: "start --cwd \"{dir}\"".into(), is_conpty: false, is_custom: false });
-    }
-    if let Some(p) = alacritty_path() {
-        out.push(TerminalEntry { id: "alacritty".into(), label: "Alacritty".into(), exe: p, args: "--working-directory \"{dir}\"".into(), is_conpty: false, is_custom: false });
-    }
-    if let Some(p) = find_in_locations("kitty.exe", &[]) {
-        out.push(TerminalEntry { id: "kitty".into(), label: "Kitty".into(), exe: p, args: "--directory \"{dir}\"".into(), is_conpty: false, is_custom: false });
-    }
-    if let Some(p) = tabby_path() {
-        out.push(TerminalEntry { id: "tabby".into(), label: "Tabby".into(), exe: p, args: "open \"{dir}\"".into(), is_conpty: false, is_custom: false });
-    }
-    if let Some(p) = hyper_path() {
-        out.push(TerminalEntry { id: "hyper".into(), label: "Hyper".into(), exe: p, args: "\"{dir}\"".into(), is_conpty: false, is_custom: false });
-    }
-    if let Some(p) = conemu_path() {
-        out.push(TerminalEntry { id: "conemu".into(), label: "ConEmu / Cmder".into(), exe: p, args: "-Dir \"{dir}\"".into(), is_conpty: false, is_custom: false });
-    }
-    if let Some(p) = pwsh_path() {
-        out.push(TerminalEntry { id: "pwsh".into(), label: "PowerShell 7".into(), exe: p, args: "-NoLogo -WorkingDirectory \"{dir}\"".into(), is_conpty: true, is_custom: false });
-    }
-    if let Some(p) = find_program("powershell.exe") {
-        out.push(TerminalEntry { id: "powershell".into(), label: "Windows PowerShell".into(), exe: p, args: "-NoLogo".into(), is_conpty: true, is_custom: false });
-    }
-    if let Some(p) = find_program("cmd.exe") {
-        out.push(TerminalEntry { id: "cmd".into(), label: "Command Prompt".into(), exe: p, args: "".into(), is_conpty: true, is_custom: false });
-    }
-    if let Some(p) = nushell_path() {
-        out.push(TerminalEntry { id: "nu".into(), label: "Nushell".into(), exe: p, args: "".into(), is_conpty: true, is_custom: false });
-    }
-    if let Some(p) = git_bash_path() {
-        out.push(TerminalEntry { id: "gitbash".into(), label: "Git Bash".into(), exe: p, args: "--login -i".into(), is_conpty: true, is_custom: false });
-    }
-    if let Some(p) = wsl_path() {
-        out.push(TerminalEntry { id: "wsl".into(), label: "WSL".into(), exe: p, args: "--cd \"{dir}\"".into(), is_conpty: true, is_custom: false });
-    }
+    known(&mut out, wezterm_path(), "wezterm", "WezTerm", "start --cwd \"{dir}\"", false);
+    known(&mut out, alacritty_path(), "alacritty", "Alacritty", "--working-directory \"{dir}\"", false);
+    known(&mut out, find_in_locations("kitty.exe", &[]), "kitty", "Kitty", "--directory \"{dir}\"", false);
+    known(&mut out, tabby_path(), "tabby", "Tabby", "open \"{dir}\"", false);
+    known(&mut out, hyper_path(), "hyper", "Hyper", "\"{dir}\"", false);
+    known(&mut out, conemu_path(), "conemu", "ConEmu / Cmder", "-Dir \"{dir}\"", false);
+    known(&mut out, pwsh_path(), "pwsh", "PowerShell 7", "-NoLogo -WorkingDirectory \"{dir}\"", true);
+    known(&mut out, find_program("powershell.exe"), "powershell", "Windows PowerShell", "-NoLogo", true);
+    known(&mut out, find_program("cmd.exe"), "cmd", "Command Prompt", "", true);
+    known(&mut out, nushell_path(), "nu", "Nushell", "", true);
+    known(&mut out, git_bash_path(), "gitbash", "Git Bash", "--login -i", true);
+    known(&mut out, wsl_path(), "wsl", "WSL", "--cd \"{dir}\"", true);
     out.extend(load_custom_terminals());
     out
 }
