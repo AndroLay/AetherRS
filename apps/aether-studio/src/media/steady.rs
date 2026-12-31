@@ -8,7 +8,7 @@ use super::engine::Engine;
 use super::render::{inside, Gpu};
 use super::{Player, BAR};
 
-/// A press of a media key arrives through the window and through the media controls of Windows within this time.
+/// A press of a media key arrives through all its ways within this time.
 const SAME_PRESS: Duration = Duration::from_millis(400);
 /// A picture that comes later than this after the one before it is seen as a stop.
 const LATE: Duration = Duration::from_millis(120);
@@ -23,18 +23,26 @@ fn button(id: u32) -> u32 {
     if id == C_PLAY || id == C_PAUSE { C_PLAY_PAUSE } else { id }
 }
 
-/// The last command of a media key: what, through which way, when.
+/// The ways a press of a media key arrives: as a key, as a command for the window, and from the media controls.
+pub const KEY: u32 = 1;
+pub const WINDOW: u32 = 2;
+pub const CONTROLS: u32 = 4;
+
+/// The last press of a media key: which button, the ways it came through, and when it began.
 pub struct LastPress(u32, u32, Option<Instant>);
 
 impl LastPress {
     pub const NONE: LastPress = LastPress(0, 0, None);
 
-    /// The same press, now through the other way. A second press through the same way counts.
+    /// The same press, now through another way. A second press through the same way counts.
     pub fn again(&mut self, id: u32, way: u32, now: Instant) -> bool {
-        let same = self.0 == button(id) && self.1 != way && self.2.is_some_and(|t| now.duration_since(t) < SAME_PRESS);
-        // The pair is complete: the next press starts a new one.
-        *self = if same { LastPress::NONE } else { LastPress(button(id), way, Some(now)) };
-        same
+        let fresh = self.2.is_some_and(|t| now.duration_since(t) < SAME_PRESS);
+        if fresh && self.0 == button(id) && self.1 & way == 0 {
+            self.1 |= way;
+            return true;
+        }
+        *self = LastPress(button(id), way, Some(now));
+        false
     }
 }
 
@@ -144,17 +152,18 @@ mod tests {
     use crate::media::commands::C_NEXT;
 
     #[test]
-    fn one_press_through_two_ways_counts_once() {
+    fn one_press_through_all_ways_counts_once() {
         let t = Instant::now();
         let ms = |n| t + Duration::from_millis(n);
         let mut l = LastPress::NONE;
-        assert!(!l.again(C_PLAY_PAUSE, 1, ms(0)));
-        assert!(l.again(C_PAUSE, 2, ms(30)), "Windows sends the same press as Pause");
-        assert!(!l.again(C_PLAY_PAUSE, 1, ms(200)), "a new press");
-        assert!(l.again(C_PLAY, 2, ms(220)));
-        assert!(!l.again(C_NEXT, 1, ms(300)));
-        assert!(!l.again(C_NEXT, 1, ms(400)), "two quick presses are two tracks");
-        assert!(!l.again(C_NEXT, 2, ms(900)), "too late to be the same press");
+        assert!(!l.again(C_PLAY_PAUSE, KEY, ms(0)));
+        assert!(l.again(C_PLAY_PAUSE, WINDOW, ms(2)));
+        assert!(l.again(C_PAUSE, CONTROLS, ms(30)), "Windows sends the same press as Pause");
+        assert!(!l.again(C_PLAY_PAUSE, KEY, ms(200)), "a new press");
+        assert!(l.again(C_PLAY, CONTROLS, ms(220)));
+        assert!(!l.again(C_NEXT, WINDOW, ms(300)));
+        assert!(!l.again(C_NEXT, WINDOW, ms(400)), "two quick presses are two tracks");
+        assert!(!l.again(C_NEXT, CONTROLS, ms(900)), "too late to be the same press");
     }
 
     #[test]

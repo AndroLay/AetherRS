@@ -581,7 +581,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         p.stops_by(id, "keyboard");
                     });
                     if (VK_MEDIA_NEXT_TRACK.0..=VK_MEDIA_PLAY_PAUSE.0).contains(&vk) {
-                        transport(h, id, 1);
+                        transport(h, id, super::steady::KEY);
                     } else {
                         command(h, id);
                     }
@@ -600,7 +600,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     13 => C_STOP,
                     _ => return DefWindowProcW(h, m, wp, lp),
                 };
-                transport(h, id, 1);
+                transport(h, id, super::steady::WINDOW);
                 LRESULT(1)
             }
             WM_TIMER => {
@@ -632,7 +632,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     smtc::B_PREV => C_PREV,
                     _ => return LRESULT(0),
                 };
-                transport(h, id, 2);
+                transport(h, id, super::steady::CONTROLS);
                 LRESULT(0)
             }
             x if x == WM_SMTC_SEEK => {

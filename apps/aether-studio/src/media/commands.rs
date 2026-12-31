@@ -431,11 +431,11 @@ pub(super) fn key_cmd(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<u32
     })
 }
 
-/// Transport command from a media key (`WM_APPCOMMAND`) or the system media controls; one press can arrive
-/// through both, so a repeat from the other source within 400 ms is dropped.
+/// Transport command from a media key or the media controls of Windows. One press can arrive through three ways
+/// (`src`); it counts once.
 pub(super) fn transport(h: HWND, id: u32, src: u32) {
     let again = with(|p| {
-        p.stops_by(id, if src == 1 { "media key" } else { "Windows media controls" });
+        p.stops_by(id, if src != steady::CONTROLS { "media key" } else { "Windows media controls" });
         p.last_press.again(id, src, std::time::Instant::now())
     });
     if again == Some(true) {
