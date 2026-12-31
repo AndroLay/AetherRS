@@ -11,9 +11,9 @@ fn board_with_grid(grid: i32) -> WidgetBoard {
 }
 
 #[test]
-fn scale_is_rounded_to_5_percent_and_clamped() {
+fn scale_is_rounded_to_whole_percents_and_clamped() {
     assert_eq!(WidgetBoard::clamp_scale(1.0), 1.0);
-    assert!((WidgetBoard::clamp_scale(1.23) - 1.25).abs() < 1e-6);
+    assert!((WidgetBoard::clamp_scale(1.234) - 1.23).abs() < 1e-6);
     assert_eq!(WidgetBoard::clamp_scale(0.1), MIN_SCALE);
     assert_eq!(WidgetBoard::clamp_scale(5.0), MAX_SCALE);
 }
