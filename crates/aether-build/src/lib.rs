@@ -236,6 +236,33 @@ pub fn embed_version_manifest_opt(
     emit_link_arg(bin, &obj);
 }
 
+/// A copy of `icon` in `OUT_DIR` with only its pictures up to `most` pixels. For programs that nobody ever sees large:
+/// they have no window with a frame and no shortcut, and the pictures of 64 pixels and more take 35 KB in each of them.
+pub fn small_icon(icon: &Path, most: usize) -> PathBuf {
+    println!("cargo:rerun-if-changed={}", icon.display());
+    let all = fs::read(icon).unwrap_or_else(|e| panic!("aether-build: {}: {e}", icon.display()));
+    let number = |at: usize| u32::from_le_bytes([all[at], all[at + 1], all[at + 2], all[at + 3]]) as usize;
+    // Six bytes of header, then 16 for each picture: width (0 = 256), ..., length and place of its data.
+    let count = u16::from_le_bytes([all[4], all[5]]) as usize;
+    let kept: Vec<usize> = (0..count).map(|i| 6 + 16 * i).filter(|&at| (1..=most).contains(&(all[at] as usize))).collect();
+    assert!(!kept.is_empty(), "aether-build: {} has no small pictures", icon.display());
+    let mut out = vec![0, 0, 1, 0, kept.len() as u8, 0];
+    let mut place = 6 + 16 * kept.len();
+    for &at in &kept {
+        out.extend_from_slice(&all[at..at + 12]);
+        out.extend_from_slice(&(place as u32).to_le_bytes());
+        place += number(at + 8);
+    }
+    for &at in &kept {
+        out.extend_from_slice(&all[number(at + 12)..][..number(at + 8)]);
+    }
+    let path = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set")).join("small.ico");
+    if fs::read(&path).ok().as_deref() != Some(&out[..]) {
+        fs::write(&path, &out).expect("aether-build: failed to write the small icon");
+    }
+    path
+}
+
 /// Generate and embed a standard `VERSIONINFO` + icon + optional DPI/ComCtl6 manifest resource.
 pub fn embed_version_manifest(
     bin: Option<&str>,
