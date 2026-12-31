@@ -1,162 +1,9 @@
-/// Button text of an action, or `None` for rows that simply open something.
-fn action_label(a: model::Act) -> Option<&'static str> {
-    use model::Act::*;
-    Some(match a {
-        CheckUpdates => "Check now",
-        UpdWindowsCheck => {
-            return crate::updates::state::with(|s| match &s.win_step {
-                Some(_) if s.win_paused => Some("Resume"),
-                Some(w) => w.can_pause.then_some("Pause"),
-                None => Some("Check now"),
-            })
-        }
-        UpdAppsCheck => {
-            return crate::updates::state::with(|s| if !s.busy() { Some("Check now") } else { (!s.pausable().is_empty()).then_some("Pause") })
-        }
-        UpdWindowsInstall => "Install",
-        UpdRestart => "Restart",
-        UpdAppsAll => "Update all",
-        UpdApp(i) => {
-            use crate::updates::kinds::Step;
-            return crate::updates::state::with(|s| {
-                let id = s.app_list.get(i).map(|a| a.id.clone()).unwrap_or_default();
-                match s.step(&id) {
-                    Some(Step::Working(w)) => w.can_pause.then_some("Pause"),
-                    Some(Step::Paused(_)) => Some("Resume"),
-                    Some(Step::Done { .. }) => None,
-                    Some(Step::Failed(_)) if s.can_close(&id) => Some("Close & retry"),
-                    Some(Step::Failed(_)) => Some("Try again"),
-                    None => Some("Update"),
-                }
-            });
-        }
-        GetApp(i) => {
-            use crate::updates::bundle;
-            use crate::updates::kinds::Step;
-            use crate::updates::state::with;
-            if bundle::done(i) {
-                return None;
-            }
-            let id = bundle::at(i).map(|a| a.0).unwrap_or_default();
-            return with(|s| match s.step(&id) {
-                Some(Step::Working(w)) => w.can_pause.then_some("Pause"),
-                Some(Step::Paused(_)) => Some("Resume"),
-                Some(Step::Failed(_)) => Some("Try again"),
-                _ => Some("Install"),
-            });
-        }
-        OldApps => "Open",
-        SpaceGo(model::spaces::HERE_NOW) => return None,
-        SpaceGo(_) => "Go there",
-        SpaceReady(_) | SpaceApp | SpaceNew => "Add",
-        SpaceName => "Rename",
-        SpaceDelete => "Delete",
-        SpaceAppRemove(_) => "Remove",
-        SpaceOpens => "Change",
-        ApplyTheme(_) => "Use",
-        KeyApp(_) | AccentPick | NotchAccent | NotchColor => "Choose",
-        RuleRemove(_) | WindowsAppRemove(_) | NeverSlowRemove(_) => "Remove",
-        NeverSlowAdd => "Add",
-        SwitchToWindows => "Switch",
-        SaveTheme => "Save",
-        OpenTheme => "Open",
-        ExportBackup => "Back up",
-        ImportBackup => "Restore",
-        ClearRunHistory | ClearStartHabits => "Clear",
-        InstalledCheck => "Show",
-        Uninstall(_) => "Uninstall",
-        SetPowerPlan(_) | ApplyWidgetPreset(_) => "Apply",
-        GovApplyNow => "Run now",
-        GovRestore => "Undo",
-        CalSignInGoogle | CalSignInMicrosoft => "Sign in",
-        CalSignOut => "Sign out",
-        OpenCalendarFeeds => "Add",
-        SyncCalendars => "Sync",
-        EditDesktopWidgets | ArrangeTaskbar => "Arrange",
-        StartPicture | ChooseWallpaper | ChooseSlideshowFolder | ChooseLiveVideo | ChoosePhotoFolder => "Browse",
-        ChooseScreenshotFolder => "Change",
-        NextBackground | NextVideo => "Next",
-        ResetScreenshotFolder => "Reset",
-        DefaultApps(_) => "Set default",
-        DefaultAppsPick(_) => "Change",
-        DefaultAppsCustomExt => "Choose",
-        DefaultAppsResetOverrides => "Reset",
-        UpdHistoryRefresh => "Refresh",
-        UpdHistoryItem(_) => "Details",
-        NotchResetDefault => "Reset",
-        DuplicateThemePreset => "Duplicate",
-        DeleteThemePreset => "Delete",
-        ConvertIconTheme => "Import",
-        AddPrinterScan => "Search",
-        AddPrinterIp => "Add by IP",
-        WindowsAddPrinter | OpenDevicesDrivers => "Open",
-        AddMiniPaper(_) => "Add size",
-        TaskMgrIfeo => if aether_shell_core::takeover::apps_triggers::taskmgr_ifeo_enabled() { "Restore" } else { "Enable" },
-        ToggleWinWidgets => match crate::win_widgets_policy::state() {
-            crate::win_widgets_policy::PolicyState::ManagedByOrg(_) => "Managed",
-            crate::win_widgets_policy::PolicyState::TurnedOffByAether => "Turn on",
-            crate::win_widgets_policy::PolicyState::WindowsOn => "Turn off",
-        },
-        PrinterServerProps => "Open",
-        PrinterVendorApps => "Show",
-        StoreInstallCatalog(_) => "Install",
-        StoreInstallFile => "Browse",
-        StoreUninstallPkg(_) | AddonRemove(_) => "Remove",
-        StoreRollbackPkg(_) => "Roll back",
-        StoreReportPkg(_) => "Report",
-        RuleToggle(_) => "Toggle",
-        AddonSafeModeToggle => if aether_shell_core::addons::is_safe_mode() { "Resume" } else { "Pause all" },
-        AddonSandboxProbe => "Check",
-        GameBarToggle => if aether_shell_core::programs::gamebar::is_enabled() { "Disable" } else { "Enable" },
-        GameBarAction => {
-            if aether_shell_core::programs::gamebar::is_repairing() {
-                return None;
-            }
-            match aether_shell_core::programs::gamebar::cached() {
-                aether_shell_core::programs::gamebar::Status::Installed(_) if aether_shell_core::programs::gamebar::is_enabled() => "Open",
-                aether_shell_core::programs::gamebar::Status::Installed(_) => "Enable",
-                aether_shell_core::programs::gamebar::Status::NeedsRegistration(_) => "Repair",
-                aether_shell_core::programs::gamebar::Status::NotInstalled => "Get from Store",
-            }
-        }
-        _ => return None,
-    })
-}
+//! The window itself: opening it, and what Windows says to it.
 
-/// The X beside the button of an app that downloads or is paused.
-const CANCEL: usize = 90;
-
-/// What that X does, while there is something to cancel.
-fn cancel_of(a: model::Act) -> Option<model::Act> {
-    crate::updates::state::with(|s| match a {
-        model::Act::UpdApp(i) => s.app_list.get(i).is_some_and(|a| s.can_cancel(&a.id)).then_some(model::Act::UpdCancel(i)),
-        model::Act::GetApp(i) => crate::updates::bundle::at(i).is_some_and(|a| s.can_cancel(&a.0)).then_some(model::Act::GetCancel(i)),
-        model::Act::UpdAppsCheck => (s.busy() && !s.pausable().is_empty()).then_some(model::Act::UpdCancelAll),
-        _ => None,
-    })
-}
-
-/// How far the update of this row is (0..1), and whether it is paused.
-fn update_part(it: &Item) -> Option<(f32, bool)> {
-    use crate::updates::kinds::Step;
-    use crate::updates::state::with;
-    let Kind::Action(a) = it.kind else { return None };
-    let of = |s: Option<&Step>| match s {
-        Some(Step::Working(w)) => w.part.map(|p| (p as f32 / 1000.0, false)),
-        Some(Step::Paused(p)) => p.map(|p| (p as f32 / 1000.0, true)),
-        _ => None,
-    };
-    with(|s| match a {
-        model::Act::UpdWindowsCheck => s.win_step.as_ref().and_then(|w| w.part).map(|p| (p as f32 / 1000.0, s.win_paused)),
-        model::Act::UpdInfo => of(s.win_step_of(it.title)),
-        model::Act::UpdApp(i) => of(s.app_list.get(i).and_then(|a| s.step(&a.id))),
-        model::Act::GetApp(i) => of(crate::updates::bundle::at(i).and_then(|a| s.step(&a.0))),
-        _ => None,
-    })
-}
+use super::*;
 
 /// The progress of all updates on the button of Settings on the taskbar, so it can be seen while the window is away.
-fn show_on_taskbar(h: HWND) {
+pub(super) fn show_on_taskbar(h: HWND) {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED};
     thread_local! {
@@ -183,124 +30,20 @@ fn show_on_taskbar(h: HWND) {
     });
 }
 
-/// Actions that remove or overwrite something ask for a second click.
-fn needs_confirm(a: model::Act) -> bool {
-    use model::Act::*;
-    matches!(a, UpdRestart | UpdAppsAll | ImportBackup | ClearRunHistory | ClearStartHabits | CalSignOut | ApplyWidgetPreset(_))
-}
-
-/// Whether a click anywhere on the row does something (not just on its control).
-fn row_clickable(it: &Item) -> bool {
-    if let Kind::Action(a @ (model::Act::Tell | model::Act::SpaceGo(_) | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
-        return action_label(a).is_some();
-    }
-    matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_) | Kind::Keys) || nearby::in_list(&it.kind)
-}
-
-/// Box id of the place search for `text_edit`.
-const PLACE_BOX: &str = "settings-place";
-/// The same for a Wi-Fi password: nothing is copied out of it.
-const WIFI_BOX: &str = "settings-wifi";
-struct PlaceRow {
-    name: String,
-    sub: String,
-    /// What is stored; "" = off.
-    value: String,
-}
-
-struct Picker {
-    q: String,
-    off: bool,
-    now: String,
-    rows: Vec<PlaceRow>,
-    all: Option<aether_shell_core::places::Places>,
-    /// Time zones instead of places.
-    zones: bool,
-}
-
-impl Picker {
-    /// Rows for the typed text. Without one: automatic, off, and the large cities of this country.
-    fn fill(&mut self) {
-        use aether_shell_core::places::{AUTO, country, last};
-        const MOST: usize = 8;
-        self.rows.clear();
-        if self.zones {
-            let q = self.q.trim().to_lowercase();
-            let all = model::clock::zones();
-            let at = all.iter().position(|z| z.key == self.now).unwrap_or(0);
-            // Without a word: the one in use and its neighbours.
-            let from = if q.is_empty() { at.saturating_sub(3) } else { 0 };
-            let hits = all.iter().skip(from).filter(|z| q.is_empty() || z.name.to_lowercase().contains(&q) || z.key.to_lowercase().contains(&q));
-            self.rows = hits.take(MOST).map(|z| PlaceRow { name: z.name.clone(), sub: String::new(), value: z.key.clone() }).collect();
-            return;
-        }
-        let q = self.q.trim().to_string();
-        if q.is_empty() {
-            let here = last().map_or(String::new(), |(p, _)| p.name);
-            self.rows.push(PlaceRow { name: "Automatic".into(), sub: if here.is_empty() { "Where this PC is".into() } else { here }, value: AUTO.into() });
-            if self.off {
-                self.rows.push(PlaceRow { name: "Off".into(), sub: String::new(), value: String::new() });
-            }
-            if let Some(p) = aether_shell_core::places::Place::from_setting(&self.now) {
-                self.rows.push(PlaceRow { name: p.name, sub: p.region, value: self.now.clone() });
-            }
-        }
-        let Some(all) = &self.all else { return };
-        let home = country();
-        let found = if q.is_empty() { all.of_country(&home, MOST) } else { all.search(&q, &home, MOST) };
-        for p in found {
-            if self.rows.len() < MOST && !self.rows.iter().any(|r| r.name == p.name && r.sub == p.region) {
-                self.rows.push(PlaceRow { value: p.to_setting(), name: p.name, sub: p.region });
-            }
-        }
-    }
-}
-
-/// What the button of a place row shows.
-fn place_label(value: &str) -> String {
-    use aether_shell_core::places::{AUTO, last, Place};
-    let v = value.trim();
-    if v == AUTO {
-        let word = crate::lang::tr("Automatic");
-        return last().map_or(word.to_string(), |(p, _)| format!("{word} \u{B7} {}", p.name));
-    }
-    Place::from_setting(v).map_or_else(|| if v.is_empty() { "Off".into() } else { "Choose".into() }, |p| p.name)
-}
-
-/// Choices with many or long options use a dropdown so the row text keeps its room.
-fn uses_dropdown(it: &Item) -> bool {
-    match &it.kind {
-        Kind::Choice { opts, .. } | Kind::LiveChoice { opts, .. } => {
-            it.look == Look::Auto && (opts.len() > 3 || opts.iter().map(|(_, l)| l.len()).sum::<usize>() > 34)
-        }
-        _ => false,
-    }
-}
-
-/// `RRGGBB` or `R G B`.
-fn parse_color(v: &str) -> D2D1_COLOR_F {
-    let dec: Vec<u8> = v.split(' ').filter_map(|x| x.parse().ok()).collect();
-    if let [r, g, b] = dec[..] {
-        return rgb(r, g, b);
-    }
-    let n = u32::from_str_radix(v, 16).unwrap_or(0);
-    rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
-}
-
-fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+pub(super) fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     // try_borrow_mut: ShellExecute can pump messages while App is borrowed; those messages are skipped.
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
 }
 
 /// Paint again when everything else is done; also while the state is in use.
-fn redraw_soon(h: HWND) {
+pub(super) fn redraw_soon(h: HWND) {
     // SAFETY: repainting a window that is gone does nothing.
     unsafe {
         let _ = InvalidateRect(Some(h), None, false);
     }
 }
 
-fn redraw(h: HWND) {
+pub(super) fn redraw(h: HWND) {
     // While pictures follow one another, the next one shows it anyway.
     if with_app(|a| a.wants_picture().is_some()) == Some(true) {
         return;
@@ -311,20 +54,20 @@ fn redraw(h: HWND) {
     }
 }
 
-fn mouse_xy(lp: LPARAM, scale: f32) -> (f32, f32) {
+pub(super) fn mouse_xy(lp: LPARAM, scale: f32) -> (f32, f32) {
     let x = (lp.0 & 0xFFFF) as i16 as f32;
     let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
     (x / scale, y / scale)
 }
 
 /// Save the window position and the last page.
-fn save_window(h: HWND, page: &str) {
+pub(super) fn save_window(h: HWND, page: &str) {
     crate::app_frame::save_window(h, REG_RECT, None);
     let _ = crate::reg::set_string(crate::reg::OUR_KEY, REG_PAGE, page);
 }
 
 /// Test builds only, `--aside=x,y,w,h`: the window is shown there and never takes the keyboard.
-fn aside(h: HWND) -> bool {
+pub(super) fn aside(h: HWND) -> bool {
     if !cfg!(debug_assertions) {
         return false;
     }
@@ -341,7 +84,7 @@ fn aside(h: HWND) -> bool {
 }
 
 /// Width of the borders Windows keeps for resizing.
-fn frame_xy(h: HWND) -> (i32, i32) {
+pub(super) fn frame_xy(h: HWND) -> (i32, i32) {
     use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
     // SAFETY: system metrics only.
     unsafe {
@@ -351,11 +94,11 @@ fn frame_xy(h: HWND) -> (i32, i32) {
     }
 }
 
-fn trim_self() {
+pub(super) fn trim_self() {
     crate::log::trim_heaps();
 }
 
-unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+pub(super) unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         uia::WM_USE => {
             with_app(|a| a.used(wp.0 as u32 as i32, lp.0));
@@ -936,7 +679,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
 /// Send `--page` to the already open instance, then activate its window.
 /// Messages, and pictures between them while something moves. A picture waits for the screen, so there are as many as
 /// it can show: 60 a second, or 120, or more.
-fn run_window() {
+pub(super) fn run_window() {
     use std::time::{Duration, Instant};
     let mut msg = MSG::default();
     let dispatch = |msg: &MSG| {
@@ -985,7 +728,7 @@ fn run_window() {
     }
 }
 
-fn forward_to(prev: HWND, page: Option<&str>) {
+pub(super) fn forward_to(prev: HWND, page: Option<&str>) {
     // SAFETY: COPYDATA data lives for the duration of SendMessageW.
     unsafe {
         if let Some(id) = page {
@@ -1001,7 +744,7 @@ fn forward_to(prev: HWND, page: Option<&str>) {
 }
 
 /// Page ids from older versions keep working.
-fn page_id(id: &str) -> &str {
+pub(super) fn page_id(id: &str) -> &str {
     match id.trim() {
         "input" => "search",
         "wifi" | "bluetooth" | "internet" => "network",

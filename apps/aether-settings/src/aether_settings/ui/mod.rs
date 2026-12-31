@@ -19,8 +19,29 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 mod acts;
+mod cards;
+mod choose;
 mod folders;
+mod guide;
+mod hotspot;
+mod input;
+mod list;
+mod looks;
+mod motion;
 mod nearby;
+mod paint;
+mod pen;
+mod pick;
+mod place;
+mod row;
+mod setup;
+mod window;
+
+use choose::*;
+use pick::*;
+use row::*;
+use window::*;
+pub use window::run;
 
 const CLASS: PCWSTR = w!("AetherRSSettings");
 const NAV_W: f32 = 240.0;
@@ -483,7 +504,3 @@ fn apply_frame(h: HWND, dark: bool, p: &Pal) {
         let _ = DwmSetWindowAttribute(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const u32 as _, 4);
     }
 }
-
-include!("state_flow.rs");
-include!("draw.rs");
-include!("win_loop.rs");
