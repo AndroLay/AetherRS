@@ -25,6 +25,8 @@ pub(super) struct MovingState {
     pub(super) scale: Cell<f32>,
     /// Active desktop widget edit-mode session (always starts `false` so widgets are locked against accidental drag/resize).
     pub(super) edit: Cell<bool>,
+    /// The widget the arrow keys are moving, -1 for none.
+    pub(super) nudged: Cell<i32>,
 }
 
 impl MovingState {
@@ -39,6 +41,7 @@ impl MovingState {
         }),
             scale: Cell::new(1.0),
             edit: Cell::new(false),
+            nudged: Cell::new(-1),
         }
     }
 }
@@ -65,6 +68,7 @@ pub(super) fn wg_set_edit_mode(on: bool) {
         bar_room();
         wg_shelf_show(true);
     } else {
+        wg_nudged();
         WG.moving.edit.set(false);
         wg_shelf_show(false);
         widgets_save();
@@ -208,6 +212,27 @@ pub fn wg_up() -> bool {
         studio_repaint();
     }
     moved
+}
+
+/// Moves a widget by so many pixels, without the grid. `wg_nudged` keeps the place.
+pub(super) fn wg_nudge(pi: i32, dx: i32, dy: i32) {
+    let k = wg_slot_idx(pi);
+    if wg_is_locked() || k < 0 {
+        return;
+    }
+    let Some((x, y)) = PILLS.borrow().get(pi as usize).map(|p| (p.x, p.y)) else { return };
+    WG.moving.nudged.set(pi);
+    wg_apply(pi, x + dx, y + dy, WG_SCALE.get()[k as usize], true);
+}
+
+/// Writes down where `wg_nudge` left it. False: nothing was moved.
+pub(super) fn wg_nudged() -> bool {
+    let pi = WG.moving.nudged.replace(-1);
+    let Some(id) = wg_id_for_pill(pi) else { return false };
+    wg_pin(&id);
+    widgets_save();
+    gallery_repaint();
+    true
 }
 
 pub fn wg_step(pi: i32, d: f32) {

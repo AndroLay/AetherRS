@@ -48,6 +48,7 @@ mod spoken;
 mod stage;
 mod state;
 mod studio_actions;
+mod studio_keys;
 mod studio_layout;
 mod studio_library;
 mod studio_paint;

@@ -8,7 +8,7 @@ use crate::media::MEDIA;
 use crate::mica::mica_moved;
 use crate::network::NET;
 use crate::notch::state::{HUD_VOL, NTT_HOME, NTT_NOTES, NT_HUD, NT_IDLE, NT_OPEN, NT_PEEK};
-use crate::prefs::{NOTCH_ALWAYS, NOTCH_MEDIA_TEMP, NOTCH_ON, ini_write};
+use crate::prefs::{NOTCH_ALWAYS, NOTCH_MEDIA_TEMP, NOTCH_ON};
 use crate::prelude::*;
 use crate::session::{FULLSCREEN, QUITTING};
 use crate::sys_metrics::{SYS_TIMER, sys_sample};
@@ -26,7 +26,8 @@ use super::ids::{
 use super::keys::{nt_char, nt_key};
 use super::messages::{nt_notif_next, nt_notif_wheel};
 use super::open::{notch_invalidate, notch_open_notifications, nt_close, nt_show_temp};
-use super::pages::{CARDS, PAGES, nt_cards, nt_refit, pages_load, reorder_slot};
+use super::edit::{card_to, page_to};
+use super::pages::{PAGES, nt_refit, pages_load};
 use super::parts::{nt_hit_at, nt_inval, nt_local};
 use super::place::{EdgeHold, nt_boost_set, nt_go, nt_idle_apply, nt_poll, nt_poll_arm, nt_target, nt_tick};
 use super::render::notch_render;
@@ -414,35 +415,11 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                 NOTCH.edit.dragging.set(false);
                 studio::step_begin();
                 if kind == 1 {
-                    let mut v = crate::prefs::NOTCH_PAGES.borrow().clone();
-                    if let Some(from) = v.iter().position(|&x| x == item) {
-                        let rects = NOTCH.edit.tab_rects.borrow();
-                        let to = rects
-                            .iter()
-                            .position(|(_, (l, r))| cx < (*l + *r) * 0.5)
-                            .unwrap_or(v.len().saturating_sub(1))
-                            .min(v.len().saturating_sub(1));
-                        if reorder_slot(&mut v, from, to) {
-                            let all: Vec<&str> = v.iter().map(|&i| PAGES[i].0).collect();
-                            let _ = ini_write("shell", "notchpages", &all.join(","));
-                            pages_load();
-                        }
-                    }
+                    let rects: Vec<(f32, f32)> = NOTCH.edit.tab_rects.borrow().iter().map(|r| r.1).collect();
+                    page_to(item, place_at(&rects, cx));
                 } else if kind == 2 {
-                    let mut v = nt_cards();
-                    if let Some(from) = v.iter().position(|&x| x == item) {
-                        let cols = NOTCH.columns.borrow();
-                        let to = cols
-                            .iter()
-                            .position(|(_, (l, r))| cx < (*l + *r) * 0.5)
-                            .unwrap_or(v.len().saturating_sub(1))
-                            .min(v.len().saturating_sub(1));
-                        if reorder_slot(&mut v, from, to) {
-                            let all: Vec<&str> = v.iter().map(|&i| CARDS[i].0).collect();
-                            let _ = ini_write("shell", "notchcards", &all.join(","));
-                            pages_load();
-                        }
-                    }
+                    let rects: Vec<(f32, f32)> = NOTCH.columns.borrow().iter().map(|r| r.1).collect();
+                    card_to(item, place_at(&rects, cx));
                 }
                 studio::step_end();
                 nt_refit();
@@ -616,6 +593,11 @@ pub fn notch_shortcut() {
             'N' as u32,
         )
     };
+}
+
+/// Between which of the places something is let go.
+fn place_at(places: &[(f32, f32)], x: f32) -> usize {
+    places.iter().position(|(l, r)| x < (*l + *r) * 0.5).unwrap_or(places.len().saturating_sub(1))
 }
 
 // Release the notch window and its system registrations.

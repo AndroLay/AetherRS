@@ -338,6 +338,7 @@ pub(super) fn preset_load() {
 pub(super) fn enter() {
     NOTCH.settings_open.set(false);
     NOTCH.edit.on.set(true);
+    NOTCH.edit.card.set(-1);
     NOTCH.edit.steps.borrow_mut().clear();
     preset_load();
 }

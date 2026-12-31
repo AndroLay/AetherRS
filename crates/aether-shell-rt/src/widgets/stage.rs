@@ -13,6 +13,7 @@ use super::studio_actions::{
     studio_click, studio_drag_begin, studio_held_begin, studio_held_end, studio_held_move, studio_hit_at,
     studio_point_in_panels, studio_scroll_at, studio_style_keep,
 };
+use super::studio_keys::{studio_key, studio_key_up};
 use super::studio_layout::{
     StudioHit, studio_focus_at, studio_repaint, studio_reset_state, studio_select_pill, studio_stage_pose_live,
     studio_step_anims,
@@ -652,8 +653,10 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
             0x5A if ctrl() => studio_click(h, StudioHit::Undo),
             0x59 if ctrl() => studio_click(h, StudioHit::Redo),
+            key if WG.studio.borrow().naming.is_none() => studio_key(h, key, lp.0 & (1 << 30) != 0),
             _ => {}
         },
+        WM_KEYUP => studio_key_up(wp.0 as u16),
         WM_CAPTURECHANGED => {
             studio_held_end();
             bar_edit_up(false);

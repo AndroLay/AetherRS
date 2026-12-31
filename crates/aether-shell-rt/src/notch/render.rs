@@ -184,7 +184,9 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
                 _ => nt_home_sys(*l, top, *r, b1),
             }
             if on_edit {
-                bt_card(*l, b0, *r, b1, sf(16.0), &rgba(0, 0, 0, 0.0), &p.accent_line, 1.5);
+                let chosen = NOTCH.edit.card.get() == *card as i32;
+                let (line, wide) = if chosen { (&p.accent, 3.0) } else { (&p.accent_line, 1.5) };
+                bt_card(*l, b0, *r, b1, sf(16.0), &rgba(0, 0, 0, 0.0), line, wide);
                 nt_draw_lane(*card, *l, b0, *r, cards.len() > 1);
             }
         }

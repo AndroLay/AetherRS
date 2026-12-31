@@ -13,7 +13,7 @@ use super::ids::{
     NI_EDIT_NOTE, NI_EDIT_PAGE, NI_EDIT_RENAME, NI_TAB, NTT_CUSTOM,
 };
 use super::open::{nt_close, nt_open};
-use super::pages::{CARDS, PAGES, nt_cards, nt_main_tab, nt_pages, nt_refit, pages_load};
+use super::pages::{CARDS, PAGES, nt_cards, nt_main_tab, nt_pages, nt_refit, pages_load, reorder_slot};
 use super::parts::{nt_hover, nt_inval, nt_local};
 use super::state::{NOTCH, NT_STATE, NT_WND, nt_alive};
 use super::studio;
@@ -39,6 +39,8 @@ pub(super) struct EditState {
     pub(super) fine: Cell<bool>,
     /// Which of `notch_look::PRESETS` it looks like, -1 for none.
     pub(super) preset: Cell<i32>,
+    /// The card the arrow keys move, -1 for none.
+    pub(super) card: Cell<i32>,
     /// How it was before each change, the oldest first.
     pub(super) steps: RefCell<Vec<super::studio::Kept>>,
 }
@@ -56,6 +58,7 @@ impl EditState {
             rename_text: RefCell::new(String::new()),
             fine: Cell::new(false),
             preset: Cell::new(-1),
+            card: Cell::new(-1),
             steps: RefCell::new(Vec::new()),
         }
     }
@@ -206,6 +209,71 @@ pub(super) fn act(id: i32) -> bool {
         return true;
     }
     studio::act(id) || studio::undoable(|| arrange(id))
+}
+
+/// Puts a page at another place in the row.
+pub(super) fn page_to(page: usize, to: usize) {
+    let mut v = crate::prefs::NOTCH_PAGES.borrow().clone();
+    let Some(from) = v.iter().position(|&x| x == page) else { return };
+    if reorder_slot(&mut v, from, to) {
+        let all: Vec<&str> = v.iter().map(|&i| PAGES[i].0).collect();
+        let _ = ini_write("shell", "notchpages", &all.join(","));
+        pages_load();
+    }
+}
+
+/// Puts a card of the first page at another place.
+pub(super) fn card_to(card: usize, to: usize) {
+    let mut v = nt_cards();
+    let Some(from) = v.iter().position(|&x| x == card) else { return };
+    if reorder_slot(&mut v, from, to) {
+        let all: Vec<&str> = v.iter().map(|&i| CARDS[i].0).collect();
+        let _ = ini_write("shell", "notchcards", &all.join(","));
+        pages_load();
+    }
+}
+
+/// Arranging without a mouse: Up and Down choose a card, Left and Right move it, or the page when no card is chosen, and
+/// Delete puts the card away. False: the key means something else.
+pub(super) fn key(vk: VIRTUAL_KEY) -> bool {
+    let home = NOTCH.tab.get() == NTT_HOME;
+    let cards = if home { nt_cards() } else { Vec::new() };
+    let at = cards.iter().position(|&c| c as i32 == NOTCH.edit.card.get());
+    match vk {
+        VK_UP | VK_DOWN if !cards.is_empty() => {
+            let last = cards.len() - 1;
+            let next = match at {
+                Some(n) if vk == VK_UP => n.checked_sub(1).unwrap_or(last),
+                Some(n) => if n == last { 0 } else { n + 1 },
+                None => 0,
+            };
+            NOTCH.edit.card.set(cards[next] as i32);
+        }
+        VK_UP | VK_DOWN => {}
+        VK_ESCAPE if at.is_some() => NOTCH.edit.card.set(-1),
+        VK_LEFT | VK_RIGHT => {
+            let by = if vk == VK_LEFT { -1 } else { 1 };
+            if let Some(n) = at {
+                if let Some(to) = n.checked_add_signed(by) {
+                    studio::undoable(|| card_to(cards[n], to));
+                }
+            } else {
+                let pages = crate::prefs::NOTCH_PAGES.borrow().clone();
+                let now = pages.iter().position(|&p| PAGES[p].1 == NOTCH.tab.get());
+                if let Some((n, to)) = now.and_then(|n| Some((n, n.checked_add_signed(by)?))) {
+                    studio::undoable(|| page_to(pages[n], to));
+                }
+            }
+            nt_refit();
+        }
+        VK_DELETE if at.is_some() => {
+            act(NI_EDIT_HIDE_CARD + NOTCH.edit.card.get());
+            NOTCH.edit.card.set(-1);
+        }
+        _ => return false,
+    }
+    nt_inval();
+    true
 }
 
 /// Pages, cards, their names and the line for notes.

@@ -292,9 +292,9 @@ fn studio_top_bar(pen: &Pen, r: CR) {
     } else if !said.is_empty() {
         said
     } else if bar {
-        "Click a part to change it, drag it to move it".into()
+        "Click a part to change it, drag it to move it. Tab and the arrow keys do the same".into()
     } else {
-        "Click a widget to change it, drag it to move it".into()
+        "Click a widget to change it, drag it to move it. Tab and the arrow keys do the same".into()
     };
     pen.words(&t, &pen.text, CR { left: x + 18.0, right: rx - 10.0, ..r }, pen.ink(0.72));
 }

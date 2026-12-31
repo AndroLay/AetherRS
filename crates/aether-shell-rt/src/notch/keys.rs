@@ -37,6 +37,9 @@ pub(super) fn nt_key(vk: VIRTUAL_KEY) {
         nt_inval();
         return;
     }
+    if NOTCH.edit.on.get() && super::edit::key(vk) {
+        return;
+    }
     if vk == VK_ESCAPE {
         if NOTCH.edit.on.get() {
             nt_act(NI_EDIT_DONE);

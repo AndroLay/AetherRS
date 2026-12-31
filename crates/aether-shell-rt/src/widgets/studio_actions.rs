@@ -252,7 +252,7 @@ fn studio_style_share() {
 }
 
 /// One place to the left or right among what can be seen on the same taskbar.
-fn studio_part_move(p: Part, by: i32) {
+pub(super) fn studio_part_move(p: Part, by: i32) {
     let mut b = bar_setup();
     let Some(at) = b.order.iter().position(|o| *o == p) else { return };
     let second = b.order.iter().position(|o| *o == Part::Second).is_some_and(|s| s < at);
