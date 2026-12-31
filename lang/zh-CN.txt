@@ -5770,3 +5770,5 @@ Switch windows = 切换窗口
 Emergency switch to Windows Explorer = 紧急切换到 Windows 资源管理器
 Windows handles this one itself = 由 Windows 自行处理
 Works even when the shell does not answer = 即使 shell 无响应也能使用
+Start now = 立即开始
+Waiting for another copy on this disk = 正在等待此磁盘上的另一个复制任务

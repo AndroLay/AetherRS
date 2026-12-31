@@ -5770,3 +5770,5 @@ Switch windows = Berpindah jendela
 Emergency switch to Windows Explorer = Pindah darurat ke Windows Explorer
 Windows handles this one itself = Yang ini ditangani Windows sendiri
 Works even when the shell does not answer = Tetap berfungsi walau shell tidak merespons
+Start now = Mulai sekarang
+Waiting for another copy on this disk = Menunggu salinan lain di disk ini

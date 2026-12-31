@@ -5770,3 +5770,5 @@ Switch windows = Переключение окон
 Emergency switch to Windows Explorer = Аварийный переход к Проводнику Windows
 Windows handles this one itself = Этим занимается сама Windows
 Works even when the shell does not answer = Работает, даже если оболочка не отвечает
+Start now = Начать сейчас
+Waiting for another copy on this disk = Ожидание другого копирования на этом диске

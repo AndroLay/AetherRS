@@ -6,6 +6,8 @@ pub use aether_shell_core::files::file_locks as problem;
 
 pub use problem::{describe, Answer, Ask, Problem, Question};
 
+mod turn;
+
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -121,6 +123,8 @@ pub struct ProgressSnap {
     pub finished: bool,
     pub cancelled: bool,
     pub error: Option<String>,
+    /// Another copy uses the same slow disk; this one starts after it.
+    pub waiting: bool,
     /// The transfer waits for an answer about this item.
     pub question: Option<Problem>,
     /// What was not transferred. Final once `finished` is set; the window then offers another try.
@@ -703,6 +707,7 @@ fn spawn_transfer(
     reply: Arc<Mutex<Option<Answer>>>,
 ) {
     std::thread::spawn(move || {
+        let turn = turn::wait(&sources, &dest, is_move, &snap, &reply, &cancelled);
         let mut ask = |q: Question| wait_answer(q, &snap, &reply, &cancelled);
         run_transfer_asking(
             &sources,
@@ -716,6 +721,7 @@ fn spawn_transfer(
             Some(&undo_journal_path()),
             &mut ask,
         );
+        drop(turn);
         std::thread::spawn(|| {
             let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Dismiss {
                 id: "aethercopy:transfer".into(),
@@ -1095,6 +1101,8 @@ impl AppState {
             "Transfer cancelled".into()
         } else if snap.finished {
             format!("Completed {} {} items to {}", verb.to_lowercase(), snap.total_files, snap.to_label)
+        } else if snap.waiting {
+            "Waiting for another copy on this disk".into()
         } else {
             format!("{verb} {} items from {} to {}", snap.total_files, snap.from_label, snap.to_label)
         };
@@ -1111,13 +1119,17 @@ impl AppState {
         }
 
         // Percentage + Pause/Cancel buttons
-        let state_lbl = if paused { format!("{pct}% — Paused") } else { format!("{pct}% complete") };
+        let state_lbl = if snap.waiting { "Waiting".into() } else if paused { format!("{pct}% — Paused") } else { format!("{pct}% complete") };
         c.text(&state_lbl, &f_pct, Rect { left: pad, top: 44.0, right: self.w - 160.0, bottom: 76.0 }, text);
 
         let cancel_r = Rect { left: self.w - pad - 68.0, top: 46.0, right: self.w - pad, bottom: 74.0 };
         let pause_r = Rect { left: cancel_r.left - 76.0, top: 46.0, right: cancel_r.left - 8.0, bottom: 74.0 };
         for (r, lbl, h) in [
-            (pause_r, if paused { "Resume" } else { "Pause" }, Hit::Pause),
+            if snap.waiting {
+                (pause_r, "Start now", Hit::Say(Answer::Retry))
+            } else {
+                (pause_r, if paused { "Resume" } else { "Pause" }, Hit::Pause)
+            },
             (cancel_r, if snap.finished { "Close" } else { "Cancel" }, Hit::Cancel),
         ] {
             let idx = hits.len();
@@ -1132,7 +1144,9 @@ impl AppState {
         c.fill(gr, 9.0, card);
         c.stroke(gr, 9.0, border, 1.0);
 
-        let spd_str = if paused {
+        let spd_str = if snap.waiting {
+            "Waiting".to_string()
+        } else if paused {
             "Paused".to_string()
         } else if snap.speed_bps > 0.5 {
             fmt_speed(snap.speed_bps)
@@ -1411,7 +1425,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             return;
                         }
                         if !st.demo {
-                            let paused = st.paused.load(Ordering::Relaxed);
+                            // Waiting for its turn is not transfer time either.
+                            let paused = st.paused.load(Ordering::Relaxed) || st.snap.lock().is_ok_and(|s| s.waiting);
                             let live = st.live_bytes.load(Ordering::Relaxed);
                             let dt = st.last_sample_t.elapsed().as_secs_f64();
                             if let Ok(mut s) = st.snap.lock() {

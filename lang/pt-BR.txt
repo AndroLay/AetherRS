@@ -5770,3 +5770,5 @@ Switch windows = Alternar janelas
 Emergency switch to Windows Explorer = Troca de emergência para o Windows Explorer
 Windows handles this one itself = Deste o próprio Windows cuida
 Works even when the shell does not answer = Funciona mesmo quando o shell não responde
+Start now = Iniciar agora
+Waiting for another copy on this disk = Aguardando outra cópia neste disco
