@@ -372,21 +372,6 @@ pub(super) fn at_reset_sticky() {
     }
 }
 
-/// Puts `others` right below `target`, one after the other, without activating them. Safe from any thread; closed or
-/// minimized windows are skipped.
-fn sw_restack(target: HWND, others: &[HWND]) {
-    let mut after = target;
-    for &g in others {
-        unsafe {
-            if !IsWindow(Some(g)).as_bool() || IsIconic(g).as_bool() {
-                continue;
-            }
-            let _ = SetWindowPos(g, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
-        }
-        after = g;
-    }
-}
-
 /// activates the selection. `alt_vk` != 0 = the Alt held back by the hook has to be released.
 pub(super) fn sw_commit(alt_vk: usize) {
     let mode = ov().mode.get();
@@ -402,14 +387,7 @@ pub(super) fn sw_commit(alt_vk: usize) {
     };
     // A snap group's card: all members come to the front together (like Windows 11); the frontmost one becomes
     // active.
-    for &g in group.iter().skip(1).rev() {
-        if unsafe { IsWindow(Some(g)) }.as_bool() {
-            unsafe {
-                // Async: a frozen member must not freeze the shell.
-                let _ = SetWindowPos(g, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
-            }
-        }
-    }
+    crate::features::snap::groups::lift(group.get(1..).unwrap_or_default());
     if mode == OV_SWITCH {
         ov_close();
     }
@@ -423,21 +401,7 @@ pub(super) fn sw_commit(alt_vk: usize) {
         // member comes to the front. So put the members right below the target now, and again when the activation is
         // done.
         if group.len() > 1 {
-            sw_restack(target, &group[1..]);
-            let t = target.0 as isize;
-            let rest: Vec<isize> = group[1..].iter().map(|g| g.0 as isize).collect();
-            aether_core::background::aside("switch-order", move || {
-                for ms in [60u64, 180, 400] {
-                    std::thread::sleep(std::time::Duration::from_millis(ms));
-                    let th = HWND(t as *mut std::ffi::c_void);
-                    // Stop when the user has gone to another window.
-                    if unsafe { GetForegroundWindow() } != th {
-                        break;
-                    }
-                    let others: Vec<HWND> = rest.iter().map(|&g| HWND(g as *mut std::ffi::c_void)).collect();
-                    sw_restack(th, &others);
-                }
-            });
+            crate::features::snap::groups::keep_behind(target, group[1..].to_vec());
         }
     }
     if alt_vk != 0 {

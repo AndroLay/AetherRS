@@ -90,10 +90,12 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 // The work area changed (AetherRS's bar): arrange the icons again.
                 super::draw::desk_icons_dirty();
                 crate::features::snap::tiling::tile_soon();
+                crate::features::snap::groups::refit_soon();
             }
         }
         WM_DISPLAYCHANGE => {
             crate::features::snap::tiling::tile_soon();
+            crate::features::snap::groups::refit_soon();
             desk_fit();
             super::draw::desk_icons_dirty();
             crate::features::wallpaper::picture::desk_wall_load();

@@ -64,6 +64,8 @@ pub fn frac_to_rect(work: [i32; 4], f: [f32; 4]) -> [i32; 4] {
     ]
 }
 
+const T_REFIT: usize = 0x5903;
+
 thread_local! {
     /// The number the newest group got.
     static LAST: Cell<u32> = const { Cell::new(0) };
@@ -92,8 +94,13 @@ pub(super) fn snapped(just: Option<HWND>) -> Vec<Snapped> {
     for w in &out {
         let old = slots.iter().find(|sl| sl.hwnd.0 as isize == w.id);
         if old.map_or(0, |sl| sl.group) != w.group {
-            snap_with(HWND(w.id as *mut c_void), |sl| {
+            let h = HWND(w.id as *mut c_void);
+            let work = super::place::work_of(h).unwrap_or_default();
+            snap_with(h, |sl| {
                 (sl.group, sl.mon) = (w.group, w.screen);
+                if sl.frac.is_none() {
+                    sl.work = work;
+                }
                 sl.frac.get_or_insert(w.area);
             });
         }
@@ -119,7 +126,8 @@ fn snapped_one(h: HWND, note: Option<&SnapSlot>, just: bool) -> Option<Snapped> 
     // SAFETY: a plain question.
     let screen = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
     if let Some((area, sl)) = noted {
-        if screen == sl.mon && frac_matches(&work, &fr, &area) {
+        // After a change of the work area it is on its way (`refit`).
+        if screen == sl.mon && (frac_matches(&work, &fr, &area) || work != sl.work) {
             return Some(Snapped { id, area, screen, group: sl.group, away: false });
         }
         // It was moved: what it had before counts no more.
@@ -162,11 +170,80 @@ pub fn snap_groups() -> Vec<Vec<(HWND, [f32; 4])>> {
 pub(super) fn stack_behind(first: HWND, rest: impl Iterator<Item = HWND>) {
     let mut after = first;
     for w in rest {
-        // SAFETY: a window that is gone gives an error.
+        // SAFETY: a window that is gone gives an error. Async: a frozen window must not freeze the shell.
         unsafe {
-            let _ = SetWindowPos(w, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            let _ = SetWindowPos(w, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
         }
         after = w;
+    }
+}
+
+/// Brings windows to the front without the focus, the first in front.
+pub fn lift(wins: &[HWND]) {
+    for w in wins.iter().rev() {
+        // SAFETY: a window that is gone gives an error. Async: a frozen window must not freeze the shell.
+        unsafe {
+            let _ = SetWindowPos(*w, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+
+/// `target` was just made active: the others of its group stay right behind it. Activating a window of another program
+/// is asynchronous and can undo that order, so it is put right again until the activation is done.
+pub fn keep_behind(target: HWND, rest: Vec<HWND>) {
+    let (t, ids) = (target.0 as isize, rest.iter().map(|w| w.0 as isize).collect::<Vec<_>>());
+    let again = move || {
+        let w = |id: isize| HWND(id as *mut c_void);
+        // SAFETY: a plain question.
+        let there = |h: &HWND| unsafe { IsWindow(Some(*h)) }.as_bool() && !is_iconic(*h);
+        stack_behind(w(t), ids.iter().map(|id| w(*id)).filter(there));
+    };
+    again();
+    aether_core::background::aside("switch-order", move || {
+        for ms in [60u64, 180, 400] {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            // Stop when the user has gone to another window.
+            // SAFETY: a plain question.
+            if unsafe { GetForegroundWindow() }.0 as isize != t {
+                break;
+            }
+            again();
+        }
+    });
+}
+
+/// Brings a whole group to the front; the first window becomes active. Other groups stay as they are.
+pub fn raise(group: &[HWND]) {
+    let Some((first, rest)) = group.split_first() else { return };
+    lift(rest);
+    crate::shell::other_windows::activate_window(*first);
+    keep_behind(*first, rest.to_vec());
+}
+
+/// The work area of a screen changed (a bar came, went, or moved): the snapped windows fill their areas again, a moment
+/// later, when the bars are done.
+pub fn refit_soon() {
+    if all().iter().any(|sl| sl.frac.is_some()) {
+        // SAFETY: a timer on our own message window; a second change within that time starts it again.
+        unsafe { SetTimer(Some(aether_shell_rt::win::MSG.get()), T_REFIT, 350, Some(refit)) };
+    }
+}
+
+unsafe extern "system" fn refit(_h: HWND, _m: u32, _id: usize, _t: u32) {
+    let _ = KillTimer(Some(aether_shell_rt::win::MSG.get()), T_REFIT);
+    if super::tiling::tiling_on() {
+        return; // it arranges its windows itself
+    }
+    for sl in all() {
+        let (Some(area), Some(work)) = (sl.frac, super::place::work_of(sl.hwnd)) else { continue };
+        let screen = MonitorFromWindow(sl.hwnd, MONITOR_DEFAULTTONEAREST).0 as isize;
+        if work == sl.work || screen != sl.mon {
+            continue;
+        }
+        snap_with(sl.hwnd, |sl| sl.work = work);
+        if !is_iconic(sl.hwnd) && !is_zoomed(sl.hwnd) {
+            super::place::put(sl.hwnd, work, area, None);
+        }
     }
 }
 

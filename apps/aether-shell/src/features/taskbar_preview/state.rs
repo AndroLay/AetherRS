@@ -26,6 +26,8 @@ pub struct Open {
     pub window: HWND,
     pub anchor: Anchor,
     pub all_wins: Vec<HWND>,
+    /// Snap groups with a window of this program; they have the last cards.
+    pub groups: usize,
     /// The first window that has a card.
     pub offset: usize,
     pub nav_l: RECT,
@@ -45,6 +47,8 @@ pub struct Card {
     pub close_r: RECT,
     /// Where the live picture is, empty without one.
     pub picture: RECT,
+    /// The card of a snap group: the other windows and their pictures.
+    pub more: Vec<(HWND, isize)>,
 }
 
 /// What is under the pointer.
@@ -59,13 +63,18 @@ pub enum Hit {
 
 impl Open {
     pub fn scrolls(&self) -> bool {
-        self.all_wins.len() > MAX_VISIBLE
+        self.count() > MAX_VISIBLE
+    }
+
+    /// Cards there are, also those that aren't in view.
+    pub fn count(&self) -> usize {
+        self.all_wins.len() + self.groups
     }
 
     /// The offset one window further back or forward, as far as it goes.
     pub fn next(&self, forward: bool) -> usize {
         if forward {
-            (self.offset + 1).min(self.all_wins.len().saturating_sub(MAX_VISIBLE))
+            (self.offset + 1).min(self.count().saturating_sub(MAX_VISIBLE))
         } else {
             self.offset.saturating_sub(1)
         }
@@ -81,7 +90,7 @@ impl Open {
             }
         }
         self.cards.iter().enumerate().find_map(|(i, c)| {
-            if pt_in(&c.close_r, x, y) {
+            if c.more.is_empty() && pt_in(&c.close_r, x, y) {
                 Some(Hit::Close(i))
             } else {
                 pt_in(&c.card_r, x, y).then_some(Hit::Card(i))

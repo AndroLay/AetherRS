@@ -437,20 +437,22 @@ pub fn snap_to_frac(w: HWND, work: RECT, frac: [f32; 4]) {
         std::thread::sleep(std::time::Duration::from_millis(12));
     }
     keep_free_rect(w, zoomed);
-    let (_, wr, fr) = match monitor_and_frame(w) {
-        Some(v) => v,
-        None => return,
-    };
+    put(w, work, frac, Some(HWND_TOP));
+    let next = w12_snap_state_for_frac(frac);
+    snap_set(w, next, Some(frac));
+    snap_restack_siblings(w);
+}
+
+/// Moves the window into the area, without a note of it.
+pub(super) fn put(w: HWND, work: RECT, frac: [f32; 4], after: Option<HWND>) {
+    let Some((_, wr, fr)) = monitor_and_frame(w) else { return };
     let z = frac_to_rect([work.left, work.top, work.right, work.bottom], frac);
     let mut rc = RECT { left: z[0], top: z[1], right: z[2], bottom: z[3] };
     rc.left -= fr.left - wr.left;
     rc.top -= fr.top - wr.top;
     rc.right += wr.right - fr.right;
     rc.bottom += wr.bottom - fr.bottom;
-    aether_core::motion::glide_to(w, Some(HWND_TOP), rc.left, rc.top, (rc.right - rc.left).max(160), (rc.bottom - rc.top).max(120), SWP_NOACTIVATE);
-    let next = w12_snap_state_for_frac(frac);
-    snap_set(w, next, Some(frac));
-    snap_restack_siblings(w);
+    aether_core::motion::glide_to(w, after, rc.left, rc.top, (rc.right - rc.left).max(160), (rc.bottom - rc.top).max(120), if after.is_some() { SWP_NOACTIVATE } else { SWP_NOACTIVATE | SWP_NOZORDER });
 }
 
 /// Gives a window that was dragged out of its area the size it had before. `was` = its rectangle when the drag began.

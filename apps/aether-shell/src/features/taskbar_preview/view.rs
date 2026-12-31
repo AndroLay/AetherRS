@@ -39,6 +39,9 @@ fn cards(o: &Open) {
             // Around the live picture: Windows covers whatever is drawn inside it.
             stroke_rr(r.left as f32 - 0.5, r.top as f32 - 0.5, r.right as f32 + 0.5, r.bottom as f32 + 0.5, 0.0, p.text, 0.14, 1.0);
         }
+        if !c.more.is_empty() {
+            continue; // a group is not closed as a whole
+        }
         let x_hot = o.hot == Some(Hit::Close(i));
         if x_hot {
             fill_rr(
@@ -58,12 +61,12 @@ fn cards(o: &Open) {
     }
     if o.scrolls() {
         let can_l = o.offset > 0;
-        let can_r = o.offset + MAX_VISIBLE < o.all_wins.len();
+        let can_r = o.offset + MAX_VISIBLE < o.count();
         fill_rr(o.nav_l.left as f32, o.nav_l.top as f32, o.nav_l.right as f32, o.nav_l.bottom as f32, sf(6.0), if o.hot == Some(Hit::Back) && can_l { p.hover } else { p.chip }, 0.9);
         fill_rr(o.nav_r.left as f32, o.nav_r.top as f32, o.nav_r.right as f32, o.nav_r.bottom as f32, sf(6.0), if o.hot == Some(Hit::Forward) && can_r { p.hover } else { p.chip }, 0.9);
         text("\u{2039}", TF_SC.borrow().as_ref(), o.nav_l.left as f32, o.nav_l.top as f32, o.nav_l.right as f32, o.nav_l.bottom as f32, if can_l { p.text } else { p.sub2 }, 1.0);
         text("\u{203A}", TF_SC.borrow().as_ref(), o.nav_r.left as f32, o.nav_r.top as f32, o.nav_r.right as f32, o.nav_r.bottom as f32, if can_r { p.text } else { p.sub2 }, 1.0);
-        let range_lbl = format!("{}–{} of {} windows", o.offset + 1, (o.offset + o.cards.len()).min(o.all_wins.len()), o.all_wins.len());
+        let range_lbl = format!("{}–{} of {} windows", o.offset + 1, (o.offset + o.cards.len()).min(o.count()), o.count());
         text(&range_lbl, TF_XSC.borrow().as_ref(), o.nav_l.right as f32 + sf(6.0), o.nav_l.top as f32, o.nav_r.left as f32 - sf(6.0), o.nav_l.bottom as f32, p.sub, 1.0);
     }
 }

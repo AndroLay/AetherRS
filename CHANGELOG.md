@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- The preview over a taskbar button also shows the snap groups its windows belong to. A click brings the whole group to the front and leaves other groups where they are.
 - Snap layouts: `Win+Z` shows numbers, so `Win+Z`, `4`, `2` puts a window in its place without the mouse. The place a window is in now has a colored edge, and there is a 70 / 30 layout.
 - Choosing another layout for a window that is snapped takes its partners along. When a place stays empty, you can choose one of the open windows for it; when every place is taken, nothing is asked.
 - Windows snapped beside each other share their edges: pull at one and every window along that line follows, while the others stay where they are. It stops where a window can't get smaller. Hold Alt to change only the one window. It works with automatic arrangement too, and the arrangement keeps what you pulled.
@@ -66,6 +67,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- Snapped windows fill their areas again when a bar gets another size or place, and stay in their group.
 - The snap layouts open over the maximize button of every window, also of one beside the window in use.
 - A window dragged out of its snap area gets back the size it had before, and keeps its area when it moves to another screen. Snapping a window twice no longer forgets its first size.
 - Pulling at the top edge of a window no longer opens the bar with layouts. The notch makes room for that bar.

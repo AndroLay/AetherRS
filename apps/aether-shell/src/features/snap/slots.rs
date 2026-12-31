@@ -23,6 +23,8 @@ pub(super) struct SnapSlot {
     pub(super) frac: Option<[f32; 4]>,
     /// The windows snapped beside it have the same number; 0 = none.
     pub(super) group: u32,
+    /// The work area the window was put into.
+    pub(super) work: RECT,
     /// Monitor handle at the last snap; still usable after the window is destroyed.
     pub(super) mon: isize,
 }
@@ -33,11 +35,13 @@ static SNAP_SLOTS: SyncCell<RefCell<Vec<SnapSlot>>> = SyncCell::new(RefCell::new
 /// Remembers the state and snap area of `h`. It leaves its group; `groups` finds it one that suits the new area.
 pub(super) fn snap_set(h: HWND, state: i32, frac: Option<[f32; 4]>) {
     let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+    let work = super::place::work_of(h).unwrap_or_default();
     snap_with(h, |sl| {
         sl.state = state;
         sl.frac = frac;
         sl.group = 0;
         sl.mon = mon;
+        sl.work = work;
     });
 }
 
@@ -75,6 +79,7 @@ fn slot_index(slots: &mut Vec<SnapSlot>, h: HWND) -> usize {
         frac: None,
         group: 0,
         mon: 0,
+        work: RECT::default(),
     });
     slots.len() - 1
 }

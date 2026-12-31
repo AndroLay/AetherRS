@@ -59,6 +59,7 @@ fn draw_again(h: HWND) {
 
 fn give_back(card: &Card) {
     live_cards::let_go(card.thumb);
+    card.more.iter().for_each(|m| live_cards::let_go(m.1));
 }
 
 fn run(todo: Vec<Effect>) {
@@ -76,6 +77,7 @@ fn run(todo: Vec<Effect>) {
                 show(anchor, offset);
             }
             Effect::Activate(target) => crate::shell::other_windows::activate_window(target),
+            Effect::Raise(group) => crate::features::snap::groups::raise(&group),
             Effect::AskToClose(target) => ask_to_close(target),
         }
     }
@@ -113,23 +115,26 @@ fn show(anchor: Anchor, req_off: usize) -> bool {
     if all_wins.is_empty() {
         return false;
     }
-    let max_off = all_wins.len().saturating_sub(MAX_VISIBLE);
+    let mut groups = crate::features::snap::groups::snap_groups();
+    groups.retain(|g| g.iter().any(|m| all_wins.contains(&m.0)));
+    let count = all_wins.len() + groups.len();
+    let max_off = count.saturating_sub(MAX_VISIBLE);
     let scroll_off = req_off.min(max_off);
-    if with(|p| p.shows(anchor.app, scroll_off, all_wins.len())) {
+    if with(|p| p.shows(anchor.app, scroll_off, count)) {
         return true;
     }
     run(with(|p| p.close()));
 
     let mon = crate::shell::monitors::target_monitor().monitor;
     let mon_w = (mon.right - mon.left).max(s(240.0));
-    let has_scroll = all_wins.len() > MAX_VISIBLE;
+    let has_scroll = count > MAX_VISIBLE;
     let nav_h = if has_scroll { s(26.0) } else { 0 };
-    let vis_wins: Vec<HWND> = all_wins.iter().copied().skip(scroll_off).take(MAX_VISIBLE).collect();
-    let n_cards = vis_wins.len().clamp(1, MAX_VISIBLE) as i32;
+    let visible = (count - scroll_off).min(MAX_VISIBLE);
+    let n_cards = visible.max(1) as i32;
     let mut sizes = Sizes::new(0, s);
     let pad = sizes.pad;
     sizes.card_w = ((mon_w - s(20.0) - pad * 2 - (n_cards - 1) * sizes.gap) / n_cards).clamp(s(120.0), s(212.0));
-    let (tw, base_th, rects) = preview_layout(vis_wins.len(), &sizes);
+    let (tw, base_th, rects) = preview_layout(visible, &sizes);
     let th = base_th + nav_h;
 
     let min_x = mon.left + s(6.0);
@@ -163,8 +168,27 @@ fn show(anchor: Anchor, req_off: usize) -> bool {
     };
 
     live_cards::round(hwnd);
-    let mut cards = Vec::with_capacity(vis_wins.len());
-    for (&w, (card_r, close_r)) in vis_wins.iter().zip(rects.into_iter()) {
+    let mut cards = Vec::with_capacity(visible);
+    for (i, (card_r, close_r)) in rects.into_iter().enumerate() {
+        let Some(&w) = all_wins.get(scroll_off + i) else {
+            // The windows of a group lie in the card as they do on the screen.
+            let Some(g) = groups.get(scroll_off + i - all_wins.len()) else { break };
+            let p = sizes.picture(&card_r);
+            let z = |f: &[f32; 4]| {
+                let (x, y) = ((p.right - p.left) as f32, (p.bottom - p.top) as f32);
+                RECT {
+                    left: p.left + (x * f[0]) as i32 + 1,
+                    top: p.top + (y * f[1]) as i32 + 1,
+                    right: p.left + (x * f[2]) as i32 - 1,
+                    bottom: p.top + (y * f[3]) as i32 - 1,
+                }
+            };
+            let mut all = g.iter().map(|(w, f)| (*w, live_cards::picture(hwnd, *w, z(f)).0));
+            let Some((src, thumb)) = all.next() else { break };
+            let title = crate::lang::tr("Snap group").to_string();
+            cards.push(Card { src, thumb, title, card_r, close_r, picture: RECT::default(), more: all.collect() });
+            continue;
+        };
         let (thumb, picture) = live_cards::picture(hwnd, w, sizes.picture(&card_r));
         cards.push(Card {
             src: w,
@@ -173,6 +197,7 @@ fn show(anchor: Anchor, req_off: usize) -> bool {
             card_r,
             close_r,
             picture,
+            more: Vec::new(),
         });
     }
 
@@ -188,7 +213,7 @@ fn show(anchor: Anchor, req_off: usize) -> bool {
         (RECT::default(), RECT::default())
     };
 
-    let open = Open { window: hwnd, anchor, all_wins, offset: scroll_off, nav_l, nav_r, cards, hot: None, tracking: false };
+    let open = Open { window: hwnd, anchor, all_wins, groups: groups.len(), offset: scroll_off, nav_l, nav_r, cards, hot: None, tracking: false };
     with(|p| p.open = Some(open));
 
     unsafe {

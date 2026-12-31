@@ -12,6 +12,8 @@ pub enum Effect {
     Show { anchor: Anchor, offset: usize },
     /// Bring a window to the front.
     Activate(HWND),
+    /// Bring a snap group to the front.
+    Raise(Vec<HWND>),
     /// Ask a window to close. When Windows delivered that, `asked` takes its card out.
     AskToClose(HWND),
 }
@@ -27,7 +29,7 @@ pub struct Moved {
 impl Preview {
     /// Is exactly this on the screen already?
     pub fn shows(&self, app: i32, offset: usize, windows: usize) -> bool {
-        self.open.as_ref().is_some_and(|o| o.anchor.app == app && o.offset == offset && o.all_wins.len() == windows)
+        self.open.as_ref().is_some_and(|o| o.anchor.app == app && o.offset == offset && o.count() == windows)
     }
 
     pub fn close(&mut self) -> Vec<Effect> {
@@ -69,9 +71,14 @@ impl Preview {
             Some(hit @ (Hit::Back | Hit::Forward)) => vec![Effect::Show { anchor: o.anchor, offset: o.next(hit == Hit::Forward) }],
             Some(Hit::Close(i)) => vec![Effect::AskToClose(o.cards[i].src)],
             Some(Hit::Card(i)) => {
-                let target = o.cards[i].src;
+                let c = &o.cards[i];
+                let then = if c.more.is_empty() {
+                    Effect::Activate(c.src)
+                } else {
+                    Effect::Raise(std::iter::once(c.src).chain(c.more.iter().map(|m| m.0)).collect())
+                };
                 let mut todo = self.close();
-                todo.push(Effect::Activate(target));
+                todo.push(then);
                 todo
             }
             None => self.close(),
@@ -81,7 +88,7 @@ impl Preview {
     /// Middle click closes the window, as on a tab.
     pub fn middle_click(&mut self, x: i32, y: i32) -> Vec<Effect> {
         match self.open.as_ref().and_then(|o| Some((o, o.hit(x, y)?))) {
-            Some((o, Hit::Card(i) | Hit::Close(i))) => vec![Effect::AskToClose(o.cards[i].src)],
+            Some((o, Hit::Card(i) | Hit::Close(i))) if o.cards[i].more.is_empty() => vec![Effect::AskToClose(o.cards[i].src)],
             _ => Vec::new(),
         }
     }
@@ -126,10 +133,10 @@ mod tests {
         let all_wins: Vec<HWND> = (1..=count).map(win).collect();
         let (w, h, rects) = preview_layout(count, &sizes(1.0));
         let cards = all_wins.iter().skip(offset).zip(rects);
-        let cards = cards.map(|(&src, (card_r, close_r))| Card { src, thumb: 7, title: String::new(), card_r, close_r, picture: RECT::default() }).collect();
+        let cards = cards.map(|(&src, (card_r, close_r))| Card { src, thumb: 7, title: String::new(), card_r, close_r, picture: RECT::default(), more: Vec::new() }).collect();
         let nav = |l| if count > MAX_VISIBLE { RECT { left: l, top: h, right: l + 44, bottom: h + 20 } } else { RECT::default() };
         let (nav_l, nav_r) = (nav(10), nav(w - 54));
-        Preview { open: Some(Open { window: win(99), anchor: AT, all_wins, offset, nav_l, nav_r, cards, hot: None, tracking: false }) }
+        Preview { open: Some(Open { window: win(99), anchor: AT, all_wins, groups: 0, offset, nav_l, nav_r, cards, hot: None, tracking: false }) }
     }
 
     #[test]
