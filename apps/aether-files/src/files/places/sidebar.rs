@@ -4,6 +4,7 @@
 //!
 //! Works 100% standalone without AetherRS shell or explorer.exe, using minimal memory.
 
+use aether_core::uia::{self, Item, Role};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -25,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
 };
 
-use crate::files::chrome;
+use crate::files::chrome::{self, area};
 use crate::files::state::Node;
 use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide, to_wide_z};
@@ -486,6 +487,8 @@ fn paint(h: HWND, dc: HDC) {
     let p = chrome::pal(dark);
     let Some(sf) = chrome::Surface::new(cw, ch) else { return };
     let mem = sf.dc;
+    uia::begin();
+    let mut told: Vec<Item> = Vec::new();
     chrome::fill(mem, &rc, p.tabrow);
     let acc = chrome::accent_rgb(st.accent);
 
@@ -544,6 +547,10 @@ fn paint(h: HWND, dc: HDC) {
         };
         let active = path_matches(&st.active_path, row.path.as_deref().or(place));
         let bx = RECT { left: pad_x, top: cy + gap + px(1, dpi), right: cw - pad_x, bottom: cy + rh - px(1, dpi) };
+        if uia::asked() {
+            let id = uia::id_of(&(row.depth, &row.path, &row.label));
+            told.push(Item { focused: focused && st.key_row == i as i32, ..Item::new(id, Role::Choice(active), area(&bx)) });
+        }
         if active {
             chrome::round_fill(mem, &bx, px(7, dpi), chrome::blend(p.tabrow, acc, if dark { 0.20 } else { 0.14 }));
         } else if is_hot {
@@ -649,6 +656,7 @@ fn paint(h: HWND, dc: HDC) {
         chrome::round_fill(mem, &RECT { left: cw - w, top: px(10, dpi), right: cw, bottom: ch - px(10, dpi) }, w / 2, acc);
     }
 
+    uia::present(h, false, 0.0, 1.0, || told);
     // SAFETY: both DCs are valid; the fonts were created above.
     unsafe {
         let _ = BitBlt(dc, 0, 0, cw, ch, Some(mem), 0, 0, SRCCOPY);

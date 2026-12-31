@@ -47,7 +47,7 @@ pub(crate) fn fm_paint(w: &mut FmWin, dc: HDC) {
         Some(t) => (w12_hist_can_back(&t.hist), w12_hist_can_forward(&t.hist)),
         None => (false, false),
     };
-    chrome::paint(w, dc, [can_back, can_fwd, true, true]);
+    chrome::paint(w, dc, [can_back, can_fwd, true, true], crate::files::bar_items::items);
 }
 
 /// Bar mouse handling: highlight, press-release, 3-phase live tab dragging / tear-off / magnetic re-attach,

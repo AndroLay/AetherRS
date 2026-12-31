@@ -4,6 +4,7 @@
 //! address bar work as everywhere else. Any other view than Tiles (Details, List, icons) shows the Windows
 //! list again, as does the split view.
 
+use aether_core::uia::{self, Item, Role};
 use std::ffi::c_void;
 use std::sync::Mutex;
 
@@ -17,7 +18,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, TrackMouse
 use windows::Win32::UI::Shell::{FOLDERID_ComputerFolder, ILIsEqual, SHGetKnownFolderIDList};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::files::chrome;
+use crate::files::chrome::{self, area};
 use crate::files::places::tree;
 use crate::files::state::{FmWin, Node};
 
@@ -372,6 +373,12 @@ fn draw(h: HWND, p: &Page, dc: windows::Win32::Graphics::Gdi::HDC, rc: RECT) {
     if p.items.is_empty() {
         chrome::text(dc, &rc, "Looking for drives\u{2026}", c.sub, f_name, DT_CENTER | DT_VCENTER);
     }
+    let one = |(i, r): (usize, &RECT)| {
+        let r = RECT { top: r.top - p.scroll, bottom: r.bottom - p.scroll, ..*r };
+        let on = p.sel == Some(i);
+        Item { focused: on && focused, ..Item::new(i as i32 + 1, Role::Choice(on), area(&r)) }
+    };
+    uia::present(h, false, 0.0, 1.0, || grid_of(h, p).cards.iter().enumerate().map(one).collect());
     for f in fonts {
         // SAFETY: created above.
         let _ = unsafe { DeleteObject(HGDIOBJ(f.0)) };

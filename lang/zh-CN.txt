@@ -5500,3 +5500,6 @@ Travel = 旅行
 Click a zone to snap window = 点击区域以贴靠窗口
 Type to search clips, links, or notes... = 键入以搜索剪贴内容、链接或笔记…
 Use "Open file location" to rename a search result = 要重命名搜索结果，请使用“打开文件位置”
+Address bar = 地址栏
+All places = 所有位置
+Folders in {} = {}中的文件夹

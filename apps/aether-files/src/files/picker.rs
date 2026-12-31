@@ -8,6 +8,8 @@
 
 use aether_core::contrast;
 use aether_core::uia::{Item, Role};
+use aether_core::walk;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use aether_core::few::SortFew;
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::wide::{from_wide, pcw, to_wide_z};
@@ -341,6 +343,7 @@ unsafe fn make_name_box(bar: HWND, inst: windows::Win32::Foundation::HINSTANCE) 
     let text = to_wide_z(&name);
     let style = WINDOW_STYLE((WS_CHILD | WS_VISIBLE | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32);
     let Ok(e) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Edit"), pcw(&text), style, 0, 0, 10, 10, Some(bar), None, Some(inst), None) else { return };
+    aether_core::uia::name_box(e, &crate::lang::tr("Name"));
     let px = (15.0 * scale_of(bar)).round() as i32;
     let font = CreateFontW(-px, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI Variable Text"));
     SendMessageW(e, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
@@ -356,8 +359,29 @@ unsafe fn make_name_box(bar: HWND, inst: windows::Win32::Foundation::HINSTANCE) 
     let _ = PostMessageW(Some(bar), MSG_FOCUS, WPARAM(0), LPARAM(0));
 }
 
-/// Enter saves, Esc cancels.
+/// The bar of the dialog, null when this is File Explorer itself.
+pub(crate) fn bar() -> HWND {
+    hw(BAR.with(|b| b.try_borrow().map_or(0, |b| b.hwnd)))
+}
+
+/// Gives the bar the keyboard: the name to save as, or the first button.
+pub(crate) fn focus() {
+    let (bar, edit) = BAR.with(|b| b.try_borrow().map_or((0, 0), |b| (b.hwnd, b.edit)));
+    // SAFETY: windows of this thread.
+    let _ = unsafe { SetFocus(Some(hw(if edit != 0 { edit } else { bar }))) };
+    if edit == 0 {
+        walk::start(hw(bar));
+    }
+}
+
+/// Enter saves, Esc cancels, Tab goes to the buttons.
 unsafe extern "system" fn name_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    if matches!(m, WM_KEYDOWN | WM_CHAR) && walk::key(bar(), m, wp, lp) {
+        return LRESULT(0);
+    }
+    if m == WM_KILLFOCUS {
+        crate::files::win::focus_left(bar(), wp);
+    }
     match (m, wp.0) {
         (WM_KEYDOWN, 0x0D) => {
             press_ok();
@@ -1009,6 +1033,9 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             _ => {}
         },
+        WM_KILLFOCUS if HWND(wp.0 as *mut _) != hw(BAR.with(|b| b.try_borrow().map_or(0, |b| b.edit))) => {
+            crate::files::win::focus_left(h, wp);
+        }
         MSG_DELIVER => on_deliver(h),
         // The automatic test chooses a type without a menu.
         #[cfg(debug_assertions)]
@@ -1016,7 +1043,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         MSG_FOCUS => {
             let e = BAR.with(|b| b.borrow().edit);
             if e != 0 {
-                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hw(e)));
+                let _ = SetFocus(Some(hw(e)));
             }
         }
         // Typing takes the warning away.

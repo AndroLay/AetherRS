@@ -150,6 +150,30 @@ pub fn rest(h: HWND) {
     with(h, |w| *w = Walk::default());
 }
 
+/// Another part of the window has the keyboard now.
+pub fn leave(h: HWND) {
+    let was = with(h, |w| {
+        w.here = None;
+        std::mem::take(&mut w.on)
+    });
+    if was == Some(true) {
+        again(h);
+    }
+}
+
+/// So many places on, for a window whose arrow keys go from button to button.
+pub fn step(h: HWND, n: i32) {
+    if walking(h) {
+        with(h, |w| w.steps += n);
+        again(h);
+    }
+}
+
+/// Which place has the frame.
+pub fn here(h: HWND) -> Option<i32> {
+    with(h, |w| w.here.filter(|_| w.on).map(|p| p.0)).flatten()
+}
+
 /// The frame is shown, so the Tab key belongs to it.
 pub fn walking(h: HWND) -> bool {
     with(h, |w| w.on) == Some(true)

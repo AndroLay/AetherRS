@@ -7,6 +7,7 @@
 //!
 //! Features a draggable left-edge resize splitter (`↔`) and works 100% standalone.
 
+use aether_core::uia::{self, Item, Role};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -49,12 +50,12 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, KillTimer, LoadCursorW, MoveWindow,
     RegisterClassExW, SetCursor, SetTimer, ShowWindow, CS_HREDRAW, CS_VREDRAW, IDC_ARROW, IDC_SIZEWE, SW_HIDE,
-    SW_SHOW, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL,
+    SW_SHOW, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
     WS_CLIPCHILDREN, WS_VISIBLE,
 };
 
-use crate::files::chrome;
+use crate::files::chrome::{self, area};
 use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide, to_wide_z};
 
@@ -1142,7 +1143,9 @@ fn draw_wrapped(dc: HDC, r: &RECT, s: &str, color: u32, font: HFONT) -> i32 {
     if s.is_empty() {
         return 0; // DrawTextW reads past an empty buffer
     }
-    let mut w = to_wide(&crate::lang::tr(s));
+    let said = crate::lang::tr(s);
+    uia::wrote(&said, area(r));
+    let mut w = to_wide(&said);
     let fmt = DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL | DT_END_ELLIPSIS;
     let mut m = RECT { left: 0, top: 0, right: r.right - r.left, bottom: 0 };
     let mut out = *r;
@@ -1189,7 +1192,18 @@ fn paint(h: HWND, dc: HDC) {
         icon: chrome::font(dpi, 9, "Segoe Fluent Icons"),
         big_icon: chrome::font(dpi, 30, "Segoe Fluent Icons"),
     };
+    uia::begin();
     draw_pane(h, st, sf.dc, rc.right, rc.bottom, dpi, &f);
+    let ring = uia::offer(h, 0.0, 1.0, || {
+        let modes = [PaneMode::Details, PaneMode::Icon];
+        let tab = |(i, r): (usize, &RECT)| Item::new(10 + i as i32, Role::Tab(st.mode == modes[i]), area(r));
+        let load = (st.load_btn_rect.right > st.load_btn_rect.left).then(|| Item::new(20, Role::Button, area(&st.load_btn_rect)));
+        st.mode_rects.iter().enumerate().map(tab).chain(load).collect()
+    });
+    if let Some([l, t, r, b]) = ring {
+        let at = RECT { left: l as i32, top: t as i32, right: r as i32, bottom: b as i32 };
+        chrome::focus_ring(sf.dc, &at, chrome::pal(st.dark).text, dpi);
+    }
     // SAFETY: both DCs are valid; the fonts were created above.
     unsafe {
         let _ = BitBlt(dc, 0, 0, rc.right, rc.bottom, Some(sf.dc), 0, 0, SRCCOPY);
@@ -1890,6 +1904,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             return LRESULT(0);
         }
+        WM_KILLFOCUS => crate::files::win::focus_left(h, wp),
         WM_LBUTTONUP => {
             let mut done_frame = None;
             if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {

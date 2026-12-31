@@ -3,7 +3,7 @@
 //! navigation buttons, a command row with icons + labels, and a status bar (item count, selection, view buttons).
 //! Replaces the old geometry, hit testing, and drawing functions of the toolbar. The folder contents remain the real IExplorerBrowser.
 
-use aether_core::contrast;
+use aether_core::{contrast, uia};
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 
@@ -328,6 +328,34 @@ impl Drop for Surface {
     }
 }
 
+/// The frame around what the keyboard would use. Only in a back buffer of ours.
+pub(crate) fn focus_ring(dc: HDC, r: &RECT, c: u32, dpi: i32) {
+    let Some((bits, bw, bh)) = dib_of(dc) else { return };
+    let (wide, rad) = (px(2, dpi).max(2) as f32, px(6, dpi) as f32);
+    let (mx, my) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
+    let (hx, hy) = ((r.right - r.left) as f32 / 2.0, (r.bottom - r.top) as f32 / 2.0);
+    for y in r.top.max(0)..r.bottom.min(bh) {
+        for x in r.left.max(0)..r.right.min(bw) {
+            // How far this pixel is outside the round rectangle; below zero it is inside.
+            let (qx, qy) = ((x as f32 + 0.5 - mx).abs() - hx + rad, (y as f32 + 0.5 - my).abs() - hy + rad);
+            let far = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad;
+            let cov = (0.5 - far).clamp(0.0, 1.0).min((far + wide + 0.5).clamp(0.0, 1.0));
+            if cov > 0.0 {
+                // SAFETY: x and y are clipped to the DIB.
+                unsafe {
+                    let p = bits.add((y * bw + x) as usize);
+                    *p = 0xFF00_0000 | blend(*p & 0xFF_FFFF, c, cov);
+                }
+            }
+        }
+    }
+}
+
+/// For `uia`, which measures in parts of a pixel.
+pub(crate) fn area(r: &RECT) -> uia::Area {
+    [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32]
+}
+
 /// Rounded rectangle without an outline, with smooth corners when `dc` holds a DIB (all our back buffers do).
 pub(crate) fn round_fill(dc: HDC, r: &RECT, radius: i32, c: u32) {
     if r.right <= r.left || r.bottom <= r.top {
@@ -381,6 +409,9 @@ fn text_w(dc: HDC, r: &RECT, s: &mut [u16], c: u32, f: HFONT, fmt: DRAW_TEXT_FOR
     };
     if s.is_empty() {
         return;
+    }
+    if uia::asked() {
+        uia::wrote(&crate::wide::from_wide(s), area(r));
     }
     let mut rr = *r;
     unsafe {
@@ -578,19 +609,19 @@ fn paint_body(w: &FmWin, dc: HDC, p: &Pal) {
     }
 }
 
-fn tab_rect(g: &Geo, i: i32) -> RECT {
+pub(super) fn tab_rect(g: &Geo, i: i32) -> RECT {
     let left = g.x0 + i * g.tab_w;
     RECT { left, top: px(7, g.dpi), right: left + g.tab_w - px(4, g.dpi), bottom: g.tab_h - px(1, g.dpi) }
 }
 
-fn tab_close_rect(g: &Geo, r: &RECT) -> RECT {
+pub(super) fn tab_close_rect(g: &Geo, r: &RECT) -> RECT {
     let s = px(24, g.dpi);
     let right = r.right - px(6, g.dpi);
     let top = (r.top + r.bottom - s) / 2;
     RECT { left: right - s, top, right, bottom: top + s }
 }
 
-fn plus_rect(g: &Geo, n: i32) -> RECT {
+pub(super) fn plus_rect(g: &Geo, n: i32) -> RECT {
     let left = g.x0 + n * g.tab_w + px(4, g.dpi);
     let s = px(32, g.dpi);
     let top = (px(6, g.dpi) + g.tab_h - s) / 2;
@@ -603,7 +634,7 @@ fn row_box(g: &Geo, top: i32, h: i32) -> (i32, i32) {
     (t, t + bh)
 }
 
-fn nav_rect(g: &Geo, i: i32) -> RECT {
+pub(super) fn nav_rect(g: &Geo, i: i32) -> RECT {
     let (t, b) = row_box(g, g.nav_top, g.nav_h);
     let w = px(36, g.dpi);
     let left = px(8, g.dpi) + i * (w + px(4, g.dpi));
@@ -667,7 +698,7 @@ fn cmd_w(g: &Geo, c: usize) -> i32 {
     }
 }
 
-fn cmd_rect_g(g: &Geo, c: usize, tags_bar: bool) -> RECT {
+pub(super) fn cmd_rect_g(g: &Geo, c: usize, tags_bar: bool) -> RECT {
     let (t, b) = row_box(g, g.cmd_top, g.cmd_h);
     if c == CMD_DETAILS as usize {
         let bw = px(cmd_w(g, c), g.dpi);
@@ -702,7 +733,7 @@ pub(crate) fn cmd_rect(w: &FmWin, c: usize) -> RECT {
     cmd_rect_g(&geo(w), c.min(CMD_N - 1), w.tags_bar)
 }
 
-fn view_btn_rect(g: &Geo, i: i32) -> RECT {
+pub(super) fn view_btn_rect(g: &Geo, i: i32) -> RECT {
     let bw = px(28, g.dpi);
     let bh = px(22, g.dpi);
     let top = g.stat_top + (g.stat_h - bh) / 2;
@@ -711,7 +742,7 @@ fn view_btn_rect(g: &Geo, i: i32) -> RECT {
 }
 
 /// Terminal panel button (Ctrl+Shift+`) in the status bar, left of the view buttons.
-fn term_btn_rect(g: &Geo) -> RECT {
+pub(super) fn term_btn_rect(g: &Geo) -> RECT {
     let v = view_btn_rect(g, 0);
     let bw = v.right - v.left;
     let right = v.left - px(10, g.dpi);
@@ -719,17 +750,27 @@ fn term_btn_rect(g: &Geo) -> RECT {
 }
 
 /// Zoom slider (icon size) in the status bar, left of the terminal button.
-fn zoom_rect(g: &Geo) -> RECT {
+pub(super) fn zoom_rect(g: &Geo) -> RECT {
     let t = term_btn_rect(g);
     let right = t.left - px(12, g.dpi);
     RECT { left: right - px(110, g.dpi), top: t.top, right, bottom: t.bottom }
+}
+
+/// How far the way of the slider ends before its place does.
+pub(super) fn zoom_pad(g: &Geo) -> i32 {
+    px(6, g.dpi)
+}
+
+/// Whether button `c` of the bar can be used now.
+pub(super) fn cmd_on(w: &FmWin, c: i32) -> bool {
+    matches!(c, CMD_MORE | CMD_TAGS | CMD_DETAILS) || w12_fm_cmd_enabled(c, w.has_sel)
 }
 
 /// Slider position 0..1 under x.
 pub(crate) fn zoom_t_at(w: &FmWin, x: i32) -> f32 {
     let g = geo(w);
     let r = zoom_rect(&g);
-    let pad = px(6, g.dpi);
+    let pad = zoom_pad(&g);
     ((x - r.left - pad) as f32 / (r.right - r.left - 2 * pad).max(1) as f32).clamp(0.0, 1.0)
 }
 
@@ -1682,7 +1723,7 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
         if r.right <= r.left {
             continue;
         }
-        let enabled = idx == CMD_MORE || idx == CMD_TAGS || idx == CMD_DETAILS || w12_fm_cmd_enabled(idx, w.has_sel);
+        let enabled = cmd_on(w, idx);
         let hot = w.hot.kind == FM_HIT_CMD && w.hot.index == idx;
         let pressed = w.press.kind == FM_HIT_CMD && w.press.index == idx;
         let active_toggle = idx == CMD_DETAILS && det_open;
@@ -1800,18 +1841,8 @@ unsafe fn dib_aa_circle(bits: *mut u8, w: i32, h: i32, cx: f32, cy: f32, r: f32,
     }
 }
 
-fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free: Option<String>) {
-    let acc = accent_rgb(w.accent);
-    if g.stat_h <= 0 || g.cw <= 0 || g.stat_top >= g.ch {
-        return;
-    }
-    let Some((mem, stat_bits)) = CHROME_CACHE.with(|c| c.borrow_mut().ensure_stat(dc, g.cw, g.stat_h)) else {
-        return;
-    };
-    // Draw with local coordinates (y minus stat_top).
-    let mut lg = *g;
-    lg.stat_top = 0;
-    fill(mem, &RECT { left: 0, top: 0, right: g.cw, bottom: g.stat_h }, p.status);
+/// The words at the left of the status bar.
+fn status_text(w: &FmWin, free: Option<String>) -> String {
     let n_all = w.n_items.max(0);
     let mut s = format!("{n_all} item{}", if n_all == 1 { "" } else { "s" });
     if w.n_sel > 0 {
@@ -1832,9 +1863,24 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free
         s.push_str("  ·  ");
         s.push_str(&String::from_utf16_lossy(&w.status[..k]));
     }
+    s
+}
+
+fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, s: &str, ring: Option<RECT>) {
+    let acc = accent_rgb(w.accent);
+    if g.stat_h <= 0 || g.cw <= 0 || g.stat_top >= g.ch {
+        return;
+    }
+    let Some((mem, stat_bits)) = CHROME_CACHE.with(|c| c.borrow_mut().ensure_stat(dc, g.cw, g.stat_h)) else {
+        return;
+    };
+    // Draw with local coordinates (y minus stat_top).
+    let mut lg = *g;
+    lg.stat_top = 0;
+    fill(mem, &RECT { left: 0, top: 0, right: g.cw, bottom: g.stat_h }, p.status);
     let tr = RECT { left: px(16, g.dpi), top: 0, right: zoom_rect(&lg).left - px(8, g.dpi), bottom: g.stat_h };
-    let tc = if w.status_error && k > 0 { if w.dark { 0xFF7B80 } else { 0xC42B1C } } else { p.sub };
-    text(mem, &tr, &s, tc, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+    let tc = if w.status_error && w.status[0] != 0 { if w.dark { 0xFF7B80 } else { 0xC42B1C } } else { p.sub };
+    text(mem, &tr, s, tc, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
     for i in 0..2 {
         let r = view_btn_rect(&lg, i);
         let on = (i == 0) == w.details;
@@ -1886,6 +1932,9 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free
             dib_aa_circle(ptr, g.cw, g.stat_h, kx, cy, inner_r, acc, 1.0);
         }
     }
+    if let Some(r) = ring {
+        focus_ring(mem, &RECT { top: r.top - g.stat_top, bottom: r.bottom - g.stat_top, ..r }, p.text, g.dpi);
+    }
     unsafe {
         let _ = BitBlt(dc, 0, g.stat_top, g.cw, g.stat_h, Some(mem), 0, 0, SRCCOPY);
     }
@@ -1901,11 +1950,13 @@ pub(crate) fn clear_cache() {
 }
 
 /// Draw the top bar through a cached 32-bit DIB and cached DPI fonts (0 GDI allocations per steady frame).
-pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
+/// `items` names what stands on it.
+pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4], items: impl Fn(&FmWin, &Geo, [bool; 4], f32, &str) -> Vec<uia::Item>) {
     let g = geo(w);
     if g.cw <= 0 || g.bar_h <= 0 {
         return;
     }
+    uia::begin();
     DARK.store(w.dark, std::sync::atomic::Ordering::Relaxed);
     let p = pal(w.dark);
     let (f, mem, bits) = CHROME_CACHE.with(|c| {
@@ -1926,6 +1977,15 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
     paint_cmd(w, mem, &g, &p, &f);
     // Window buttons drawn here (covering the DWM buttons below).
     paint_caption(w.h, mem, w.dark, &p, &f);
+    let zoom = crate::files::view::options::zoom_pos(w);
+    let free = crate::files::status::free_label(w);
+    let status = status_text(w, free);
+    let ring = uia::offer(w.h, 0.0, 1.0, || items(w, &g, enabled_nav, zoom, &crate::lang::tr(&status)));
+    let ring = ring.map(|[l, t, r, b]| RECT { left: l as i32, top: t as i32, right: r as i32, bottom: b as i32 });
+    let below = ring.filter(|r| r.top >= g.bar_h);
+    if let Some(r) = ring.filter(|r| r.top < g.bar_h) {
+        focus_ring(mem, &r, p.text, g.dpi);
+    }
     // Alpha: GDI writes alpha 0; the whole bar is made opaque.
     // SAFETY: bits points to the cached DIB's cw*bar_h 32-bit pixels, selected into mem.
     unsafe {
@@ -1935,9 +1995,7 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
         }
         let _ = BitBlt(dc, 0, 0, g.cw, g.bar_h, Some(mem), 0, 0, SRCCOPY);
     }
-    let zoom = crate::files::view::options::zoom_pos(w);
-    let free = crate::files::status::free_label(w);
-    paint_status(w, dc, &g, &p, &f, zoom, free);
+    paint_status(w, dc, &g, &p, &f, zoom, &status, below);
     // Terminal panel splitter: status background + a thin line on top (like the Explorer pane edge).
     if g.term_top > g.split_top {
         fill(dc, &RECT { left: 0, top: g.split_top, right: g.cw, bottom: g.term_top }, p.status);

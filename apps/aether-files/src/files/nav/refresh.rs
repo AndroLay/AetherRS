@@ -203,6 +203,16 @@ pub(crate) fn pane_toggle(w: &mut FmWin, _details: bool) {
     pane_set(w, !currently_on);
 }
 
+/// The next larger or smaller of the usual icon sizes, for the arrow keys.
+pub(crate) fn zoom_step(w: &mut FmWin, up: bool) {
+    const SIZES: [f32; 8] = [MIN, 32.0, 48.0, 64.0, 96.0, 128.0, 192.0, MAX];
+    let now = MIN * (MAX / MIN).powf(crate::files::view::options::zoom_pos(w));
+    let next = if up { SIZES.iter().find(|&&s| s > now + 1.0) } else { SIZES.iter().rev().find(|&&s| s < now - 1.0) };
+    if let Some(s) = next {
+        zoom_set(w, (s / MIN).ln() / (MAX / MIN).ln());
+    }
+}
+
 /// Set the icon size from the slider position (0..1); smoothly covers Small (16 px / FVM_SMALLICON) through Extra large (256 px / FVM_ICON).
 pub(crate) fn zoom_set(w: &mut FmWin, t: f32) {
     let t = t.clamp(0.0, 1.0);

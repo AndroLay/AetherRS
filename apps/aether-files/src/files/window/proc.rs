@@ -2,6 +2,7 @@
 //! Pattern: each branch returns Option<LRESULT>; None means DefWindowProcW. The fn bodies are already unsafe (edition 2021).
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::zeroed;
 
@@ -12,9 +13,10 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Graphics::Dwm::DwmDefWindowProc;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::SetWindowSubclass;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, ShowWindow, EN_KILLFOCUS,
+    DefWindowProcW, IsChild, IsWindowVisible, WM_KILLFOCUS, ShowWindow, EN_KILLFOCUS,
     EN_SETFOCUS, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, WM_ACTIVATE, WM_ACTIVATEAPP, WM_COMMAND, SetTimer, WM_NCCALCSIZE, WM_NCHITTEST, DestroyIcon, KillTimer, PostQuitMessage,
     SendMessageW, SetWindowPos, CREATESTRUCTW, HICON, ICON_SMALL, SWP_NOACTIVATE, SWP_NOZORDER, WM_COPYDATA, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY,
@@ -133,6 +135,42 @@ fn on_dpi_changed(h: HWND, lp: LPARAM) -> LRESULT {
         }
     });
     LRESULT(0)
+}
+
+thread_local! {
+    /// Which part of a window had the keyboard when another program came to the front.
+    static HAD_FOCUS: RefCell<HashMap<isize, isize>> = RefCell::default();
+}
+
+fn keep_focus(h: HWND) {
+    // SAFETY: plain window questions.
+    let (f, child) = unsafe {
+        let f = GetFocus();
+        (f, IsChild(h, f).as_bool())
+    };
+    if child || f == h && aether_core::walk::walking(h) {
+        HAD_FOCUS.with(|m| m.borrow_mut().insert(h.0 as isize, f.0 as isize));
+    }
+}
+
+fn give_focus_back(h: HWND) {
+    let Some(f) = HAD_FOCUS.with(|m| m.borrow_mut().remove(&(h.0 as isize))) else { return };
+    let f = HWND(f as *mut c_void);
+    if f == h {
+        return;
+    }
+    // SAFETY: plain window questions; a window that is gone is no child any more.
+    if unsafe { IsChild(h, f).as_bool() && IsWindowVisible(f).as_bool() } {
+        // SAFETY: a window of this thread.
+        let _ = unsafe { SetFocus(Some(f)) };
+        return;
+    }
+    // The address box closes when it loses the keyboard.
+    fm_with_win(h, |w| {
+        if let Some(t) = crate::files::win::fm_active(w) {
+            crate::files::layout::fm_focus_view(t);
+        }
+    });
 }
 
 /// WM_PAINT: BeginPaint, FmPaint when the window exists, then EndPaint.
@@ -271,6 +309,7 @@ fn on_destroy(h: HWND) -> LRESULT {
 
 /// WM_NCDESTROY: release FmWin and the edit brush. If this is the last window, exit the message loop.
 fn on_nc_destroy(h: HWND) -> Option<LRESULT> {
+    HAD_FOCUS.with(|m| m.borrow_mut().remove(&(h.0 as isize)));
     if let Some(rc) = fm_take_by_hwnd(h) {
         if let Ok(mut w) = rc.try_borrow_mut() {
             if !w.font.0.is_null() {
@@ -409,6 +448,20 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_NCHITTEST => Some(crate::files::chrome::nc_hittest(h, wp, lp)),
         WM_ACTIVATE => {
             crate::files::chrome::extend_frame(h);
+            if wp.0 & 0xFFFF == 0 {
+                keep_focus(h);
+                None
+            } else {
+                // Windows gives the keyboard to the frame, where nobody uses it.
+                let r = DefWindowProcW(h, msg, wp, lp);
+                if wp.0 >> 16 == 0 {
+                    give_focus_back(h);
+                }
+                Some(r)
+            }
+        }
+        WM_KILLFOCUS => {
+            crate::files::win::focus_left(h, wp);
             None
         }
         WM_COMMAND => {

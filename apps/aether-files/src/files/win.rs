@@ -535,3 +535,14 @@ pub(crate) fn shell_item(path: Option<&str>, pidl: Option<&[u8]>) -> Option<IShe
         SHCreateItemFromParsingName(&HSTRING::from(path?), None::<&IBindCtx>).ok()
     }
 }
+
+/// WM_KILLFOCUS of a part of the window. When another part of the same window has the keyboard now, the frame goes; after
+/// a menu or another program it is still where it was.
+pub(crate) fn focus_left(h: HWND, wp: WPARAM) {
+    use windows::Win32::UI::WindowsAndMessaging as WM;
+    let to = HWND(wp.0 as *mut std::ffi::c_void);
+    // SAFETY: plain window questions.
+    if !to.0.is_null() && to != h && unsafe { WM::GetAncestor(to, WM::GA_ROOT) == WM::GetAncestor(h, WM::GA_ROOT) } {
+        aether_core::walk::leave(h);
+    }
+}

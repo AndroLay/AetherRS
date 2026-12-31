@@ -2,11 +2,13 @@
 
 use windows::Win32::Foundation::{HWND, LPARAM, S_OK, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT,
+    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::IInputObject;
-use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, MSG, SendMessageW, WM_KEYDOWN, WM_SYSKEYDOWN};
+use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, IsChild, MSG, PostMessageW, SendMessageW, WM_KEYDOWN, WM_SYSKEYDOWN};
 use windows::core::Interface;
+
+use aether_core::walk;
 
 use crate::files::commands::fm_run_verb;
 use crate::files::layout::fm_focus_view;
@@ -95,6 +97,92 @@ fn key_down(vk: u16) -> bool {
     unsafe { GetKeyState(vk as i32) < 0 }
 }
 
+/// F6: the places at the left, the bar, the details, the bar of a dialog, and the files again.
+fn fm_next_part(w: &mut FmWin, from: HWND) {
+    let parts = [w.sidebar, w.h, w.details_pane, crate::files::picker::bar()];
+    // SAFETY: plain window questions.
+    let inside = |p: HWND| !p.0.is_null() && (p == from || p != w.h && unsafe { IsChild(p, from) }.as_bool());
+    // The frame also has the keyboard when nothing else took it.
+    let at = parts.iter().position(|&p| inside(p) && (p != w.h || walk::walking(p)));
+    if let Some(i) = at {
+        walk::leave(parts[i]);
+    }
+    for (i, &part) in parts.iter().enumerate().skip(at.map_or(0, |i| i + 1)) {
+        match i {
+            0 if w.side_px > 0 => crate::files::places::sidebar::focus(part),
+            3 if !part.0.is_null() => crate::files::picker::focus(),
+            1 | 2 if i == 1 || w.det_px > 0 => {
+                // SAFETY: windows of this thread.
+                let _ = unsafe { SetFocus(Some(part)) };
+                walk::start(part);
+            }
+            _ => continue,
+        }
+        return;
+    }
+    if let Some(t) = fm_active(w) {
+        fm_focus_view(t);
+    }
+}
+
+/// Keys while the frame is on a button. `Some(false)`: the window that has the button answers.
+fn fm_walk_key(w: &mut FmWin, msg: &MSG, vk: u32, (ctrl, shift, alt): (bool, bool, bool)) -> Option<bool> {
+    let h = msg.hwnd;
+    let plain = !ctrl && !shift && !alt;
+    let bar = crate::files::picker::bar();
+    // SAFETY: a plain window question.
+    if !bar.0.is_null() && (h == bar || unsafe { IsChild(bar, h) }.as_bool()) {
+        let ours = vk == 0x09 && !ctrl && !alt || walk::walking(bar) && plain && matches!(vk, 0x0D | 0x20 | 0x25..=0x28 | 0x5D);
+        return ours.then_some(false);
+    }
+    if crate::files::search::results::is_page(h) {
+        let ours = vk == 0x09 && !ctrl && !alt || walk::walking(h) && plain && vk == 0x20;
+        return ours.then_some(false);
+    }
+    if h != w.h && h != w.details_pane {
+        return None;
+    }
+    if !walk::walking(h) {
+        // Nothing here has the keyboard, so the arrows are meant for the files.
+        if plain && matches!(vk, 0x21..=0x28) {
+            fm_focus_view(fm_active(w)?);
+            // SAFETY: the same key once more, for a window of this thread.
+            unsafe {
+                let to = GetFocus();
+                if to != h && !to.0.is_null() {
+                    let _ = PostMessageW(Some(to), msg.message, msg.wParam, msg.lParam);
+                }
+            }
+            return Some(true);
+        }
+        return None;
+    }
+    let dir = match vk {
+        0x25 | 0x26 => -1,
+        0x27 | 0x28 => 1,
+        _ => 0,
+    };
+    match vk {
+        _ if dir != 0 && plain && walk::here(h) == Some(crate::files::bar_items::ZOOM) => {
+            let up = matches!(vk, 0x26 | 0x27);
+            crate::files::nav::refresh::zoom_step(w, up);
+        }
+        _ if dir != 0 && plain => walk::step(h, dir),
+        0x1B if plain => {
+            walk::leave(h);
+            if let Some(t) = fm_active(w) {
+                fm_focus_view(t);
+            }
+        }
+        0x09 if !ctrl && !alt => return Some(false),
+        0x0D | 0x20 | 0x5D if plain => return Some(false),
+        // Delete and F2 would act on files that do not have the keyboard.
+        0x2E | 0x71 => {}
+        _ => return None,
+    }
+    Some(true)
+}
+
 /// The keys Windows' list would answer itself, while the results of a search cover it.
 fn fm_found_key(w: &mut FmWin, vk: u32, held: (bool, bool, bool)) -> bool {
     let verb = match (vk, held) {
@@ -157,19 +245,16 @@ pub(crate) fn fm_handle_key(msg: &MSG) -> bool {
         }
         return false;
     }
-    // F6 moves between the sidebar and the file list. The sidebar keeps its own keys, and commands that act on
-    // the selected files (Delete, F2, ...) must not run while it has the focus.
-    let in_side = !w.sidebar.0.is_null() && msg.hwnd == w.sidebar;
     if vk == 0x75 && plain {
-        if in_side {
-            if let Some(t) = fm_active(w) {
-                fm_focus_view(t);
-            }
-        } else if w.side_px > 0 {
-            crate::files::places::sidebar::focus(w.sidebar);
-        }
+        fm_next_part(w, msg.hwnd);
         return true;
     }
+    if let Some(used) = fm_walk_key(w, msg, vk, (ctrl, shift, alt)) {
+        return used;
+    }
+    // The sidebar keeps its own keys, and commands that act on the selected files (Delete, F2, ...) must not run while
+    // it has the focus.
+    let in_side = !w.sidebar.0.is_null() && msg.hwnd == w.sidebar;
     if in_side && plain && (crate::files::places::sidebar::wants_key(vk) || matches!(vk, 0x2E | 0x71)) {
         return !crate::files::places::sidebar::wants_key(vk);
     }

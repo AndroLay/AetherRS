@@ -4,6 +4,8 @@
 //! whole-drive, tag-filtered, or advanced index searches so results arrive in milliseconds via
 //! `aether_index::pcindex` (USN-journal-updated) without stalling on unindexed Windows Search crawls.
 
+use aether_core::uia::{self, Item, Role};
+use aether_core::walk;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -19,14 +21,14 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Controls::{ImageList_Draw, ImageList_GetIconSize, HIMAGELIST, ILD_TRANSPARENT, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use aether_core::background::{Background, Stop};
 use aether_core::fmt::fmt_bytes;
 use crate::files::asks::Found;
-use crate::files::chrome;
+use crate::files::chrome::{self, area};
 use crate::files::popup::{FmMenuItem, show_animated_menu};
 use crate::files::state::FmWin;
 use crate::pcindex::{self, Ask, Sort};
@@ -464,6 +466,7 @@ fn paint(h: HWND, dc: HDC) {
     let pal = chrome::pal(p.dark);
     let acc = p.accent;
     chrome::fill(mem, &rc, pal.raised);
+    uia::begin();
 
     let f_body = chrome::font(dpi, 9, "Segoe UI Variable Text");
     let f_bold = chrome::font_w(dpi, 9, "Segoe UI Variable Text", 600);
@@ -681,6 +684,18 @@ fn paint(h: HWND, dc: HDC) {
     }
 
     p.hits = hits;
+    // SAFETY: a plain question.
+    let focused = unsafe { GetFocus() } == h;
+    let one = |(n, (r, hit)): (usize, &(RECT, Hit))| {
+        let (id, role, on) = match hit {
+            Hit::Row(i) => (*i as i32 + 1000, Role::Choice(p.sel == Some(*i)), focused && p.sel == Some(*i)),
+            _ => (n as i32 + 1, Role::Button, false),
+        };
+        Item { focused: on, ..Item::new(id, role, area(r)) }
+    };
+    if let Some([l, t, r, b]) = uia::offer(h, 0.0, 1.0, || p.hits.iter().enumerate().map(one).collect()) {
+        chrome::focus_ring(mem, &RECT { left: l as i32, top: t as i32, right: r as i32, bottom: b as i32 }, pal.text, dpi);
+    }
     unsafe {
         let _ = BitBlt(dc, 0, 0, cw, ch, Some(mem), 0, 0, SRCCOPY);
         for f in [f_body, f_bold, f_sub, f_btn] {
@@ -921,6 +936,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     if let Some((rect, ht)) = hit {
                         match ht {
                             Hit::Row(i) => {
+                                // From here on Enter opens it.
+                                walk::leave(h);
                                 p.sel = Some(i);
                                 sel_sync = p.rows.get(i).cloned().map(|r| (p.frame, r, p.total));
                             }
@@ -995,6 +1012,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             return LRESULT(0);
         }
+        WM_KILLFOCUS => crate::files::win::focus_left(h, wp),
         WM_LBUTTONDBLCLK => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
@@ -1041,6 +1059,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let body_h = (rc.bottom - px(68, dpi)).max(row_h);
             let mut act = None;
             let mut sync = None;
+            let mut menu = None;
             if let Some(cell) = page_of(h) {
                 if let Ok(mut p) = cell.try_borrow_mut() {
                     let len = p.rows.len();
@@ -1049,6 +1068,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         0x0D /* Enter */ => {
                             if let Some(row) = p.sel.and_then(|i| p.rows.get(i)).cloned() {
                                 act = Some((p.frame, 2u8, Some(row)));
+                            }
+                        }
+                        0x5D /* menu key */ => {
+                            let at = p.hits.iter().find_map(|(r, t)| matches!(t, Hit::Row(i) if Some(*i) == p.sel).then_some(*r));
+                            if let (Some(row), Some(r)) = (p.sel.and_then(|i| p.rows.get(i)).cloned(), at) {
+                                menu = Some((p.frame, row, POINT { x: r.left + px(40, dpi), y: r.bottom }, p.dark, p.accent));
                             }
                         }
                         0x26 /* Up */ if len > 0 => {
@@ -1081,6 +1106,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
             }
             let _ = InvalidateRect(Some(h), None, false);
+            if let Some((frame, row, at, dark, accent)) = menu {
+                show_row_menu(h, frame, row, at, dark, accent);
+            }
             if let Some((frame, row, tot)) = sync {
                 sync_details(frame, Some(&row), tot);
             }

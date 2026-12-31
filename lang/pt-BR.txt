@@ -5500,3 +5500,6 @@ Travel = Viagens
 Click a zone to snap window = Clique em uma zona para encaixar a janela
 Type to search clips, links, or notes... = Digite para buscar cópias, links ou notas...
 Use "Open file location" to rename a search result = Use "Abrir local do arquivo" para renomear um resultado da pesquisa
+Address bar = Barra de endereços
+All places = Todos os locais
+Folders in {} = Pastas em {}

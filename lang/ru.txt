@@ -5500,3 +5500,6 @@ Travel = Путешествия
 Click a zone to snap window = Щёлкните область, чтобы закрепить окно
 Type to search clips, links, or notes... = Введите текст для поиска копий, ссылок или заметок…
 Use "Open file location" to rename a search result = Чтобы переименовать найденный файл, откройте его расположение
+Address bar = Адресная строка
+All places = Все места
+Folders in {} = Папки в «{}»

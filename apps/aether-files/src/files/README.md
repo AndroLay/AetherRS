@@ -12,6 +12,7 @@ A part may use the parts above it, never the ones below. `scripts/check-layers.p
 | `state`, `win` | the data of a window; the active tab, the open folder, the selection, the status text |
 | `asks` | what a part asks of the window that holds it (see below) |
 | `chrome`, `edits`, `status`, `panes`, `popup` | drawing the frame, the two text boxes, the text at the bottom, the menus of our own |
+| `bar_items` | the name and place of everything on the frame, for the Tab key and for screen readers |
 | `view/` | how the files are shown: icons, order, columns, filter |
 | `tags`, `tag_manager`, `term`, `term_focus`, `picker`, `details`, `quick_look` | tags, the terminal, standing in for a dialog of another program, the details, a quick look at a file |
 | `places/` | the places at the left, This PC, and dropping files on them |

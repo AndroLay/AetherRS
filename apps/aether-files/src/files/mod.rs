@@ -2,6 +2,7 @@
 //! `README.md` in this folder says which part does what, and which one may use which.
 
 pub mod bar;
+mod bar_items;
 pub mod chrome;
 pub(crate) mod foreign;
 pub(crate) mod patience;
