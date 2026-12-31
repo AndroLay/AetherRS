@@ -71,6 +71,9 @@ fn window(through: bool) -> HWND {
     unsafe {
         let Ok(h) = CreateWindowExW(ex, w!("AetherRSShellPopup"), w!(""), WS_POPUP, 0, 0, 10, 10, None, None, Some(HI.get()), None) else { return HWND::default() };
         let _ = SetPropW(h, w!("w12l"), Some(HANDLE(1usize as *mut std::ffi::c_void)));
+        if !through {
+            super::keep_private(h);
+        }
         h
     }
 }

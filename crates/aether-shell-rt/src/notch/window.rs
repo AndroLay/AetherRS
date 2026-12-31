@@ -545,6 +545,7 @@ pub fn notch_create() {
     };
     NT_WND.set(h);
     super::hint::load();
+    crate::popups::keep_private(h);
     // our own layered window (prop "w12l"): w12_invalidate sends WM_W12_RENDER, not a raw InvalidateRect.
     // SAFETY: h is the window just created; HANDLE(1) is only a property marker.
     let _ = unsafe { SetPropW(h, w!("w12l"), Some(HANDLE(1usize as *mut std::ffi::c_void))) };

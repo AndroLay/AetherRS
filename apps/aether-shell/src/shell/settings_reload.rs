@@ -250,6 +250,7 @@ pub fn settings_reload() -> bool {
     }
     aether_shell_rt::shell_downloads::follow(NOTCH_ON.get());
     super::popups::reload();
+    super::popups::keep_private(PAN.get());
     super::notifications::apply_settings();
     super::nightlight::reload_design_pause();
     crate::features::personal::reload();

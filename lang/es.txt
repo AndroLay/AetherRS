@@ -5780,3 +5780,5 @@ Narrow right = Derecha estrecha
 Choose a window for this place = Elige una ventana para este lugar
 Snap group = Grupo de ventanas
 Scan this with a phone to connect it. = Escanéalo con un teléfono para conectarlo.
+Hide notifications from recordings = Ocultar las notificaciones en las grabaciones
+Programs that record or share the screen don't get to see them. Your own screenshots don't show them either = Los programas que graban o comparten la pantalla no las ven. Tampoco aparecen en tus capturas

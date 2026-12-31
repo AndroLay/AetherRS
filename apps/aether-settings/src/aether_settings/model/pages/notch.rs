@@ -72,6 +72,9 @@ pub(crate) fn page_notch() -> Page {
             .i('\u{E916}')
             .g("Notifications")
             .req("shell", "notchnotif", "1", "1"),
+            item("shell", "notifprivate", "Hide notifications from recordings", "Programs that record or share the screen don't get to see them. Your own screenshots don't show them either", Kind::Toggle { def: false })
+                .i('\u{E72E}')
+                .g("Notifications"),
             item("shell", "poplook", "Background of cards and volume", "Outside the notch", Kind::Choice {
                 def: "0",
                 opts: &[("0", "Glass"), ("1", "Solid"), ("2", "Accent color")],

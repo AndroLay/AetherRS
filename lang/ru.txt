@@ -5780,3 +5780,5 @@ Narrow right = Узкая справа
 Choose a window for this place = Выберите окно для этого места
 Snap group = Группа окон
 Scan this with a phone to connect it. = Отсканируйте телефоном, чтобы подключить его.
+Hide notifications from recordings = Скрывать уведомления в записях
+Programs that record or share the screen don't get to see them. Your own screenshots don't show them either = Программы, которые записывают или показывают экран, их не видят. На ваших снимках экрана их тоже не будет

@@ -150,6 +150,7 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
         let Ok(hwnd) = created else { return };
         pan = hwnd;
         PAN.set(pan);
+        crate::shell::popups::keep_private(pan);
         // one of our layered windows (prop "w12l"): w12_invalidate sends WM_W12_RENDER, not a plain InvalidateRect.
         unsafe {
             let _ = SetPropW(pan, w!("w12l"), Some(HANDLE(1 as *mut std::ffi::c_void)));

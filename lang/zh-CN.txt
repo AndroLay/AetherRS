@@ -5780,3 +5780,5 @@ Narrow right = 右侧窄
 Choose a window for this place = 为此位置选择一个窗口
 Snap group = 窗口组
 Scan this with a phone to connect it. = 用手机扫描即可连接。
+Hide notifications from recordings = 在录制画面中隐藏通知
+Programs that record or share the screen don't get to see them. Your own screenshots don't show them either = 录制或共享屏幕的程序看不到它们。您自己的截图中也不会显示

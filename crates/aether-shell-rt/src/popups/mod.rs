@@ -36,6 +36,19 @@ pub fn hud() -> bool {
     with(|s| s.set.hud) != 0 || no_notch()
 }
 
+/// Leaves a window that shows notifications out of recordings and shared screens, when the user wants that. Windows
+/// does the work; nobody has to notice that a recording runs. For new windows, and after a change of the settings.
+pub fn keep_private(h: HWND) {
+    if h.0.is_null() {
+        return;
+    }
+    let how = if ini_int("shell", "notifprivate", 0) == 1 { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    // SAFETY: one of our own windows; Windows refuses a handle that is gone.
+    if let Err(e) = unsafe { SetWindowDisplayAffinity(h, how) } {
+        aether_core::log::log(&format!("notifications: Windows did not hide them from recordings ({e})"));
+    }
+}
+
 /// At the start of the shell and after a change of the settings.
 pub fn reload() {
     let set = Settings {
@@ -46,6 +59,8 @@ pub fn reload() {
         look: ini_int("shell", "poplook", 0).clamp(0, 2),
     };
     with(|s| s.set = set);
+    keep_private(with(|s| s.shown(Which::Cards).h));
+    keep_private(NT_WND.get());
     // Without a notch nobody has asked Windows to tell about the brightness.
     window::watch_brightness(no_notch() && SHELL_MODE.get());
     if !cards() {

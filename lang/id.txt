@@ -5780,3 +5780,5 @@ Narrow right = Kanan sempit
 Choose a window for this place = Pilih jendela untuk tempat ini
 Snap group = Grup jendela
 Scan this with a phone to connect it. = Pindai dengan ponsel untuk menghubungkannya.
+Hide notifications from recordings = Sembunyikan notifikasi dari rekaman
+Programs that record or share the screen don't get to see them. Your own screenshots don't show them either = Program yang merekam atau membagikan layar tidak melihatnya. Tangkapan layar Anda sendiri juga tidak menampilkannya
