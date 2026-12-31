@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn a_value_that_cannot_be_chosen_becomes_the_first_one() {
-        assert_eq!(SHAPE.fit(2), 2);
+        assert_eq!(SHAPE.fit(3), 3);
         assert_eq!(SHAPE.fit(99), 0);
         assert_eq!(BORDER.fit(-4), 1);
         assert_eq!(ALIGN.at(0), 1, "the middle one is the center");

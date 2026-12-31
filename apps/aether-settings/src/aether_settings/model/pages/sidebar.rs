@@ -57,8 +57,12 @@ pub fn pages() -> Vec<Page> {
         });
         out.extend(inside);
     }
-    debug_assert!(all.is_empty(), "a page without a place in the sidebar: {:?}", all.iter().map(|p| p.id).collect::<Vec<_>>());
-    out.append(&mut all); // still reachable
+    // Pages that open from a row of another page: they belong to the place in the sidebar where that page is.
+    for p in all {
+        debug_assert!(hub_of(p.id).is_some(), "a page without a place in the sidebar: {:?}", p.id);
+        let section = SIDEBAR.iter().find(|s| s.0 == sidebar_root(p.id)).map_or(p.section, |s| s.1);
+        out.push(Page { section, ..p });
+    }
     out
 }
 

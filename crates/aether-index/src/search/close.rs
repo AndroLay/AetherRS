@@ -1,6 +1,6 @@
 //! Names that come close to what was typed: with a slip of the fingers, or by the first letters of their words.
 
-use super::score::{ABOVE, word_starts};
+use super::score::{ABOVE, WORD, word_starts};
 use super::{Query, word::Word};
 use crate::fold::with;
 
@@ -15,7 +15,7 @@ pub struct Close<'q> {
 struct CloseWord<'q> {
     word: &'q Word,
     letters: Vec<char>,
-    /// So many letters may be wrong, missing, too many or changed with the next one.
+    /// So many letters may be wrong, missing, too many or in each other's place.
     slips: usize,
     /// With no more slips than that, one of these is in the name as it is.
     pieces: Vec<Word>,
@@ -36,18 +36,23 @@ impl<'q> Close<'q> {
         self.all(known, |w| w.short || w.word.is_in_folded(names) || w.pieces.iter().any(|p| p.is_in_folded(names)))
     }
 
-    /// How close the name comes, on the scale of `rank`: after every name that has the words, before the caches.
+    /// How close the name comes, on the scale of `rank`: after every name that has the words, before the caches. The first
+    /// letters of its words are no slip: "oc" means "Org chart" more than "Documents".
     /// None when it doesn't.
     pub(crate) fn rank(&self, name: &str, known: u64) -> Option<u32> {
         with(name, |folded| {
             let written = if name.is_ascii() { name } else { folded };
-            let mut slips = 0;
+            let (mut slips, mut short) = (0, false);
             let fits = self.all(known, |w| {
                 let far = if w.word.is_in_folded(folded) { Some(0) } else { w.far(written, folded) };
-                slips += far.unwrap_or(0);
-                far.is_some()
+                match far {
+                    Some(0) => short |= !w.word.is_in_folded(folded),
+                    Some(n) => slips += n,
+                    None => return false,
+                }
+                true
             });
-            fits.then_some(ABOVE * self.words.len() as u32 + slips as u32)
+            fits.then_some(if short { WORD } else { ABOVE * self.words.len() as u32 + slips as u32 })
         })
     }
 
@@ -104,7 +109,7 @@ impl<'q> CloseWord<'q> {
 }
 
 /// Cuts the word into one piece more than there may be slips, so that one piece stays whole. Two letters that changed places
-/// where two pieces meet would spoil both, so there is one more piece for each of these places, with the letters changed.
+/// where two pieces meet would spoil both, so there are more pieces for each of these places, with the letters changed.
 fn pieces(letters: &[char], slips: usize) -> Vec<Word> {
     if slips == 0 {
         return Vec::new();
@@ -113,22 +118,28 @@ fn pieces(letters: &[char], slips: usize) -> Vec<Word> {
     let edge = |i: usize| letters.len() * i / (slips + 1);
     let mut out: Vec<Word> = (0..=slips).map(|i| word(&letters[edge(i)..edge(i + 1)])).collect();
     for i in 1..=slips {
-        let mut changed = letters[edge(i - 1)..edge(i)].to_vec();
-        if let Some(last) = changed.last_mut() {
-            *last = letters[edge(i)];
+        let (from, cut) = (edge(i - 1), edge(i));
+        // The place in the first piece, and the one in the second whose letter comes there.
+        for (at, other) in [(cut - 1, cut), (cut - 1, cut + 1), (cut.wrapping_sub(2), cut)] {
+            if (from..cut).contains(&at) && other < letters.len() {
+                let mut changed = letters[from..cut].to_vec();
+                changed[at - from] = letters[other];
+                out.push(word(&changed));
+            }
         }
-        out.push(word(&changed));
     }
     out
 }
 
 /// How many slips make `word` out of the beginning of `text`; None for more than `most`. A slip is a wrong letter, a missing
-/// one, one too many, or two that changed places.
+/// one, one too many, or two that changed places, next to each other or around one: "recepi".
 fn slips(word: &[char], text: &str, most: usize) -> Option<usize> {
     let n = word.len();
     // One line per letter of the text: what the first 0, 1, 2... letters of the word cost up to there.
     let mut line: [usize; LONGEST + 1] = std::array::from_fn(|i| i);
-    let (mut above, mut last) = (line, '\0');
+    // The lines before it, and the letters of the text they are for.
+    let (mut above, mut higher) = (line, line);
+    let (mut last, mut second) = ('\0', '\0');
     let mut best = line[n];
     for (row, c) in text.chars().take(n + most).enumerate() {
         let mut next = [row + 1; LONGEST + 1];
@@ -138,8 +149,12 @@ fn slips(word: &[char], text: &str, most: usize) -> Option<usize> {
             if row > 0 && i > 1 && word[i - 1] == last && word[i - 2] == c {
                 next[i] = next[i].min(above[i - 2] + 1);
             }
+            if row > 1 && i > 2 && word[i - 1] == second && word[i - 2] == last && word[i - 3] == c {
+                next[i] = next[i].min(higher[i - 3] + 1);
+            }
         }
-        (above, line, last) = (line, next, c);
+        (higher, above, line) = (above, line, next);
+        (second, last) = (last, c);
         best = best.min(line[n]);
         if line[..=n].iter().min().is_some_and(|&m| m > most) {
             break;
@@ -165,6 +180,8 @@ mod tests {
         for (typed, name) in [
             ("laporna", "Laporan.docx"),
             ("lapran", "Laporan.docx"),
+            ("recepi", "Recipe apple pie.docx"),
+            ("lopaan", "Lapoan.docx"),
             ("lapporan", "Data Laporan.docx"),
             ("keuagnan", "Laporan Keuangan.xlsx"),
             ("weathr", "myWeatherService.ts"),

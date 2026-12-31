@@ -70,7 +70,9 @@ impl Index {
     /// The folders directly in `dir`.
     pub(super) fn folders_in(&self, dir: u32) -> impl Iterator<Item = u32> + '_ {
         let Range { start, end } = self.below(dir);
-        std::iter::successors(Some(start + 1), |&i| Some(self.below(i).end)).take_while(move |&i| i < end)
+        // `successors` asks for the next one early, so the number after the last must not be asked for.
+        let inside = move |i: &u32| *i < end;
+        std::iter::successors(Some(start + 1).filter(inside), move |&i| Some(self.below(i).end).filter(inside))
     }
 
     /// Everything in these folders, without looking anywhere twice. No folders: the whole list.
@@ -115,6 +117,9 @@ mod tests {
         assert_eq!(i.dir_path(at("c:\\A\\deep\\ER")), "C:\\a\\deep\\er");
         assert_eq!(i.below(at("C:\\a")).len(), 3);
         assert_eq!(i.folders_in(at("C:")).map(|d| i.dir_path(d)).collect::<Vec<_>>(), ["C:\\a", "C:\\b"]);
+        // The last folder of the list has nothing after it.
+        assert_eq!(i.folders_in(i.dirs.len() as u32 - 1).count(), 0);
+        assert_eq!(i.folders_in(at("D:")).count(), 1);
         assert_eq!(i.ranges(&[at("C:\\a\\deep"), at("C:\\a"), at("D:"), NONE]), [i.below(at("C:\\a")), i.below(at("D:"))]);
         assert!(i.ranges(&[]).into_iter().eq(std::iter::once(0..7)));
     }

@@ -148,8 +148,9 @@ impl Contrast {
     /// The color for writing and signs on `under`.
     pub fn ink_on(&self, under: Color) -> Color {
         let better = |a: Color, b: Color| if apart(b, under) > apart(a, under) { b } else { a };
-        // The usual color stays as long as it can be read well.
-        if apart(self.ink, under) >= 4.5 { self.ink } else { better(better(self.ink, self.on_mark), self.ground) }
+        // The usual color stays as long as it can be read well, then the one that the theme has for its mark.
+        let clear = [self.ink, self.on_mark].into_iter().find(|c| apart(*c, under) >= 4.5);
+        clear.unwrap_or_else(|| better(better(self.ink, self.on_mark), self.ground))
     }
 
     /// The color of a line that was meant to be `c`.

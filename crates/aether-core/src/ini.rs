@@ -4,8 +4,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 struct CachedIni {
     mtime: Option<SystemTime>,
@@ -34,7 +34,7 @@ fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
         match std::fs::read(path) {
             Err(e) if left > 0 && e.kind() != std::io::ErrorKind::NotFound => {
                 left -= 1;
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                std::thread::sleep(Duration::from_millis(10));
             }
             done => return done,
         }
@@ -114,16 +114,34 @@ fn decode(bytes: &[u8]) -> String {
 
 /// Held while one program changes the file, so that two of them can't undo each other's change. The file is in the
 /// temporary folder: the folder of settings.ini is watched, and an elevated program can open it as well.
-struct WriteLock(#[allow(dead_code)] Option<std::fs::File>);
+struct WriteLock {
+    #[allow(dead_code)]
+    file: Option<std::fs::File>,
+    id: u64,
+}
+
+/// The files that threads of this program are changing. They wait here for each other, in turn; the lock file is for
+/// other programs.
+static CHANGING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+static CHANGED: Condvar = Condvar::new();
 
 impl WriteLock {
+    /// Longer than a busy disk needs. A program that hangs must not stop the others from saving for good.
+    const PATIENCE: Duration = Duration::from_secs(4);
+
     fn take(path: &Path) -> Self {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
         let name = path.to_string_lossy().to_lowercase();
         let id = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        let until = Instant::now() + Self::PATIENCE;
+        let changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut changing, _) =
+            CHANGED.wait_timeout_while(changing, Self::PATIENCE, |c| c.contains(&id)).unwrap_or_else(|e| e.into_inner());
+        changing.push(id);
+        drop(changing);
         let lock = std::env::temp_dir().join(format!("aetherrs-{id:016x}.lock"));
-        for _ in 0..50 {
+        let file = loop {
             let got = std::fs::OpenOptions::new()
                 .write(true)
                 .create(true)
@@ -132,12 +150,27 @@ impl WriteLock {
                 .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
                 .open(&lock);
             match got {
-                Ok(f) => return Self(Some(f)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                Ok(f) => break Some(f),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break None,
+                Err(_) if Instant::now() >= until => {
+                    crate::log::log(&format!("changed without waiting any longer: {}", path.display()));
+                    break None;
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
             }
+        };
+        Self { file, id }
+    }
+}
+
+impl Drop for WriteLock {
+    fn drop(&mut self) {
+        self.file = None; // before the next thread looks for it
+        let mut changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = changing.iter().position(|c| *c == self.id) {
+            changing.swap_remove(i);
         }
-        Self(None) // a program that hangs must not stop the others from saving
+        CHANGED.notify_all();
     }
 }
 

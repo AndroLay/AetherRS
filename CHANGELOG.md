@@ -67,6 +67,10 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- The search no longer stops a program when the last folder of its list changed. It also finds names by their first letters sooner ("oc" for "Org chart"), and forgives two letters in each other's place ("recepi").
+- Settings are never lost when two programs save at the same moment on a busy disk.
+- With OneDrive or moved folders, Camera saves in the real Pictures folder, Media Player and Photos find what is there, and the backup of the settings lands on the real desktop.
+- A download that breaks off is never taken for the whole file, and a new version of AetherRS is checked before it gets to the disk.
 - Snapped windows fill their areas again when a bar gets another size or place, and stay in their group.
 - The snap layouts open over the maximize button of every window, also of one beside the window in use.
 - A window dragged out of its snap area gets back the size it had before, and keeps its area when it moves to another screen. Snapping a window twice no longer forgets its first size.

@@ -5,7 +5,7 @@ use crate::fold::with;
 
 /// How well one word fits: at the start of the name, at the start of a word in it, in the middle, or only in a folder above it.
 const START: u32 = 1;
-const WORD: u32 = 2;
+pub(super) const WORD: u32 = 2;
 const MIDDLE: u32 = 3;
 pub(super) const ABOVE: u32 = 4;
 
