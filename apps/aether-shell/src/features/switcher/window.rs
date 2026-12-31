@@ -81,6 +81,7 @@ pub(super) fn ov_close() {
     ov().roll.set(None);
     ov().glide.set(None);
     sw_blur_drop();
+    crate::features::wallpaper::desk_picture::cards_drop();
     if ov().mode.get() == OV_NONE {
         return;
     }
@@ -138,7 +139,11 @@ fn tk_task(k: i32, lp: isize) {
             } else if lp == 1 {
                 tv_open();
             } else if tv_is_open() {
-                tv_close(None);
+                if lp == TV_DRAW {
+                    ov_render();
+                } else {
+                    tv_close(None);
+                }
             }
         }
         TK_DESK_GO => {
@@ -214,6 +219,9 @@ fn tk_task(k: i32, lp: isize) {
         _ => {}
     }
 }
+
+/// With `TK_TASKVIEW`: a picture for one of the cards has arrived.
+pub(super) const TV_DRAW: isize = 3;
 
 /// Sends a task message (WM_W12_TASK) to the hidden message window; safe from the hook's thread.
 pub(crate) fn tk_post(k: i32, lp: isize) {

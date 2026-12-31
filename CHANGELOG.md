@@ -71,6 +71,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- Task View shows each desktop with the picture of its own.
 - The glass of the classic taskbar follows at once when another wallpaper shows, for example on another virtual desktop.
 - Only one popup with window layouts appears over the maximize button. Windows' own came up on top of it; its setting is given back when AetherRS ends.
 - Themes: The style of numbers is kept when a look is saved, opened, or taken from a preset.

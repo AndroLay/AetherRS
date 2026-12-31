@@ -7,7 +7,7 @@ use aether_shell_rt::session::SHELL_MODE;
 use aether_shell_rt::theme::LIGHT;
 use aether_shell_rt::win::{s, sf, sync_popup_menu_theme};
 use crate::features::panel::panel_close;
-use crate::features::task_requests::{TK_MSG, VD_MAX};
+use crate::features::task_requests::{TK_MSG, TK_TASKVIEW, VD_MAX};
 use crate::features::wallpaper::desk_picture;
 use super::alttab::{at_reset_sticky, sw_boost_set};
 use super::cards::ov_collect;
@@ -15,7 +15,7 @@ use super::draw::{ov_item_h, ov_layout, ov_offset, ov_rc, ov_render};
 use super::input::ov_post_close;
 use super::state::{OV_SWITCH, OV_TV, TKT_FOCUS, lists, ov};
 use super::thumbs::{ov_thumb_props_alpha, ov_thumbs, ov_unthumb, tv_desktop_source, tv_sync_thumbs};
-use super::window::{ov_close, ov_make_wnd};
+use super::window::{TV_DRAW, ov_close, ov_make_wnd, tk_post};
 
 /// works out the layout of Task View's window and desktop cards again.
 pub(super) fn tv_relayout() {
@@ -60,6 +60,7 @@ pub(super) fn tv_relayout() {
         ov().sel.set(n - 1);
     }
     ov().hot.set(-1);
+    desk_picture::cards_want(cnt, || tk_post(TK_TASKVIEW, TV_DRAW));
     ov_thumbs();
     ov_render();
 }

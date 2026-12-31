@@ -2,7 +2,7 @@
 
 use aether_shell_rt::bar::layer_present;
 use aether_shell_rt::drawing::{
-    BR, MEMDC, RT, TF_GLYPH, TF_GLYPH_SM, TF_S, TF_SC, TF_SS, ensure_mem, fill_rr, glyph, rf, rgba, set_color, text,
+    BR, MEMDC, RT, TF_GLYPH, TF_GLYPH_SM, TF_S, TF_SC, TF_SS, d2d_bitmap_bgra, ensure_mem, fill_rr, glyph, rf, rgba, set_color, text,
 };
 use aether_shell_rt::icons::draw_icon_at;
 use aether_shell_rt::prelude::*;
@@ -10,6 +10,7 @@ use aether_shell_rt::programs::APPS;
 use aether_shell_rt::theme::{LIGHT, PALETTE};
 use aether_shell_rt::win::{s, sf};
 use crate::features::task_requests::VD_MAX;
+use crate::features::wallpaper::desk_picture;
 use crate::tasks_logic::{W12FlowParams, W12RectF, w12_flow_layout};
 use super::alttab_draw::ov_render_switch;
 use super::cards::{OV_ITEM_MAX, ov_app_of};
@@ -158,7 +159,16 @@ pub(super) fn ov_render() {
                 let pv_b = r.bottom as f32 - sf(30.0);
                 let pv_w = (pv_r - pv_l).max(1.0);
                 let pv_h = (pv_b - pv_t).max(1.0);
-                if ov().desk_thumbs.borrow()[k] != 0 {
+                // The portal shows the desktop on the screen; another one may have a picture of its own.
+                let own = !is_cur
+                    && desk_picture::card(k, |(w, h, px)| {
+                        if let Some(b) = d2d_bitmap_bgra(&rt, *w, *h, px, w * 4) {
+                            // SAFETY: a bitmap of this render target, between BeginDraw and EndDraw.
+                            unsafe { rt.DrawBitmap(&b, Some(&rf(pv_l, pv_t, pv_r, pv_b)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+                        }
+                    });
+                if own {
+                } else if ov().desk_thumbs.borrow()[k] != 0 {
                     unsafe {
                         rt.PushAxisAlignedClip(
                             &rf(pv_l, pv_t, pv_r, pv_b),

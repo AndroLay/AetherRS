@@ -271,6 +271,11 @@ pub fn mica_resolve_wallpaper_path() -> String {
             return p;
         }
     }
+    windows_wallpaper()
+}
+
+/// The same for the wallpaper that is set in Windows, whatever AetherRS shows instead of it.
+pub fn windows_wallpaper() -> String {
     let mut buf = [0u16; MICA_PATH_MAX];
     // SAFETY: buf has MICA_PATH_MAX characters, and uiparam says so.
     unsafe {
@@ -583,6 +588,29 @@ pub fn mica_ahead(done: u32) -> bool {
         }
     }
     false
+}
+
+/// Width, height and pixels (BGRA).
+pub type SmallPicture = (u32, u32, Vec<u8>);
+
+/// Makes small copies of pictures as they would lie on the main screen, beside the window. `one` gets each, on the
+/// other thread.
+pub fn small_pictures(paths: &[String], one: impl Fn(String, SmallPicture) + Send + 'static) {
+    let wants: Vec<MicaWant> = paths.iter().map(|p| mica_want(p)).collect();
+    aether_core::background::aside("small-pictures", move || {
+        // SAFETY: COM for this thread only; everything made with it is gone before the second call.
+        let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        for w in wants {
+            if let Some(px) = mica_make(&w) {
+                let (tw, th) = w.small();
+                one(w.path, (tw as u32, th as u32, px));
+            }
+        }
+        if com.is_ok() {
+            // SAFETY: the counterpart of the call above.
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
+    });
 }
 
 /// loads the wallpaper, makes it 1/MICA_K as large and blurs it. `false` = no glass. Fills `MICA_SRC`, `MICA_MON` and

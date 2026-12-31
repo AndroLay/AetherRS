@@ -4,6 +4,7 @@
 
 use std::path::Path;
 use std::sync::Mutex;
+use aether_shell_rt::mica::{SmallPicture, small_pictures, windows_wallpaper};
 use aether_shell_rt::prefs::ini_write;
 use aether_shell_rt::prelude::*;
 use crate::features::task_requests::VD_MAX;
@@ -30,8 +31,68 @@ fn with<R>(f: impl FnOnce(&mut usize, &mut Vec<String>) -> R) -> R {
 /// The picture of the desktop the user is on, when it has one and it shows.
 pub(super) fn mine() -> Option<String> {
     let own = with(|at, all| all.get(*at).cloned()).filter(|p| !p.is_empty())?;
-    let goes_first = super::slideshow::slideshow_current().is_some() || super::windows::wallapps_active();
-    (!goes_first && Path::new(&own).is_file()).then_some(own)
+    (!goes_first() && Path::new(&own).is_file()).then_some(own)
+}
+
+/// Something shows that is the same on all desktops.
+fn goes_first() -> bool {
+    super::slideshow::slideshow_current().is_some() || super::windows::wallapps_active()
+}
+
+/// For the cards of Task View: the picture of each desktop, and the small copies there are.
+struct Cards {
+    of: Vec<String>,
+    made: Vec<(String, SmallPicture)>,
+}
+
+static CARDS: Mutex<Cards> = Mutex::new(Cards { of: Vec::new(), made: Vec::new() });
+
+/// Makes the small pictures of the first `count` desktops that are missing. `more` is called on another thread whenever
+/// one is there. Does nothing while all desktops look the same.
+pub fn cards_want(count: i32, more: fn()) {
+    let own = with(|_, all| all.iter().take(count.max(0) as usize).cloned().collect::<Vec<_>>());
+    if own.iter().all(|p| p.is_empty()) || goes_first() {
+        return cards_drop();
+    }
+    let common = windows_wallpaper();
+    let of: Vec<String> = own.into_iter().map(|p| if !p.is_empty() && Path::new(&p).is_file() { p } else { common.clone() }).collect();
+    let mut missing: Vec<String> = Vec::new();
+    {
+        let mut c = CARDS.lock().unwrap_or_else(|e| e.into_inner());
+        if c.of == of {
+            return; // made, or on the way
+        }
+        for p in &of {
+            if !missing.contains(p) && !c.made.iter().any(|m| m.0 == *p) {
+                missing.push(p.clone());
+            }
+        }
+        c.of = of;
+    }
+    if !missing.is_empty() {
+        small_pictures(&missing, move |path, small| {
+            let mut c = CARDS.lock().unwrap_or_else(|e| e.into_inner());
+            if c.of.contains(&path) {
+                c.made.push((path, small));
+                drop(c);
+                more();
+            }
+        });
+    }
+}
+
+/// Lends the small picture of desktop `n`.
+pub fn card(n: usize, f: impl FnOnce(&SmallPicture)) -> bool {
+    let c = CARDS.lock().unwrap_or_else(|e| e.into_inner());
+    let small = c.of.get(n).and_then(|p| c.made.iter().find(|m| m.0 == *p));
+    small.map(|m| f(&m.1)).is_some()
+}
+
+/// Task View is closed.
+pub fn cards_drop() {
+    let mut c = CARDS.lock().unwrap_or_else(|e| e.into_inner());
+    c.of = Vec::new();
+    c.made = Vec::new();
 }
 
 /// What shows instead of the wallpaper that is set in Windows (any thread).
