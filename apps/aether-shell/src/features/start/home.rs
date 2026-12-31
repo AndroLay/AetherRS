@@ -97,6 +97,7 @@ pub fn start_reset() {
     START.power.menu.set(0);
     START.folders.open.set(-1);
     START.found.selected.set(0);
+    START.found.more.take();
     START.home_selected.set(-1);
     ST_ALL_APPS_MODE.set(false);
     all_scroll_reset();

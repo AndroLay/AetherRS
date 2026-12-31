@@ -25,6 +25,8 @@ pub(super) struct ResultState {
     pub(super) selected: Cell<i32>,
     pub(super) round: Cell<i32>,
     pub(super) sum: RefCell<String>,
+    /// "More options" of the preview, while it is unfolded.
+    pub(super) more: RefCell<Option<super::more::More>>,
 }
 
 impl ResultState {
@@ -36,6 +38,7 @@ impl ResultState {
             selected: Cell::new(0),
             round: Cell::new(-1),
             sum: RefCell::new(String::new()),
+            more: RefCell::new(None),
         }
     }
 }

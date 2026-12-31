@@ -5,6 +5,7 @@ mod all_apps;
 mod app_menu;
 mod commands;
 mod context_menu;
+mod more;
 mod draw;
 mod draw_results;
 mod file_icons;

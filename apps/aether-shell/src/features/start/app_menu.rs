@@ -185,6 +185,34 @@ pub(super) fn menu_build(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HM
     }
 }
 
+/// The commands as buttons in the preview of a search result: number, symbol, text.
+pub(super) fn buttons(app: &CtxApp) -> Vec<(u32, u16, &'static str)> {
+    let mut v = Vec::with_capacity(6);
+    let runs = |p: &str| [".exe", ".bat", ".cmd", ".msi", ".lnk"].iter().any(|e| p.to_ascii_lowercase().ends_with(e));
+    if if app.is_file { runs(&app.exe) } else { app.can_admin(&BUTTON_VERBS) } {
+        v.push((ID_ADMIN, 0xE7EF, "Run as administrator"));
+    }
+    if !app.exe.is_empty() {
+        v.push((ID_LOC, 0xE838, "Open file location"));
+    }
+    if !app.is_file {
+        let (in_start, in_task) = crate::features::dock::pins::ident_pin_state(&app.ident);
+        let pin = |on: bool| if on { 0xE77A } else { 0xE718 };
+        v.push((ID_PIN_START, pin(in_start), if in_start { "Unpin from Start" } else { "Pin to Start" }));
+        v.push((ID_PIN_TASK, pin(in_task), if in_task { "Unpin from taskbar" } else { "Pin to taskbar" }));
+    }
+    if !app.exe.is_empty() {
+        v.push((ID_COPY, 0xE8C8, "Copy path"));
+    }
+    if !app.is_file {
+        v.push((ID_UNINST, 0xE74D, "Uninstall"));
+    }
+    v
+}
+
+/// Without the menu of Windows: as administrator goes through the item of Start, the rest through the program's file.
+pub(super) const BUTTON_VERBS: ShellVerbs = ShellVerbs { runas: 1, location: 0, uninstall: 0 };
+
 fn shell_exec(verb: &str, file: &str, params: &str) -> bool {
     let wv = to_wide_z(verb);
     let wf = to_wide_z(file);

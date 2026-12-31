@@ -173,8 +173,14 @@ pub(super) fn st_preview(l: f32, t: f32, r: f32, b: f32) {
     let sel = START.found.selected.get();
     let files = sel >= START.found.count.get();
     let hit: Option<StHit> = if files { None } else { START.found.hits.borrow().get(sel as usize).copied() };
-    let mut y = t + sf(36.0);
-    if files {
+    let more = super::more::unfolded();
+    let n = more.unwrap_or(0);
+    // Without room for the unfolded options the picture gives way.
+    let small = n > 0 && t + sf(290.0 + 34.0 * n as f32) > b;
+    let mut y = t + sf(if small { 18.0 } else { 36.0 });
+    if small {
+        y -= sf(72.0);
+    } else if files {
         glyph(0xE774, TF_GLYPH_LG.borrow().as_ref(), cx, y + sf(28.0), sf(28.0), p.glyph, 1.0);
     } else if let Some(hh) = hit.as_ref() {
         st_hit_icon_draw(hh, cx - sf(28.0), y, sf(56.0));
@@ -207,6 +213,12 @@ pub(super) fn st_preview(l: f32, t: f32, r: f32, b: f32) {
     glyph(icon, TF_GLYPH_SM.borrow().as_ref(), l + inn + sf(22.0), y + bh * 0.5, sf(8.0), p.accent, 1.0);
     let aksi = if files { "Search" } else { "Open" };
     text(aksi, TF_SSC.borrow().as_ref(), l + inn, y, r - inn, y + bh, p.text, 1.0);
+    if more.is_some() {
+        super::more::draw(l + inn, y + bh + sf(6.0), r - inn, b - sf(10.0), n);
+    }
+    if n > 0 {
+        return;
+    }
     text("\u{2191} \u{2193} select  \u{2022}  Enter open", TF_XSC.borrow().as_ref(), l + inn, b - sf(34.0), r - inn, b - sf(14.0), p.sub2, 1.0);
 }
 

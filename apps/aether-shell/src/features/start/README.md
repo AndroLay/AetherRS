@@ -19,6 +19,7 @@ files, and the power menu. It is one page of the panel window (`features/panel`)
 | `open.rs` | a click or Enter |
 | `keys.rs`, `home_keys.rs` | typing; the arrow keys between pinned and recent programs |
 | `context_menu.rs`, `app_menu.rs` | which program the right mouse button is on; its menu |
+| `more.rs` | "More options" below Open in the preview of a result: the commands of that menu as buttons |
 | `folders.rs`, `pin_drag.rs` | folders of pinned programs; moving a pin with the mouse |
 | `hub.rs`, `phone.rs`, `notes.rs`, `quick_links.rs` | the right column and its three pages |
 | `power.rs` | sign out, sleep, restart, shut down |

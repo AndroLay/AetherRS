@@ -44,7 +44,7 @@ fn start_context_ref(hit: i32) -> W12StartContextRef {
 }
 
 /// A FILE row in Start's list.
-fn start_context_is_file(hit: i32) -> bool {
+pub(super) fn start_context_is_file(hit: i32) -> bool {
     let r = start_context_ref(hit);
     if r.kind != W12_CTX_SEARCH_RESULT || r.index < 0 || r.index >= START.found.count.get() {
         return false;
@@ -69,7 +69,7 @@ fn start_app_parsing_name(index: usize) -> Option<String> {
 }
 
 /// The parsing name behind a panel id.
-fn start_context_parsing_name(hit: i32) -> Option<String> {
+pub(super) fn start_context_parsing_name(hit: i32) -> Option<String> {
     if hit >= PAN_ID_START_ALL_APP && hit - PAN_ID_START_ALL_APP < st_all_len() {
         return st_all_app_parsing_name(hit - PAN_ID_START_ALL_APP);
     }
