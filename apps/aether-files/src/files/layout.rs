@@ -3,7 +3,7 @@
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Shell::SVUIA_ACTIVATE_FOCUS;
-use windows::Win32::UI::WindowsAndMessaging::{MoveWindow, ShowWindow, SW_HIDE, SW_SHOW};
+use windows::Win32::UI::WindowsAndMessaging::{MoveWindow, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER, SW_HIDE, SW_SHOW};
 
 use crate::files::chrome;
 use crate::files::state::{FM_TERMH_DIP, FmTab, FmWin};
@@ -32,11 +32,13 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     let g = crate::files::chrome::geo(w);
     let ar = crate::files::chrome::edit_rect(&g, &crate::files::chrome::addr_box(&g), 8);
     let sr = crate::files::chrome::edit_rect(&g, &crate::files::chrome::search_box(&g), 34);
-    unsafe {
-        let _ = MoveWindow(w.addr, ar.left, ar.top, ar.right - ar.left, ar.bottom - ar.top, false);
-        let _ = MoveWindow(w.search, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, false);
-        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
+    for (edit, r) in [(w.addr, ar), (w.search, sr)] {
+        // Without its old picture: when the box moved, that would stay behind beside the new text.
+        // SAFETY: the box is a child window of ours.
+        let _ = unsafe { SetWindowPos(edit, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS) };
     }
+    // SAFETY: our own window.
+    let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
     let mut body = fm_body_rect(w);
     let body_h = (body.bottom - body.top).max(0);
     if crate::files::win::is_dialog() {
