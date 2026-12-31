@@ -16,7 +16,7 @@ use aether_shell_rt::win::HI;
 use crate::features::capture::screen::hk_publish_shot_ex;
 use super::picture::{crop, mask_outside, sa_capture, sa_del, sa_dib, sa_dim};
 use super::toolbar::{
-    B_CLOSE, B_FREE, B_FULL, B_RECORD, B_RECT, B_WINDOW, paint_toolbar, tb_hit, tb_paint_rect, toolbar_rect,
+    B_CLOSE, B_FREE, B_FULL, B_RECORD, B_RECT, B_WINDOW, paint_toolbar, tb_hit, tb_paint_rect, tell as toolbar_tell, toolbar_rect,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -661,6 +661,7 @@ fn sa_paint(h: HWND) {
                 let tp = tb_paint_rect(s);
                 if tp.right > rc.left && tp.left < rc.right && tp.bottom > rc.top && tp.top < rc.bottom {
                     paint_toolbar(s, mem);
+                    toolbar_tell(s, h);
                 }
 
                 let _ = SetViewportOrgEx(mem, 0, 0, None);

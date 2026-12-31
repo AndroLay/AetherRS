@@ -6,6 +6,7 @@
 //! app the normal way. No code is loaded into other programs. If anything fails, the Windows dialog is made
 //! visible again, so choosing a file always stays possible.
 
+use aether_core::uia::{Item, Role};
 use aether_core::few::SortFew;
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::wide::{from_wide, pcw, to_wide_z};
@@ -904,8 +905,15 @@ fn paint(h: HWND) {
         let _ = GetClientRect(h, &mut rc);
         let s = scale_of(h);
         if let Some(c) = Canvas::new(rc.right, rc.bottom, s) {
-            BAR.with(|b| draw(&c, &b.borrow(), rc.right as f32 / s, s));
-            c.blit(dc);
+            let w = rc.right as f32 / s;
+            BAR.with(|b| draw(&c, &b.borrow(), w, s));
+            c.blit_items(dc, 0.0, || {
+                let one = |id, r: Rect, name| Item::new(id, Role::Button, [r.left, r.top, r.right, r.bottom]).named(name);
+                let types = BAR.with(|b| b.borrow().has_types());
+                let mut all: Vec<Item> = types.then(|| one(B_TYPE, type_rect(w), "File type")).into_iter().collect();
+                all.extend(buttons(w).map(|(id, r)| one(id, r, "")));
+                all
+            });
         }
         let _ = EndPaint(h, &ps);
     }

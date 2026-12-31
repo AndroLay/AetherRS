@@ -495,7 +495,33 @@ impl DlgState {
             c.text(pri_lbl, &f_btn, pri_r, text);
         }
 
-        c.blit(hdc);
+        c.blit_items(hdc, 0.0, || self.places());
+    }
+
+    /// What can be used now, for screen readers and the Tab key.
+    fn places(&self) -> Vec<Item> {
+        let at = |r: Rect| [r.left, r.top, r.right, r.bottom];
+        let mut all = vec![Item::new(1, Role::Button, at(self.close_rect())).named("Close")];
+        if !self.filter.is_empty() {
+            all.push(Item::new(6, Role::Button, at(self.clear_search_rect())).named("Clear search"));
+        }
+        let lr = self.list_rect();
+        let mut y = lr.top + self.list_start_offset() - self.scroll;
+        for (i, r) in self.rows.iter().enumerate() {
+            let h = Self::row_height(r);
+            let shown = y + h * 0.5 > lr.top && y + h * 0.5 < lr.bottom;
+            if shown && (r.app_idx.is_some() || r.action != 0) {
+                let chosen = r.app_idx.is_some() && r.app_idx == self.selected;
+                let role = if r.app_idx.is_some() { Role::Choice(chosen) } else { Role::Button };
+                let place = [12.0, y.max(lr.top), self.w_dip - 16.0, (y + h).min(lr.bottom)];
+                all.push(Item { focused: chosen, ..Item::new(100 + i as i32, role, place) });
+            }
+            y += h;
+        }
+        let (secondary, primary) = self.footer_rects();
+        all.push(Item::new(3, Role::Button, at(secondary)));
+        all.push(Item::new(4, Role::Button, at(primary)));
+        all
     }
 }
 
@@ -1149,4 +1175,3 @@ fn default_app_name(ext: &str) -> Option<String> {
     }
     None
 }
-

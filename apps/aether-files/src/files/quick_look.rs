@@ -260,7 +260,7 @@ unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             }
                             cv.text(&msg, &f_sub, Rect { left: box_r.left + 14.0, top: box_r.top + 18.0, right: box_r.right - 14.0, bottom: box_r.bottom - 14.0 }, sub);
                         }
-                        cv.blit(hdc);
+                        cv.blit_with::<u8>(hdc, &[]);
                     }
                 }
             });

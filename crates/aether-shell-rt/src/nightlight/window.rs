@@ -1,5 +1,6 @@
 //! Night Light's own settings window: the switch, the strength, the hours, and the pause for design programs.
 
+use aether_core::uia::{Item, Role};
 use std::cell::RefCell;
 
 use windows::core::PCWSTR;
@@ -226,7 +227,30 @@ impl DlgState {
         c.fill(dr, 7.0, if self.hover == 10 { c_rgba((acc.r * 225.0) as u8, (acc.g * 225.0) as u8, (acc.b * 225.0) as u8, 1.0) } else { acc });
         c.text("Done", &f_btn, dr, c_rgba(255, 255, 255, 1.0));
 
-        c.blit(hdc);
+        c.blit_items(hdc, 0.0, || self.places(&cfg));
+    }
+
+    /// What can be used now, for screen readers and the keyboard.
+    fn places(&self, cfg: &Config) -> Vec<Item> {
+        let one = |id, role, r: Rect, name: &str| Item::new(id, role, [r.left, r.top, r.right, r.bottom]).called(name);
+        let mut all = vec![
+            one(1, Role::Button, self.close_rc(), "Close"),
+            one(2, Role::Switch(cfg.enabled), self.toggle_rc(), "Turn on now"),
+            one(3, Role::Slider(f64::from(cfg.strength), 0.0, 100.0), self.slider_rc(), "Strength"),
+            one(4, Role::Switch(cfg.schedule), self.sched_rc(), "Schedule night light"),
+            one(11, Role::Switch(cfg.pause_design), self.design_rc(cfg.schedule), "Pause for design & print apps"),
+            one(9, Role::Button, self.reset_rc(), "Reset"),
+            one(10, Role::Button, self.done_rc(), "Done"),
+        ];
+        if cfg.schedule {
+            all.extend([
+                one(5, Role::Button, self.start_minus_rc(), "Turn on an hour earlier"),
+                one(6, Role::Button, self.start_plus_rc(), "Turn on an hour later"),
+                one(7, Role::Button, self.end_minus_rc(), "Turn off an hour earlier"),
+                one(8, Role::Button, self.end_plus_rc(), "Turn off an hour later"),
+            ]);
+        }
+        all
     }
 }
 

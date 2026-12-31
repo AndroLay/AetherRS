@@ -51,17 +51,23 @@ pub struct Item {
     pub at: Area,
     /// Said when nothing is written on it (a picture as a button).
     pub name: String,
+    /// The name stays, whatever is written on it.
+    pub fixed: bool,
     pub focused: bool,
     pub enabled: bool,
 }
 
 impl Item {
     pub fn new(id: i32, role: Role, at: Area) -> Self {
-        Self { id, role, at, name: String::new(), focused: false, enabled: true }
+        Self { id, role, at, name: String::new(), fixed: false, focused: false, enabled: true }
     }
     pub fn named(mut self, name: &str) -> Self {
         self.name = crate::lang::tr(name).into_owned();
         self
+    }
+    /// The same, for something whose writing says little ("+", "\u{00D7}").
+    pub fn called(self, name: &str) -> Self {
+        Self { fixed: true, ..self.named(name) }
     }
 }
 
@@ -122,7 +128,7 @@ pub fn read(mut items: Vec<Item>, written: &[(String, Area)], split: f32) -> Vec
                 parts.push(t);
             }
         }
-        if !parts.is_empty() {
+        if !parts.is_empty() && !i.fixed {
             i.name = parts.join(", ");
         }
     }
@@ -207,7 +213,9 @@ impl Voice {
         // Where the keyboard is cannot wait: nobody draws again for it.
         let focus = |v: &[Item]| v.iter().find(|i| i.focused).map(|i| i.id);
         let moved = focus(&items) != focus(&self.shared.state().items);
-        if !moved && now_ms.saturating_sub(prev_ms) < 250 {
+        // Nor can the first picture of a window: nothing may ever change on it.
+        let first = self.shared.state().items.is_empty();
+        if !moved && !first && now_ms.saturating_sub(prev_ms) < 250 {
             return;
         }
         LAST_UIA_MS.store(now_ms, Ordering::Relaxed);

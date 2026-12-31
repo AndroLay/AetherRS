@@ -1,5 +1,6 @@
 //! The toolbar of the capture overlay: its place, its buttons, and drawing it.
 
+use aether_core::uia::{Item, Role};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use aether_core::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
 use aether_shell_rt::prelude::*;
@@ -70,6 +71,27 @@ pub(super) fn tb_hit(s: &Shot, p: (i32, i32)) -> i32 {
 
 pub(super) fn c_rgba(r: u8, g: u8, b: u8, a: f32) -> CColor {
     CColor { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
+}
+
+/// What a screen reader hears of the toolbar. The picture is put together off-screen, so `Canvas` can't tell it.
+pub(super) fn tell(s: &Shot, h: HWND) {
+    aether_core::uia::present(h, false, 0.0, s.scale, || {
+        let (l, t) = (s.tb.left as f32 / s.scale, s.tb.top as f32 / s.scale);
+        let one = |(id, x): (i32, f32)| {
+            let (name, chosen) = match id {
+                B_RECT => ("Rectangle", mode() == Mode::Rect),
+                B_WINDOW => ("Window", mode() == Mode::Window),
+                B_FULL => ("Full screen", mode() == Mode::Full),
+                B_FREE => ("Freeform", mode() == Mode::Free && !s.record),
+                B_RECORD => ("Record a video", s.record),
+                _ => ("Close", false),
+            };
+            let role = if id == B_CLOSE { Role::Button } else { Role::Choice(chosen) };
+            let at = [l + x, t + 6.0, l + x + 40.0, t + TB_H - 6.0];
+            Item { enabled: id != B_FREE || !s.record, ..Item::new(id + 1, role, at).called(name) }
+        };
+        tb_buttons().into_iter().map(one).collect()
+    });
 }
 
 /// Draw the toolbar (and the hover label) into `dc`, whose logical origin is the client origin.

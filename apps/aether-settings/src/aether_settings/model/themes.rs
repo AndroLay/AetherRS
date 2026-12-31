@@ -4,6 +4,7 @@
 //! safe: a line counts only when it names a setting from `LOOK` with a value that setting really has. Everything else is
 //! ignored, so a theme can never start a program, name a file, or change how Windows works.
 
+use aether_core::uia::Role;
 use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -667,7 +668,7 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
         return Some(chosen);
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum Hit {
         Close,
         Check(usize),
@@ -923,7 +924,9 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
             }
 
             st.hits = hits;
-            c.blit(dc);
+            c.blit_told(dc, &st.hits, |hit| {
+                Some(if let Hit::Check(i) = hit { Role::Switch(st.checks[*i]) } else { Role::Button })
+            });
         });
         let _ = unsafe { EndPaint(h, &ps) };
     }

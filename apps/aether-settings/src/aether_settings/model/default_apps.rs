@@ -5,6 +5,7 @@
 //! so that the displayed file icon and the application that actually opens the file NEVER contradict each other.
 //! Never bypasses Windows UserChoice/UCPD protection.
 
+use aether_core::uia::{Item, Role, id_of};
 use std::path::Path;
 
 use windows::Win32::UI::Shell::{
@@ -383,7 +384,7 @@ pub fn show_default_app_picker(
         }
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum Hit {
         Row(usize),
         Browse,
@@ -679,7 +680,14 @@ pub fn show_default_app_picker(
             }
 
             st.hits = hits;
-            c.blit(dc);
+            c.blit_items(dc, 0.0, || {
+                let one = |(r, hit): &(CR, Hit)| {
+                    let chosen = *hit == Hit::Row(st.selected);
+                    let role = if matches!(hit, Hit::Row(_)) { Role::Choice(chosen) } else { Role::Button };
+                    Item { focused: chosen, ..Item::new(id_of(hit), role, [r.left, r.top, r.right, r.bottom]) }
+                };
+                st.hits.iter().map(one).collect()
+            });
         });
 
         let _ = unsafe { EndPaint(h, &ps) };
@@ -1202,7 +1210,7 @@ pub fn show_default_browser_picker(
         }
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum Hit {
         Row(usize),
         WinSettings,
@@ -1383,7 +1391,14 @@ pub fn show_default_browser_picker(
             if can_ok { hits.push((ok_r, Hit::Confirm)); }
 
             st.hits = hits;
-            c.blit(dc);
+            c.blit_items(dc, 0.0, || {
+                let one = |(r, hit): &(CR, Hit)| {
+                    let chosen = *hit == Hit::Row(st.selected);
+                    let role = if matches!(hit, Hit::Row(_)) { Role::Choice(chosen) } else { Role::Button };
+                    Item { focused: chosen, ..Item::new(id_of(hit), role, [r.left, r.top, r.right, r.bottom]) }
+                };
+                st.hits.iter().map(one).collect()
+            });
         });
         let _ = unsafe { EndPaint(h, &ps) };
     }

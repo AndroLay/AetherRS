@@ -5,6 +5,7 @@
 //! they never show up in the video. Frames are grabbed on a worker thread at 30 fps (with the mouse
 //! pointer drawn in) and encoded by Media Foundation, with system sound and/or the microphone. Files go to Videos\Screen Recordings, like Windows.
 
+use aether_core::uia::{Item, Role};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -494,7 +495,24 @@ fn paint(h: HWND) {
                 }
                 Phase::Saving => c.text("Saving\u{2026}", &f_text, CRect { left: 0.0, top: 0.0, right: BAR_W, bottom: BAR_H }, ink),
             }
-            c.blit(hdc);
+            c.blit_items(hdc, 0.0, || {
+                let ready = matches!(phase, Phase::Ready);
+                let busy = matches!(phase, Phase::Recording);
+                let mut all = vec![
+                    (BTN_MAIN, Role::Button, if busy { "Stop recording" } else { "Start recording" }, ready || busy),
+                    (BTN_SOUND, Role::Switch(sound), "Record the sound of the PC", ready),
+                    (BTN_MIC, Role::Switch(mic), "Record the microphone", ready),
+                    (BTN_SIDE, Role::Button, if busy { "Discard the recording" } else { "Cancel" }, true),
+                ];
+                if matches!(phase, Phase::Saving) {
+                    all.clear();
+                }
+                let one = |(id, role, name, enabled): (i32, Role, &str, bool)| {
+                    let r = btn_rect(id);
+                    Item { enabled, ..Item::new(id, role, [r.left, r.top, r.right, r.bottom]).called(name) }
+                };
+                all.into_iter().map(one).collect()
+            });
         }
     }
     let _ = unsafe { EndPaint(h, &ps) };

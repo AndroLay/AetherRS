@@ -1,5 +1,6 @@
 //! The menu of our own drawing, with a row of buttons and one level below.
 
+use aether_core::uia::{Item, Role};
 use std::cell::RefCell;
 use std::ffi::c_void;
 
@@ -343,7 +344,22 @@ impl ModMenuState {
             }
             y += 34.0;
         }
-        c.blit(hdc);
+        c.blit_items(hdc, 0.0, || self.places());
+    }
+
+    /// The icons in the top row and the lines below them, for screen readers and the Tab key.
+    fn places(&self) -> Vec<Item> {
+        let n = self.quick.len() as f32;
+        let bw = (self.w_dip - 14.0 - 3.0 * (n - 1.0)) / n.max(1.0);
+        let quick = self.quick.iter().enumerate().map(|(i, q)| {
+            let x0 = 7.0 + i as f32 * (bw + 3.0);
+            (1 + i as i32, [x0, 6.0, x0 + bw, 48.0], q.label, self.hov_q == i as i32)
+        });
+        let rows = self.rows.iter().enumerate().filter(|(_, r)| !r.sep).map(|(i, r)| {
+            let y = self.row_top_dip(i);
+            (100 + i as i32, [5.0, y + 1.0, self.w_dip - 5.0, y + 33.0], r.label, self.hov_r == i as i32)
+        });
+        quick.chain(rows).map(|(id, at, name, focused)| Item { focused, ..Item::new(id, Role::Button, at).named(name) }).collect()
     }
 
     pub(crate) fn row_top_dip(&self, idx: usize) -> f32 {
@@ -436,7 +452,18 @@ impl ModMenuState {
             c.text(&it.label, &f_txt, Rect { left: 40.0, top: rr.top, right: self.sub_w_dip - 12.0, bottom: rr.bottom }, text);
             y += 34.0;
         }
-        c.blit(hdc);
+        c.blit_items(hdc, 0.0, || {
+            let mut y = 6.0;
+            let mut all = Vec::new();
+            for (i, it) in self.sub_items.iter().enumerate() {
+                if !it.sep {
+                    let at = [5.0, y + 1.0, self.sub_w_dip - 5.0, y + 33.0];
+                    all.push(Item { focused: self.sub_hov == i as i32, ..Item::new(1 + i as i32, Role::Button, at) });
+                }
+                y += if it.sep { 9.0 } else { 34.0 };
+            }
+            all
+        });
     }
 
     pub(crate) fn close_sub(&mut self) {

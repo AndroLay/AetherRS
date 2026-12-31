@@ -1,5 +1,6 @@
 //! The window that makes, renames, colors, and deletes tags.
 
+use aether_core::uia::Role;
 use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -22,7 +23,7 @@ use crate::wide::{pcw, to_wide_z};
 
 const TM_CLASS: &str = "AetherRSTagManager";
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum TmHit {
     NewTag,
     ToggleHighlights,
@@ -386,7 +387,9 @@ unsafe extern "system" fn tm_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         }
                         cv.set_clip(None);
                         st.hits = hits;
-                        cv.blit(hdc);
+                        cv.blit_told(hdc, &st.hits, |t| {
+                            Some(if matches!(t, TmHit::ToggleHighlights) { Role::Switch(hl_on) } else { Role::Button })
+                        });
                     }
                 }
             });

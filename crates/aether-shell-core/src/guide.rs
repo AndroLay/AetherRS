@@ -2,6 +2,7 @@
 //! is the only place with these texts: F1 shows them in the app, Settings > Guide lists them, and `docs/GUIDE.md` is
 //! written from them with `aether guide`. Nothing is loaded before somebody asks.
 
+use aether_core::uia::{Item, Role};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 
@@ -556,7 +557,19 @@ fn tour_paint(h: HWND) {
                 c.text(&more_lbl, &f_sm, CR { left: more_r.left + 10.0, top: more_r.top, right: more_r.right, bottom: more_r.bottom }, ink(0.84));
                 hits.push((more_r, 4));
             }
-            c.blit(hdc);
+            c.blit_items(hdc, 0.0, || {
+                let one = |(r, id): &(CR, i32)| {
+                    let at = [r.left, r.top, r.right, r.bottom];
+                    match *id {
+                        1 => Item::new(1, Role::Button, at).called("Back"),
+                        2 => Item::new(2, Role::Button, at).called(if idx + 1 < total { "Next" } else { "Got it" }),
+                        3 => Item::new(3, Role::Button, at).called("Close"),
+                        d if d >= 100 => Item { name: format!("{}/{total}", d - 99), ..Item::new(d, Role::Choice(d as usize == 100 + idx), at) },
+                        id => Item::new(id, Role::Button, at),
+                    }
+                };
+                hits.iter().map(one).collect()
+            });
         });
         TOUR.with(|t| {
             if let Some(st) = t.borrow_mut().as_mut() {

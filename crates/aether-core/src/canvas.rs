@@ -341,6 +341,7 @@ impl Canvas {
 
     /// Clear the entire canvas to fully transparent (`0x00000000`) so DWM Mica shows through.
     pub fn clear_transparent(&self) {
+        crate::uia::begin();
         // SAFETY: bits points to the DIB's w*h pixels.
         let px = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) };
         px.fill(0);
@@ -372,6 +373,7 @@ impl Canvas {
     }
 
     pub fn clear(&self, c: Color) {
+        crate::uia::begin();
         let v = (0xFFu32 << 24) | (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b);
         // SAFETY: bits points to the DIB's w*h pixels.
         let px = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) };

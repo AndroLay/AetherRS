@@ -3,6 +3,7 @@
 //! centered Win11 Mica "Open with" picker with live search, smooth draggable scrolling,
 //! and "Always" / "Just once" actions.
 
+use aether_core::uia::{Item, Role};
 use aether_core::few::SortFew;
 use std::cell::RefCell;
 use std::ffi::c_void;
