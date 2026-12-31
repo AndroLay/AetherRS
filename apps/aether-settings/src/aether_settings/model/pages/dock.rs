@@ -2,8 +2,42 @@
 
 use crate::aether_settings::model::kinds::{act, Act, item, Kind, Look, Page, t};
 
+/// The screens there are now, to choose the one with the taskbar. Only the first line when there is nothing to choose.
+fn screens() -> &'static [(&'static str, &'static str)] {
+    use aether_core::screens;
+    type Opts = Vec<(&'static str, &'static str)>;
+    static LAST: std::sync::Mutex<(Vec<(i32, String)>, &'static [(&'static str, &'static str)])> = std::sync::Mutex::new((Vec::new(), &[]));
+    screens::forget();
+    let all = screens::all();
+    let now: i32 = aether_core::ini::IniStore::new().get("shell", "monitor").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    let chosen = screens::find(&all, now);
+    let size = |s: &screens::Screen| (s.monitor.right - s.monitor.left, s.monitor.bottom - s.monitor.top);
+    let mut names: Vec<(i32, String)> = all.iter().enumerate().map(|(n, s)| {
+        let (w, h) = size(s);
+        // An older setting names the screen by its place: it stays as it is until something else is chosen.
+        let value = if chosen == Some(*s) { now } else { screens::note(&all, n) };
+        (value, crate::lang::tr(&format!("Screen {} · {w} × {h}", n + 1)).into_owned())
+    }).collect();
+    match now {
+        // Not offered: the taskbar only moves there when something else changes too.
+        -1 => names.push((now, crate::lang::tr("Screen with the pointer").into_owned())),
+        1.. if chosen.is_none() => names.push((now, crate::lang::tr("A screen that isn't connected").into_owned())),
+        0 if all.len() == 1 => names.clear(),
+        _ => {}
+    }
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.0 != names || last.1.is_empty() {
+        let mut opts: Opts = vec![("0", "Main screen")];
+        // Kept for good, and only when something about the screens has changed.
+        opts.extend(names.iter().map(|(v, name)| (&*v.to_string().leak(), &*name.clone().leak())));
+        *last = (names, opts.leak());
+    }
+    last.1
+}
+
 pub(crate) fn page_dock() -> Page {
-    Page {
+    let screens = screens();
+    let mut page = Page {
         id: "dock",
         icon: '\u{E90E}',
         tint: (14, 165, 183),
@@ -176,6 +210,8 @@ pub(crate) fn page_dock() -> Page {
             })
             .i('\u{E8B1}')
             .g("Switching windows"),
+            item("shell", "monitor", "Screen of the taskbar", "It is known again after it was unplugged. Until then the main screen takes over", Kind::Choice { def: "0", opts: screens })
+                .i('\u{E7F4}'),
             t("shell", "allscreens", "On every screen", "The same taskbar on all connected screens", false).i('\u{E7F9}'),
             item("shell", "tb_midclick", "Middle-click on taskbar apps", "Choose what happens when you middle-click an app icon on the taskbar", Kind::Choice {
                 def: "new",
@@ -231,5 +267,9 @@ pub(crate) fn page_dock() -> Page {
             .g("Clock & date"),
             act(Act::OpenPage("time"), "Date & time", "Time zone, 12 or 24 hours, and setting the clock").i('\u{E823}').g("Clock & date"),
         ],
+    };
+    if screens.len() == 1 {
+        page.items.retain(|i| i.key != "monitor");
     }
+    page
 }

@@ -45,7 +45,7 @@ pub fn rule_toggle(exe: &str, h: HWND) -> bool {
         let w = all[at].work;
         let place = if max { Place::Max } else { Place::Part(part_of([r.left, r.top, r.right, r.bottom], [w.left, w.top, w.right, w.bottom])) };
         // With one screen only, a second one added later should not matter.
-        v.push(Rule { exe, place, screen: if all.len() > 1 { at as u32 + 1 } else { 0 }, on_top: top });
+        v.push(Rule { exe, place, screen: if all.len() > 1 { aether_core::screens::note(&all, at) as u32 } else { 0 }, on_top: top });
     }
     rules_save(&v);
     *RULES.borrow_mut() = v;
@@ -107,7 +107,7 @@ unsafe extern "system" fn rules_tick(_h: HWND, _m: u32, _id: usize, _t: u32) {
 fn apply(h: HWND, r: &Rule) {
     let all = crate::shell::monitors::enumerate_monitors();
     let mon = if r.screen > 0 {
-        all.get(r.screen as usize - 1).copied()
+        aether_core::screens::find(&all, r.screen as i32)
     } else {
         // SAFETY: plain query.
         let hm = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };

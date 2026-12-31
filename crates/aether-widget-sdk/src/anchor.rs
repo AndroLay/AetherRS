@@ -26,8 +26,8 @@ pub struct Anchor {
     /// In DIP, away from the edge; from the middle to the right and down.
     pub dx: f32,
     pub dy: f32,
-    /// 0 = the screen with the desktop's taskbar, otherwise the number of the screen.
-    pub screen: u8,
+    /// 0 = the screen with the desktop's taskbar, otherwise the number of the screen (`aether_core::screens::note`).
+    pub screen: i32,
 }
 
 impl Hold {
@@ -74,7 +74,7 @@ const FARTHEST: f32 = 20_000.0;
 
 impl Anchor {
     /// The one that puts a widget exactly where it is now.
-    pub fn of(r: Rect, area: Rect, dpi: i32, screen: u8) -> Self {
+    pub fn of(r: Rect, area: Rect, dpi: i32, screen: i32) -> Self {
         let x = Hold::of(r.left, r.right, area.left, area.right);
         let y = Hold::of(r.top, r.bottom, area.top, area.bottom);
         Self {
@@ -154,6 +154,7 @@ mod tests {
     #[test]
     fn only_a_whole_line_is_read() {
         assert_eq!(Anchor::parse("right bottom 24 40.5 2").map(|a| (a.x, a.dy, a.screen)), Some((Hold::End, 40.5, 2)));
+        assert_eq!(Anchor::parse("left top 1 1 2147418112").map(|a| a.screen), Some(2_147_418_112));
         for bad in ["", "right", "right bottom", "right bottom 24", "bottom right 1 1", "left top nan 0", "left top 1e9 0"] {
             assert!(Anchor::parse(bad).is_none(), "{bad}");
         }

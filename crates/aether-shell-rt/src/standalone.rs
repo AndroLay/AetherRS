@@ -158,6 +158,9 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DISPLAYCHANGE => {
+            if m == WM_DISPLAYCHANGE {
+                aether_core::screens::forget();
+            }
             load_theme();
             clock_update();
             super::notch::notch_invalidate();
@@ -544,6 +547,9 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DISPLAYCHANGE => {
+            if m == WM_DISPLAYCHANGE {
+                aether_core::screens::forget();
+            }
             load_theme();
             standalone_arrange();
             LRESULT(0)

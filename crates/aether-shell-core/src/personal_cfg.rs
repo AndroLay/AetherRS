@@ -188,6 +188,7 @@ pub enum Place {
 pub struct Rule {
     pub exe: String,
     pub place: Place,
+    /// 0 = wherever the window opens, otherwise the number of a screen (`aether_core::screens::note`).
     pub screen: u32,
     pub on_top: bool,
 }

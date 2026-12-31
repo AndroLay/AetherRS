@@ -5,6 +5,7 @@ use aether_core::few::SortFew;
 use aether_widget_sdk::{Anchor, NO_POS, Rect as SdkRect, WidgetBoard, WidgetPlacement};
 use crate::bar::{MAX_WIDGET_SLOTS, PILLS, P_MEDIA, Pill, pills_ensure};
 use crate::ids::{T_SYSW, T_WGAREA};
+use aether_core::screens;
 use crate::monitors::{enumerate_monitors, target_monitor};
 use crate::prefs::{WIDGETS, ini_int};
 use crate::prelude::*;
@@ -139,8 +140,8 @@ fn sdk_rect(r: RECT) -> SdkRect {
 
 /// The part without a taskbar of the screen an anchor names. A screen that is not there now is the one with the taskbar;
 /// the anchor keeps its number, so the widget goes back when the screen is plugged in again.
-fn screen_area(screen: u8) -> SdkRect {
-    let named = screen.checked_sub(1).and_then(|n| enumerate_monitors().get(n as usize).copied());
+fn screen_area(screen: i32) -> SdkRect {
+    let named = if screen == 0 { None } else { screens::find(&enumerate_monitors(), screen) };
     sdk_rect(named.unwrap_or_else(target_monitor).work)
 }
 
@@ -154,7 +155,8 @@ pub(super) fn wg_pin(id: &str) {
     let screen = if ini_int("shell", "monitor", 0) != -1 && screen_area(0) == area {
         0
     } else {
-        enumerate_monitors().iter().position(|m| sdk_rect(m.work) == area).map_or(0, |n| n as u8 + 1)
+        let all = enumerate_monitors();
+        all.iter().position(|m| sdk_rect(m.work) == area).map_or(0, |n| screens::note(&all, n))
     };
     let at = Anchor::of(SdkRect::new(p.x, p.y, p.x + p.w, p.y + p.ht), area, DPI.get() as i32, screen);
     WG.board.borrow_mut().ensure(id, true).keep(p.x, p.y, at);

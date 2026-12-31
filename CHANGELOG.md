@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Screen of the taskbar**: with more than one screen, choose which one has the taskbar and the notch under *Settings > Taskbar, dock & top bar*. AetherRS knows the screen again after it was unplugged, also when the order has changed. Widgets and windows that *always open like this* remember their screen in the same way.
 - **Without a mouse**: in Clock, Calculator, Camera, Sound Recorder, Volume Mixer, Disk Cleanup, Daily Tools, Fast Search, Snipping Tool, Task Manager, the copy window, System Tools and Edit Desktop, `Tab` goes from button to button, `Enter` or the space bar uses it, and the arrow keys move a slider. Photos and Media do it as well. In Notepad `Tab` stays part of the text: `F6` goes to the buttons.
 - **Without a mouse in the taskbar's windows**: `Tab` and `Enter` reach every tile, slider and button of Quick Settings, Start, the calendar, the clipboard and the hidden icons. The menu of the desktop has its quick actions and sub menus on the arrow keys, `Win+Z` chooses a place for the window with the arrows, and a screenshot can be cut out with the arrows and `Enter`. `Esc` closes the Volume Mixer.
 - **File Explorer without a mouse**: `F6` goes from the files to the places at the left, the bar, and the Details pane, and back. There `Tab` or the arrow keys choose a button, `Enter` presses it, and `Esc` returns to the files. Screen readers hear the names of tabs, buttons, folders and search results. After `Alt+Tab` the keyboard is where it was.
