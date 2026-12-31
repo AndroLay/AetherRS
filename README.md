@@ -277,7 +277,7 @@ AetherRS is modular — pick the full suite or only the tools you want in the in
 | **Desktop & Shell** | `aethershell.exe`, `aetherboot.exe`, `aetherwall.exe` | Floating Dock / Classic Bar, Dock Magnification, Live Acrylic Glass, Start Menu, Notch / Island, Quick Settings, Desktop Studio v2, Workspaces, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), Live Wallpaper (scenes & video with auto game-pause), crash watchdog. |
 | **Core Productivity** | `aetherfiles.exe`, `aethernotepad.exe`, `aethersearch.exe`, `aethercopy.exe` | Tabbed File Explorer + tags + checksums + lock inspector + fast ZIP/ZST/XZ; Multi-tab Markdown Notepad; Instant PC Search; Smart Copy/Move conflict dialog. |
 | **Media & Creation** | `aetherphotos.exe`, `aethermedia.exe`, `aethersnip.exe`, `aethercam.exe`, `aetherrec.exe` | Photos Gallery + Windows 11-style Image Editor; Media Player Visual Library; Snipping Tool with OCR & screen recording; Camera; Sound Recorder. |
-| **System & Optimization** | `aethersettings.exe`, `aethertaskmgr.exe`, `aethercleanup.exe`, `aethergov.exe`, `aethervol.exe`, `aetheradmin.exe` | Unified Settings; Task Manager; Disk Cleanup & duplicate finder; Adaptive Resource Governor (EcoQoS + memory/GPU priority); Per-App Volume Mixer; System Tools (undoable Registry Editor, Services, Sleep/Wake diagnostics). |
+| **System & Optimization** | `aethersettings.exe`, `aethertaskmgr.exe`, `aethercleanup.exe`, `aethergov.exe`, `aethervol.exe` | Unified Settings; Task Manager; Disk Cleanup & duplicate finder; Adaptive Resource Governor (EcoQoS + memory/GPU priority); Per-App Volume Mixer; sleep and wake diagnostics (`aether wake`). |
 | **Everyday & Personalization** | `aetherstore.exe`, `aethercalc.exe`, `aetherclock.exe`, `aethercalendar.exe`, `aethertools.exe`, `aether.exe`, `aether-island-ctl.exe` | AetherRS Store (Preview); Calculator (Standard, Scientific, Programmer, Graphing, Unit/Currency); Clock (Focus, Timers, Alarms, Stopwatch, World Clock); Aether Calendar (events, tasks, and reminders on this PC, without an account); Daily Tools (PDF merge/split, Scan/OCR, Backup, QR); CLI & AI/MCP bridge (`aether`); Scriptable Notch CLI. |
 
 ---
@@ -378,7 +378,7 @@ cargo build --locked -p aether-files --bins --release                           
 | `Win+A` / `Win+N` | Quick Settings / Notification Center & Calendar |
 | `Win+V` / `Win+Shift+V` | Clipboard History / Paste as Plain Text |
 | `Win+.` | Emoji Picker |
-| `Win+D` / `Win+X` | Show Desktop / System Tools Menu |
+| `Win+D` / `Win+X` | Show Desktop / quick links menu |
 | `Win+R` | Run Dialog (with history & Tab completion) |
 | `Win+Arrow` / `Win+Alt+T` | Snap Window / Auto-Tile Workspace |
 | `Win+Shift+S` / `Win+Alt+N` | Snipping Tool / Toggle Notch |

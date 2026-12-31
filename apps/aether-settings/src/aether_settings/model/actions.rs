@@ -357,10 +357,6 @@ pub fn run_action(a: Act) -> String {
                 "Could not copy Ethernet properties".into()
             }
         }
-        Act::OpenEnvVars => match crate::admin::control::open_environment() {
-            Ok(()) => "Opened Windows Environment Variables".into(),
-            Err(e) => e.into(),
-        },
         Act::Parity(key) => {
             use crate::aether_settings::model::win_parity as wp;
             if let Some(cap) = key.strip_prefix("cap:") {
@@ -541,16 +537,8 @@ pub fn run_action(a: Act) -> String {
             Err(e) => e,
         },
         Act::OpenDevicesDrivers => {
-            let exe = dir.join("aetheradmin.exe");
-            if exe.is_file() {
-                if !aether_core::proc::run(None, &exe, &["--page=devices"]) {
-                    return could_not_open("aetheradmin.exe");
-                }
-                "Opened Devices & drivers".into()
-            } else {
-                open("devmgmt.msc");
-                "Opened Device Manager".into()
-            }
+            open("devmgmt.msc");
+            "Opened Device Manager".into()
         }
         Act::AddMiniPaper(preset_id) => {
             let Some(preset) = aether_shell_core::devices::printers::MINI_PAPER_PRESETS.iter().find(|p| p.id == preset_id) else {

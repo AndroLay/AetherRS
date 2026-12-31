@@ -1,4 +1,4 @@
-//! Headless `--agent-rpc` handlers served by `aethersettings.exe` and `aetheradmin.exe`.
+//! Headless `--agent-rpc` handlers served by `aethersettings.exe`.
 
 use aether_shell_core::links::agent_json::Json;
 
@@ -165,15 +165,16 @@ pub fn handle_settings(op: &str, q: &Json) -> Outcome {
             ]))
         }
         "guide.markdown" => Ok(aether_shell_core::guide::markdown().into()),
+        _ if op.starts_with("tools.") => windows_tools(op, q),
         _ => Err(format!("unknown settings RPC op '{op}'")),
     }
 }
 
-/// Served by `aetheradmin.exe`.
-pub fn handle_admin(op: &str, q: &Json) -> Outcome {
+/// What Windows knows about this PC, read only.
+fn windows_tools(op: &str, q: &Json) -> Outcome {
     match op {
         "tools.drives" => {
-            let rows = crate::admin::data::list_volumes()
+            let rows = crate::aether_settings::windows_data::list_volumes()
                 .into_iter()
                 .map(|v| {
                     Json::obj([
@@ -189,7 +190,7 @@ pub fn handle_admin(op: &str, q: &Json) -> Outcome {
         }
         "tools.services" => {
             let f = text(q, "find").unwrap_or("");
-            let rows = crate::admin::data::list_services()
+            let rows = crate::aether_settings::windows_data::list_services()
                 .into_iter()
                 .filter(|s| matches_filter(f, &[&s.name, &s.display]))
                 .map(|s| {
@@ -207,7 +208,7 @@ pub fn handle_admin(op: &str, q: &Json) -> Outcome {
             if !["System", "Application"].iter().any(|l| l.eq_ignore_ascii_case(log)) {
                 return Err("The log is System or Application".to_string());
             }
-            let rows = crate::admin::data::list_events(log, 400)
+            let rows = crate::aether_settings::windows_data::list_events(log, 400)
                 .into_iter()
                 .filter(|e| !e.level.eq_ignore_ascii_case("information") && !e.level.eq_ignore_ascii_case("info"))
                 .take(limit(q, 15))
@@ -226,7 +227,7 @@ pub fn handle_admin(op: &str, q: &Json) -> Outcome {
         }
         "tools.devices" => {
             let f = text(q, "find").unwrap_or("");
-            let rows = crate::admin::data::list_devices()
+            let rows = crate::aether_settings::windows_data::list_devices()
                 .into_iter()
                 .filter(|d| matches_filter(f, &[&d.name, &d.class, &d.mfg]))
                 .map(|d| {
@@ -239,6 +240,6 @@ pub fn handle_admin(op: &str, q: &Json) -> Outcome {
                 .collect();
             Ok(Json::Arr(rows))
         }
-        _ => Err(format!("unknown admin RPC op '{op}'")),
+        _ => Err(format!("unknown tools RPC op '{op}'")),
     }
 }

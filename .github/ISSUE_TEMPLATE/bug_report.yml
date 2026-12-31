@@ -27,7 +27,7 @@ body:
         - aethernotepad (Notepad)
         - aethersnip (Snipping Tool)
         - aethercalc / aetherclock / aethercalendar (Calculator / Clock / Calendar)
-        - aethervolmixer / aetheradmin / aethercam
+        - aethervolmixer / aethercam
         - aethersetup / Installer / Uninstaller
         - Multiple / Unknown
     validations:

@@ -236,7 +236,6 @@ pub const APPS: &[(&str, &str)] = &[
     ("search", "aethersearch.exe"),
     ("cleanup", "aethercleanup.exe"),
     ("tools", "aethertools.exe"),
-    ("tools", "aetheradmin.exe"),
     ("settings", "aethersettings.exe"),
 ];
 

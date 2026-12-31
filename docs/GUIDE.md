@@ -256,28 +256,3 @@ Read and join PDF files, scan paper, keep copies of your files, and make or read
 | `Ctrl+Plus` | Larger |
 
 **If something goes wrong:** A scanner that isn't found: turn it on, connect it, and choose Look again.
-
-## System Tools
-
-Services, events, drivers, and the registry, for those who know what they are looking for.
-
-1. Devices & drivers shows what doesn't work yet and looks for a driver.
-2. Windows asks for your permission before something important is changed.
-
-**If something goes wrong:** Change nothing here you are not sure about. A restore point made before brings the PC back.
-
-## Registry Editor
-
-Changes the settings deep inside Windows. Only for those who know what a value does.
-
-1. Choose a key on the left and a value on the right.
-2. Export a key before you change it. Opening that file brings it back.
-
-| Keys | |
-|---|---|
-| `Ctrl+F` | Find |
-| `F3` | Find the next one |
-| `F2` | Rename |
-| `Ctrl+Z` | Undo |
-
-**If something goes wrong:** Undo takes your last changes back as long as the window is open.

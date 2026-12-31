@@ -67,7 +67,6 @@ You want to change something and don't know where it is? This page answers that.
 | :--- | :--- |
 | File Explorer, Open With | `apps/aether-files/src/files` |
 | Settings | `apps/aether-settings/src/aether_settings` (what is there: `model`, how it looks: `ui`) |
-| System Tools | `apps/aether-settings/src/admin` |
 | Installer | `apps/aether-settings/src/installer`, `scripts/pack-installer.ps1` |
 | Updates | `apps/aether-settings/src/updates` |
 | Notepad, Photos, Media Player, Snipping Tool | `apps/aether-studio/src` |

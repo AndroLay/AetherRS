@@ -104,7 +104,6 @@ pub enum AppMod {
     Snip,
     VolMixer,
     Copy,
-    Admin,
     Search,
     Camera,
     Recorder,
@@ -121,7 +120,6 @@ pub const ALL_APP_MODS: &[AppMod] = &[
     AppMod::Snip,
     AppMod::VolMixer,
     AppMod::Copy,
-    AppMod::Admin,
     AppMod::Search,
     AppMod::Camera,
     AppMod::Recorder,
@@ -140,7 +138,6 @@ impl AppMod {
             AppMod::Snip => "snip",
             AppMod::VolMixer => "volmixer",
             AppMod::Copy => "copy",
-            AppMod::Admin => "admin",
             AppMod::Search => "search",
             AppMod::Camera => "camera",
             AppMod::Recorder => "recorder",
@@ -159,7 +156,6 @@ impl AppMod {
             AppMod::Snip => "Snipping Tool",
             AppMod::VolMixer => "Volume Mixer",
             AppMod::Copy => "Copy Progress",
-            AppMod::Admin => "System Tools",
             AppMod::Search => "Fast File Search",
             AppMod::Camera => "Camera",
             AppMod::Recorder => "Sound Recorder",
@@ -178,7 +174,6 @@ impl AppMod {
             AppMod::Snip => "aethersnip.exe",
             AppMod::VolMixer => "aethervolmixer.exe",
             AppMod::Copy => "aethercopy.exe",
-            AppMod::Admin => "aetheradmin.exe",
             AppMod::Search => "aethersearch.exe",
             AppMod::Camera => "aethercam.exe",
             AppMod::Recorder => "aetherrecorder.exe",
@@ -413,7 +408,7 @@ pub enum Act {
     AddPrinterIp,
     /// Launch Windows' built-in Add Printer wizard (`printui.dll /il`).
     WindowsAddPrinter,
-    /// Open AetherRS System Tools directly on the Devices & drivers page.
+    /// Open the Device Manager of Windows.
     OpenDevicesDrivers,
     /// Register a zero-margin custom receipt/label/photo paper form on the default printer.
     AddMiniPaper(&'static str),
@@ -463,7 +458,6 @@ pub enum Act {
     /// Native Windows 11 Settings Parity actions (`win_parity.rs` — Accounts, Gaming, Privacy ConsentStore, Accessibility, USB, WU).
     Parity(&'static str),
     /// Open native Windows Environment Variables (`71-24` Option A).
-    OpenEnvVars,
     HotspotConfig,
     HotspotQr,
     ProxyToggleAuto,

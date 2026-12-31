@@ -1201,7 +1201,7 @@ fn run_wake_cli(args: &[String]) -> i32 {
     } else {
         say("=== Active Sleep Blockers (powercfg /requests) ===");
         if needs_admin {
-            say("(Administrator privileges required to list active power requests. Run from an elevated terminal or System Tools.)");
+            say("(Administrator privileges required to list active power requests. Run it from a terminal opened as administrator.)");
         } else {
             say(&req_out);
         }

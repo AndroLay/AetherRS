@@ -38,7 +38,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **What AetherRS uses**: processor time and memory of every program, and of each part of the desktop such as the taskbar, the notch and the widgets. *Settings > Performance > What AetherRS uses*, or `aether cost`. Nothing is counted until you ask.
 - **An arrangement for each screen**: the taskbar can have another style, edge, size and visibility on each screen it comes to, for example a dock that hides on the laptop and a full taskbar on the large screen. Off by default; *Settings > Taskbar, dock & top bar*.
 - **Screen of the taskbar**: with more than one screen, choose which one has the taskbar and the notch under *Settings > Taskbar, dock & top bar*. AetherRS knows the screen again after it was unplugged, also when the order has changed. Widgets and windows that *always open like this* remember their screen in the same way.
-- **Without a mouse**: in Clock, Calculator, Camera, Sound Recorder, Volume Mixer, Disk Cleanup, Daily Tools, Fast Search, Snipping Tool, Task Manager, the copy window, System Tools and Edit Desktop, `Tab` goes from button to button, `Enter` or the space bar uses it, and the arrow keys move a slider. Photos and Media do it as well. In Notepad `Tab` stays part of the text: `F6` goes to the buttons.
+- **Without a mouse**: in Clock, Calculator, Camera, Sound Recorder, Volume Mixer, Disk Cleanup, Daily Tools, Fast Search, Snipping Tool, Task Manager, the copy window and Edit Desktop, `Tab` goes from button to button, `Enter` or the space bar uses it, and the arrow keys move a slider. Photos and Media do it as well. In Notepad `Tab` stays part of the text: `F6` goes to the buttons.
 - **Without a mouse in the taskbar's windows**: `Tab` and `Enter` reach every tile, slider and button of Quick Settings, Start, the calendar, the clipboard and the hidden icons. The menu of the desktop has its quick actions and sub menus on the arrow keys, `Win+Z` chooses a place for the window with the arrows, and a screenshot can be cut out with the arrows and `Enter`. `Esc` closes the Volume Mixer.
 - **File Explorer without a mouse**: `F6` goes from the files to the places at the left, the bar, and the Details pane, and back. There `Tab` or the arrow keys choose a button, `Enter` presses it, and `Esc` returns to the files. Screen readers hear the names of tabs, buttons, folders and search results. After `Alt+Tab` the keyboard is where it was.
 - **The Store without a mouse**: `Tab` reaches the search, the pages, every pack and every button, `Enter` uses it, `Ctrl+F` searches, `Esc` goes back, and the arrow keys and `Page Down` scroll. A screen reader hears what everything is. The search is a real text field now: you can choose, copy, paste, and write Chinese or Japanese in it.
@@ -72,6 +72,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **System Tools is gone.** It had become a list of buttons for the tools of Windows, and Start finds those directly. Control Panel, Device Manager, and Services are those of Windows again; an update removes the old program, its shortcut, and its pin. Task Manager, Disk Cleanup, Volume Mixer, and Daily Tools stay.
 - **Less work at rest:** The notch and the maximize-button popup no longer ask for the mouse all the time while it lies still, and the System widget is drawn only when a number changes.
 - **Media Player:** A video no longer stops by itself. A click that only brings the window to the front, a click beside a button or on an empty place of the queue, and a held Space key don't pause it any more; a media key counts once even when Windows sends it twice; and moving the mouse over the time bar doesn't freeze the picture.
 - **Media Player:** After the graphics driver restarts, the video goes on where it was.
@@ -180,7 +181,6 @@ All notable changes to **AetherRS** are documented in this file.
 - *Keep Awake* ends after the chosen time.
 - Notes, calendar addresses and Start's shortcuts are no longer lost when their file is in use for a moment.
 - Start's Quick Access keeps every shortcut and shows up to 16; the taskbar has room for 96 apps with 64 windows each, and says when it or the desktop is full.
-- *System File Checker* and *DISM* in System Tools ask for permission and really run.
 - Uninstalling from Disk Cleanup no longer asks a second time after you said no, and says why an uninstaller did not start.
 - Closing, minimizing or hiding a window that runs as administrator says when Windows does not allow it.
 - Tasks and recent files in the menus of apps say when they could not be opened.

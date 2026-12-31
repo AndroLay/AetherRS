@@ -49,7 +49,7 @@ Turn it off in Settings > File Explorer > **Open folders from other apps**.
 | Camera | open; only the user takes pictures |
 | Windows | list, arrange |
 | Task Manager | top, find, end |
-| Cleanup and System Tools | scan; drives, services, events, devices |
+| Cleanup and Windows | scan; drives, services, events, devices |
 | Calendar, notes, notch | upcoming; list, add; status |
 | Settings | find, change |
 

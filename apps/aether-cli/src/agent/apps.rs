@@ -666,11 +666,11 @@ fn cleanup_scan(q: &Json) -> Outcome {
 }
 
 fn tools_drives() -> Outcome {
-    rpc::call("aetheradmin.exe", "tools.drives", &Json::Null)
+    rpc::call("aethersettings.exe", "tools.drives", &Json::Null)
 }
 
 fn tools_services(q: &Json) -> Outcome {
-    rpc::call("aetheradmin.exe", "tools.services", q)
+    rpc::call("aethersettings.exe", "tools.services", q)
 }
 
 fn tools_events(q: &Json) -> Outcome {
@@ -678,11 +678,11 @@ fn tools_events(q: &Json) -> Outcome {
     if !["System", "Application"].iter().any(|l| l.eq_ignore_ascii_case(log)) {
         return Err("The log is System or Application".to_string());
     }
-    rpc::call("aetheradmin.exe", "tools.events", q)
+    rpc::call("aethersettings.exe", "tools.events", q)
 }
 
 fn tools_devices(q: &Json) -> Outcome {
-    rpc::call("aetheradmin.exe", "tools.devices", q)
+    rpc::call("aethersettings.exe", "tools.devices", q)
 }
 
 // ---------------------------------------------------------------- calendar and notes

@@ -268,7 +268,6 @@ const PAYLOAD_EXES: &[&str] = &[
     "aethersnip.exe",
     "aethervolmixer.exe",
     "aethercopy.exe",
-    "aetheradmin.exe",
     "aethersearch.exe",
     "aethercam.exe",
     "aetherrecorder.exe",
@@ -287,9 +286,6 @@ const PAYLOAD_EXES: &[&str] = &[
     "lang\\ru.txt",
     "lang\\zh-CN.txt",
 ];
-
-/// Programs of older versions; an update takes them away.
-const RETIRED: &[&str] = &["aetherpaint.exe", "aetherpaint.exe.prev"];
 
 /// The language files lie in a folder of their own.
 fn make_parent(file: &Path) {
@@ -681,8 +677,9 @@ pub fn perform_install_progress(
         prune_deploy_backups(dst_dir, 0);
         remove_or_defer(&dst_dir.join("livewall-still.bmp"));
         on_progress(0.91, "Registering AetherRS in Windows Apps & Start Menu...");
-        for old in RETIRED {
+        for old in aether_shell_core::programs::apps::RETIRED {
             let _ = std::fs::remove_file(dst_dir.join(old));
+            let _ = std::fs::remove_file(dst_dir.join(format!("{old}.prev")));
         }
         let manifest = dst_dir.join("install-manifest.txt");
         aether_core::save::keep(&manifest, copied.join("\n"));

@@ -1,7 +1,7 @@
 //! Environment variables. Every program gets a copy of those of the program that starts it, so a desktop has to renew its
 //! own when they change: otherwise a compiler that was just installed is not found in any terminal opened from it.
 //!
-//! Also what the page in System Tools needs to know about `PATH`: which folders are missing or there twice, and which of
+//! Also what there is to know about `PATH`: which folders are missing or there twice, and which of
 //! several programs with the same name Windows takes.
 
 use std::collections::{BTreeMap, HashMap};

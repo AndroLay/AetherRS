@@ -120,7 +120,6 @@ pub(crate) fn page_apps() -> Page {
             smart(ModuleId::App(AppMod::Copy), "Copy progress", "Speed and time left when copying files").g("Tools"),
             smart(ModuleId::App(AppMod::TaskMgr), "Task Manager", "Running apps and performance").g("Tools"),
             smart(ModuleId::App(AppMod::Cleanup), "Disk Cleanup", "Free up storage space").g("Tools"),
-            smart(ModuleId::App(AppMod::Admin), "System Tools", "Services, events, registry, devices, and disks").g("Tools"),
             act(Act::LaunchTarget("aethertools.exe"), "Daily Tools", "PDF files, scanning, backup, and QR codes").i('\u{E8A5}').g("Tools"),
             act(Act::ChooseScreenshotFolder, "Save screenshots to", "Used by PrtScn and Win+Shift+S").i('\u{E722}').g("Screenshots"),
             act(Act::OpenScreenshotFolder, "Open the screenshot folder", "See your saved screenshots").i('\u{E838}').g("Screenshots"),

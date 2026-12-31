@@ -207,20 +207,6 @@ def copy(small=False):
     s.add(ln('M124 152H198M172 122L202 152L172 182',w,'#2B45E0'));
     if not small: s.add(ln('M124 204H154',12,s.warm(120,198,158,210)))
     return s
-def admin(small=False):
-    s=Icon('admin',small); n=8; pts=[]
-    d=''
-    for i in range(n):
-        for k,(r,o) in enumerate(((78,-.30),(104,-.20),(104,.20),(78,.30))):
-            a=(i+o)*2*math.pi/n-math.pi/2; d+=('M' if not d else 'L')+f'{112+r*math.cos(a):.1f} {112+r*math.sin(a):.1f}'
-    gear=pa(d+'Z',f'fill="{s.g2("#8FA6C8","#33456E",(20,10,210,215))}" stroke="{s.g2("#8FA6C8","#33456E",(20,10,210,215))}" stroke-width="14" stroke-linejoin="round"')
-    s.base(gear);
-    if not small: s.add(ci(112,112,34,'fill="#141C33" fill-opacity=".45"'))
-    p=rr(92,112,148,124,30) if not small else rr(96,108,146,132,30)
-    s.glass(p,pa(d+'Z'),('#FFFFFF',.92,'#DCE6FA',.66),(92,112,240,236),'#0C1530',body=('#FFFFFF','#A9BBDD','#33456E'))
-    if small: s.add(ln('M128 154H206',22,'#3A5AA8')+ln('M128 198H170',22,'#FF7A6B'))
-    else: s.add(ci(120,148,8,'fill="#2FBF8F"')+ln('M144 148H210',12,'#3A5080',.9)+ci(120,176,8,'fill="#2FBF8F"')+ln('M144 176H196',12,'#3A5080',.6)+ci(120,204,8,f'fill="{s.warm(112,196,128,212)}"')+ln('M144 204H204',12,'#3A5080',.6))
-    return s
 def snip(small=False):
     s=Icon('snip',small)
     s.base(rr(18,18,220,220,58,f'fill="{s.g2("#C58BFF","#4B1FC9")}"'))
@@ -242,7 +228,7 @@ def setup(small=False):
     s.base(pa('M20 152 C20 140 28 132 40 132 H70 C80 132 86 138 90 146 C96 160 110 168 128 168 C146 168 160 160 166 146 C170 138 176 132 186 132 H216 C228 132 236 140 236 152 V200 C236 220 222 234 202 234 H54 C34 234 20 220 20 200Z',f'fill="{s.g2("#6F43F2","#2A12A0",(20,130,236,236))}"'))
     s.add(rr(*((160,194,46,16,8) if not small else (140,186,68,26,13)),f'fill="{s.warm(160,194,206,210)}"')); return s
 
-ALL=dict(aetherrs=logo,aetherfiles=files,aethertaskmgr=taskmgr,aethernotepad=notepad,aethercalc=calc,aethercalendar=calendar,aetherclock=clock,aethersnip=snip,aethercam=cam,aetherrecorder=recorder,aethersearch=search,aetherphotos=photos,aethermedia=media,aethervolmixer=volmixer,aethercleanup=cleanup,aethercopy=copy,aetheradmin=admin,aethersetup=setup)
+ALL=dict(aetherrs=logo,aetherfiles=files,aethertaskmgr=taskmgr,aethernotepad=notepad,aethercalc=calc,aethercalendar=calendar,aetherclock=clock,aethersnip=snip,aethercam=cam,aetherrecorder=recorder,aethersearch=search,aetherphotos=photos,aethermedia=media,aethervolmixer=volmixer,aethercleanup=cleanup,aethercopy=copy,aethersetup=setup)
 
 # ---- output
 def kite_rs():

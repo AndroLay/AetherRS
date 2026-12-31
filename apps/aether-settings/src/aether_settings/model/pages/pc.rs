@@ -47,7 +47,7 @@ pub(crate) fn page_system() -> Page {
             t("shell", "ownsettings", "Settings open in AetherRS", "Off: buttons and shortcuts open the settings of Windows", true).i('\u{E713}').g("Windows"),
             act(Act::OpenWindowsSettings, "Windows Settings", "Everything that isn't part of AetherRS").i('\u{E713}').g("Windows"),
             pc(PcSwitch::DeveloperMode, "Developer Mode", "Install and test apps that are not from a store. Changing this needs an administrator").i('\u{E943}').g("Windows"),
-            act(Act::LaunchTarget("aetheradmin.exe"), "System Tools", "Services, events, registry, devices, and disks").i('\u{E90F}').g("Windows"),
+            act(Act::LaunchTarget("compmgmt.msc"), "Computer Management", "Devices, disks, services, events, and shared folders in one window of Windows").i('\u{E90F}').g("Windows"),
             act(Act::LaunchTarget("ms-settings:optionalfeatures"), "Optional features", "Add or remove optional Windows components").i('\u{E71D}').g("Windows"),
             act(Act::OpenPage("about"), "About this PC", "Hardware overview, device specifications, Windows edition, and system tools").i('\u{E946}').g("Windows"),
             act(Act::LaunchTarget("ms-settings:startupapps"), "Startup apps", "Choose which programs start when you sign in").i('\u{E7B5}').g("Windows"),
@@ -119,7 +119,7 @@ pub(crate) fn page_about() -> Page {
             act(Act::AboutField(25), "Windows activation status", "Checking activation status\u{2026}").i('\u{E8D7}').g("Additional information"),
             // Verified Actions
             act(Act::AboutCopy, "Copy specifications", "Copy hardware and Windows specifications to the clipboard (sensitive IDs remain masked)").i('\u{E8C8}').g("Actions"),
-            act(Act::OpenEnvVars, "Environment variables", "Open native Windows User & System Environment Variables dialog (sysdm.cpl)").i('\u{E943}').g("Actions"),
+            act(Act::LaunchTarget("rundll32.exe sysdm.cpl,EditEnvironmentVariables"), "Environment variables", "Open native Windows User & System Environment Variables dialog (sysdm.cpl)").i('\u{E943}').g("Actions"),
             act(Act::LaunchTarget("SystemPropertiesAdvanced.exe"), "Open Advanced System Settings", "Performance options, environment variables, and startup recovery").i('\u{E90F}').g("Actions"),
             act(Act::LaunchTarget("ms-settings:windowsupdate"), "Open Windows Update", "Check for Windows security and feature updates").i('\u{E895}').g("Actions"),
             act(Act::LaunchTarget("devmgmt.msc"), "Open Device Manager", "Inspect hardware devices and drivers").i('\u{E950}').g("Actions"),

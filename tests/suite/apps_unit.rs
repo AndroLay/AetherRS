@@ -1,7 +1,7 @@
-//! Unit tests for pure logic across AetherRS apps (Calculator, Disk Cleanup, System Tools, Apps registry metadata).
+//! Unit tests for pure logic across AetherRS apps (Calculator, Disk Cleanup, Apps registry metadata).
 
 use std::path::PathBuf;
-use aether_rs::admin::data::{list_devices, list_services, list_volumes};
+use aether_rs::aether_settings::windows_data::{list_devices, list_services, list_volumes};
 use aether_shell_core::programs::apps::{ALL_APPS, APPS, default_apps_uri, PHOTOS};
 use aether_rs::calc::engine::{fmt_num, fmt_with_commas, CalcEngine, ConvKind, Mode, Op, Radix};
 use aether_rs::cleanup::scan::{clean_selected, fmt_bytes, scan_categories};
@@ -94,7 +94,7 @@ fn cleanup_sandbox_scan_dry_run_and_clean() {
 }
 
 #[test]
-fn admin_live_queries_and_app_table_invariants() {
+fn live_queries_and_app_table_invariants() {
     assert!(!list_volumes().is_empty());
     assert!(!list_services().is_empty());
     assert!(!list_devices().is_empty());

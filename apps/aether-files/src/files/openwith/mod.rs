@@ -1087,7 +1087,7 @@ fn skip_helper_exe(stem_low: &str) -> bool {
             | "rundll32" | "msiexec" | "setup" | "unins000" | "uninstall" | "update"
             | "updater" | "crashhandler" | "aethershell" | "aetherboot" | "aethergov"
             | "aetherguard" | "aetherfiles" | "aethersetup" | "aethercopy" | "aethersettings"
-            | "aethertaskmgr" | "aethervolmixer" | "aetheradmin" | "aethercleanup"
+            | "aethertaskmgr" | "aethervolmixer" | "aethercleanup"
             | "aethersearch" | "aethercam" | "aetherrecorder" | "aethercalc" | "aethercalendar" | "aetherclock" | "explorer"
             | "iexplore" | "wmplayer" | "write" | "pbrush" | "cmmgr32" | "table30"
     ) || stem_low.contains("uninst")

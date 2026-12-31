@@ -97,7 +97,7 @@ flowchart BT
 | `apps/aether-shell` | Layer 2 | `aethershell`, `aetherboot`, `aetherguard` (Watchdog Safe Mode), `aethergov` |
 | `apps/aether-surfaces` | Layer 2 | Standalone `aetherisland`, `aetherwidgets`, and `aetherwall` (lossless PNG still + pause-when-covered) |
 | `apps/aether-files` | Layer 2 | `aetherfiles` (the only one with `panic = "unwind"`) |
-| `apps/aether-settings` | Layer 2 | `aethersettings`, `aetheradmin`, `aethersetup` (`AETHPKG2` installer + deploy backup rotation) |
+| `apps/aether-settings` | Layer 2 | `aethersettings`, `aethersetup` (`AETHPKG2` installer + deploy backup rotation) |
 | `apps/aether-studio` | Layer 2 | `aetherphotos`, `aethermedia`, `aethernotepad`, `aethersnip` |
 | `apps/aether-utilities` | Layer 2 | `aethertaskmgr`, `aethercleanup`, `aethertools`, `aethercalc`, `aetherclock`, `aethercalendar`, `aethercopy`, `aetherrecorder`, `aethersearch`, `aethercam`, `aethervolmixer` |
 | `apps/aether-store`, `aether-cli`, `aether-island-ctl` | Layer 2 | Declarative Store v2, headless CLI/MCP (`aether`), and Island CLI bridge |

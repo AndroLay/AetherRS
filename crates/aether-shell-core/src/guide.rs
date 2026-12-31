@@ -207,27 +207,6 @@ pub const ALL: &[Guide] = &[
         keys: &[("Left", "Page before"), ("Right", "Next page"), ("Ctrl+Plus", "Larger")],
         trouble: "A scanner that isn't found: turn it on, connect it, and choose Look again.",
     },
-    Guide {
-        id: "admin",
-        name: "System Tools",
-        icon: '\u{E912}',
-        what: "Services, events, drivers, and the registry, for those who know what they are looking for.",
-        how: &[
-            "Devices & drivers shows what doesn't work yet and looks for a driver.",
-            "Windows asks for your permission before something important is changed.",
-        ],
-        keys: &[],
-        trouble: "Change nothing here you are not sure about. A restore point made before brings the PC back.",
-    },
-    Guide {
-        id: "registry",
-        name: "Registry Editor",
-        icon: '\u{E74C}',
-        what: "Changes the settings deep inside Windows. Only for those who know what a value does.",
-        how: &["Choose a key on the left and a value on the right.", "Export a key before you change it. Opening that file brings it back."],
-        keys: &[("Ctrl+F", "Find"), ("F3", "Find the next one"), ("F2", "Rename"), ("Ctrl+Z", "Undo")],
-        trouble: "Undo takes your last changes back as long as the window is open.",
-    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Guide> {

@@ -35,7 +35,6 @@ $catalog = [ordered]@{
     "calendar"   = @{ Name = "Aether-Calendar";     Pkg = "aether-utilities"; Bins = @("aethercalendar"); Desc = "Events, tasks, and reminders on this PC, without an account" }
     "snip"       = @{ Name = "AetherRS-Snip";       Pkg = "aether-studio";    Bins = @("aethersnip"); Desc = "Screenshot & annotation editor" }
     "volmixer"   = @{ Name = "AetherRS-VolMixer";   Pkg = "aether-utilities"; Bins = @("aethervolmixer"); Desc = "Per-app Volume Mixer" }
-    "admin"      = @{ Name = "AetherRS-Admin";      Pkg = "aether-settings";  Bins = @("aetheradmin"); Desc = "System & MMC tools (Services, Events, Registry, Devices, Disks)" }
     "recorder"   = @{ Name = "AetherRS-SoundRecorder"; Pkg = "aether-utilities"; Bins = @("aetherrecorder"); Desc = "Sound Recorder" }
     "camera"     = @{ Name = "AetherRS-Camera";     Pkg = "aether-utilities"; Bins = @("aethercam"); Desc = "Native Media Foundation Camera" }
     "store"      = @{ Name = "AetherRS-Store";      Pkg = "aether-store";     Bins = @("aetherstore"); Desc = "Declarative AetherRS Store & Add-on Manager" }

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "AetherRS Settings, System Tools, and Setup installer cluster (aethersettings, aetheradmin, aethersetup)"
+description = "AetherRS Settings and Setup installer cluster (aethersettings, aethersetup)"
 
 [dependencies]
 aether-core = { path = "../../crates/aether-core" }

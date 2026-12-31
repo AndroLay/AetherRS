@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use aether_shell_rt::ids::WM_W12_PRINTER_UPD;
 use aether_shell_rt::prelude::*;
-use aether_shell_rt::session::{DIR, SHELL_MODE};
+use aether_shell_rt::session::SHELL_MODE;
 use aether_shell_rt::theme::LIGHT;
 use aether_shell_rt::win::MSG;
 
@@ -290,7 +290,8 @@ fn push_device_notif(aumid: &str, title: String, body: String) {
 /// Handle a click on a printer/device notification card in the Notch or Notification Center.
 pub fn on_notif_click(aumid: &str) -> bool {
     if aumid.starts_with("AetherRS.Printer.Driver:") {
-        return crate::shell::popups::open_own("aetheradmin.exe", &["--page=devices"]);
+        crate::shell::open::shell_open("devmgmt.msc");
+        return true;
     }
     if let Some(name) = aumid.strip_prefix("AetherRS.Printer.Ready:") {
         let mut pt = POINT::default();
@@ -320,7 +321,7 @@ pub fn on_notif_click(aumid: &str) -> bool {
                     crate::shell::popups::open_own("aethersettings.exe", &["--page=printers"]);
                 }
                 3 => {
-                    crate::shell::popups::open_own("aetheradmin.exe", &["--page=devices"]);
+                    crate::shell::open::shell_open("devmgmt.msc");
                 }
                 _ => {}
             }
@@ -473,8 +474,7 @@ fn show_menu(data: &MenuData) {
         0 => {}
         CMD_SETTINGS => crate::shell::open::open_aether_settings(Some("--page=printers")),
         CMD_DRIVERS => {
-            let exe = format!("{}\\aetheradmin.exe", DIR.borrow());
-            crate::shell::open::start_aside(&exe, Some("--page=devices".into()), None);
+            crate::shell::open::shell_open("devmgmt.msc");
         }
         c if (CMD_TEST_BASE..CMD_PAUSE_BASE).contains(&c) => {
             if let Some(p) = printers.get(c - CMD_TEST_BASE) {

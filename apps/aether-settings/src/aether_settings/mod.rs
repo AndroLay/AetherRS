@@ -5,6 +5,7 @@
 pub mod model;
 pub mod rpc_handlers;
 mod gpu;
+pub mod windows_data;
 mod scene;
 pub mod ui;
 

@@ -265,7 +265,8 @@ pub fn load_apps() {
         };
         // spaces/tabs at the start, then spaces/tabs/CR at the end
         let s = seg.trim_start_matches([' ', '\t']).trim_end_matches([' ', '\t', '\r']);
-        if !s.is_empty() && !s.starts_with('#') {
+        let gone = aether_shell_core::programs::apps::RETIRED.iter().any(|r| s.to_ascii_lowercase().contains(r));
+        if !s.is_empty() && !s.starts_with('#') && !gone {
             if s.eq_ignore_ascii_case("[left]") {
                 group = 0;
             } else if s.eq_ignore_ascii_case("[right]") {

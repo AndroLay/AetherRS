@@ -139,13 +139,8 @@ pub const COPY_DLG: App = App {
     types: &[],
 };
 
-pub const ADMIN: App = App {
-    key: "admin",
-    exe: "aetheradmin.exe",
-    name: "AetherRS System Tools",
-    desc: "8-category Windows Admin & Diagnostics Hub and hardware summary.",
-    types: &[],
-};
+/// Programs of older versions. An update takes them away, and a pin to one of them is dropped.
+pub const RETIRED: &[&str] = &["aetherpaint.exe", "aetheradmin.exe"];
 
 pub const SEARCH: App = App {
     key: "search",
@@ -176,7 +171,7 @@ pub const APPS: &[&App] = &[&PHOTOS, &MEDIA, &NOTEPAD];
 
 /// All AetherRS replacement apps (including utility apps without file associations).
 pub const ALL_APPS: &[&App] = &[
-    &PHOTOS, &MEDIA, &NOTEPAD, &TASKMGR, &CLEANUP, &CALC, &CLOCK, &SNIP, &VOLMIXER, &COPY_DLG, &ADMIN,
+    &PHOTOS, &MEDIA, &NOTEPAD, &TASKMGR, &CLEANUP, &CALC, &CLOCK, &SNIP, &VOLMIXER, &COPY_DLG,
     &SEARCH, &CAMERA, &RECORDER,
 ];
 
@@ -202,7 +197,6 @@ const LAUNCHABLE_APPS: &[(&str, &str, &str, Option<&str>)] = &[
     ("aethervolmixer.exe", "AetherRS Volume Mixer", "Control master and per-app audio levels.", Some("volmixer")),
     ("aethertaskmgr.exe", "AetherRS Task Manager", "Monitor processes, performance, startup apps, and services.", Some("taskmgr")),
     ("aethercleanup.exe", "AetherRS Disk Cleanup", "Clean temporary files, caches, and inspect storage usage.", Some("cleanup")),
-    ("aetheradmin.exe", "AetherRS System Tools", "8-category Windows Admin & Diagnostics Hub and system summary.", Some("admin")),
     ("aethersearch.exe", "AetherRS Fast File Search", "Instant indexed file search across folders and drives.", Some("search")),
     ("aethertools.exe", "AetherRS Daily Tools", "PDF tools, scanning, backup, and QR codes.", Some("tools")),
 ];
@@ -576,14 +570,6 @@ pub fn icon_exe_for_entry(target: &str, exe_hint: &str, name_hint: Option<&str>)
     if p.is_file() { Some(p) } else { None }
 }
 
-/// Standalone AetherRS Control Panel window (independent of File Explorer). `false` = switched off or missing.
-pub fn open_control_panel() -> bool {
-    let exe = exe_path(&ADMIN);
-    replaces_windows(&ADMIN)
-        && exe.is_file()
-        && start(aether_core::start::Command::new(exe).args(["--page=control", "--standalone"]))
-}
-
 /// Intercept built-in Windows app launches (Start, search, Run, Win+X, notch, widgets, `.lnk`, `ms-settings:`)
 /// and route them to the corresponding switched-on AetherRS replacement app (when in `AetherRS only` mode).
 /// Direct `aether*.exe` launches work whenever that app is enabled (including `Side-by-side` mode).
@@ -865,6 +851,7 @@ fn launchable_enabled(dir: &std::path::Path, exe: &str, key: Option<&str>) -> bo
 }
 
 fn sync_app_paths(dir: &std::path::Path) {
+    forget_retired();
     let set = crate::reg::set_string;
     let dir_s = dir.to_string_lossy().into_owned();
     for &(exe, _, _, key) in LAUNCHABLE_APPS {
@@ -876,6 +863,16 @@ fn sync_app_paths(dir: &std::path::Path) {
         } else {
             delete_tree(&sub);
         }
+    }
+}
+
+/// What older versions left behind for programs that are gone.
+fn forget_retired() {
+    for exe in RETIRED {
+        delete_tree(&format!(r"{APP_PATHS}\{exe}"));
+    }
+    if let Some(menu) = apps_start_menu_dir() {
+        let _ = std::fs::remove_file(menu.join("AetherRS System Tools.lnk"));
     }
 }
 

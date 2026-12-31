@@ -85,7 +85,11 @@ pub(super) fn run_palette_cmd(id: &str) {
         "files" => { pan_uri("aetherfiles.exe"); }
         "taskmgr" => { pan_uri("aethertaskmgr.exe"); }
         "cleanup" => { pan_uri("aethercleanup.exe"); }
-        "wake" => { pan_uri("aetheradmin.exe --page=system"); }
+        "wake" => {
+            aether_shell_rt::hooks::panel_close();
+            let ours = aether_core::ini::install_dir().join("aether.exe");
+            crate::shell::open::start_aside("cmd.exe", Some(format!("/k \"\"{}\" wake\"", ours.display())), None);
+        }
         "awake-60" => { set_keep_awake_minutes(60); }
         "awake-off" => { set_keep_awake_minutes(0); }
         "lock" => {

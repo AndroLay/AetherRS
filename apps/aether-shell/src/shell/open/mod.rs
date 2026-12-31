@@ -85,11 +85,8 @@ fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
     let arg = args.map(str::trim).unwrap_or("");
     if target.eq_ignore_ascii_case("control") || base.eq_ignore_ascii_case("control.exe") {
         if arg.is_empty() {
-            // Standalone AetherRS Control Panel app; falls back to Windows' own Control Panel via rundll32
-            // (never merged into File Explorer).
-            if !aether_shell_core::programs::apps::open_control_panel() {
-                let _ = aether_core::pe_info::open_classic_control_panel();
-            }
+            // The Control Panel of Windows, through rundll32: its window doesn't bring the Explorer shell along.
+            let _ = aether_core::pe_info::open_classic_control_panel();
             return true;
         }
     } else if target.eq_ignore_ascii_case("explorer") || base.eq_ignore_ascii_case("explorer.exe") {

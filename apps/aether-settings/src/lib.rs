@@ -1,4 +1,4 @@
-//! AetherRS Settings, System Tools, and Setup installer cluster (`aethersettings`, `aetheradmin`, `aethersetup`).
+//! AetherRS Settings and Setup installer cluster (`aethersettings`, `aethersetup`).
 //! 100% detached from root `aether-rs` — depends strictly on Layer 0/1 crates.
 
 #![deny(dead_code, unused_imports, unused_variables)]
@@ -24,7 +24,6 @@ pub mod taskmgr {
 }
 
 pub mod about_info;
-pub mod admin;
 pub mod aether_settings;
 pub mod installer;
 pub(crate) mod os;
