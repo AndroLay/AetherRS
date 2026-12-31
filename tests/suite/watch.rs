@@ -1,5 +1,7 @@
-//! Looking after the shell (src/watch.rs): when it counts as frozen, and when the programs of the sign-in are started.
+//! Looking after the shell (`takeover/watch.rs`, `takeover/restart.rs`): when it counts as frozen, when the programs of the
+//! sign-in are started, and what happens when the shell has ended.
 
+use aether_shell_core::takeover::restart::*;
 use aether_shell_core::takeover::watch::*;
 
 /// Looks until the shell is ended, at most `n` times; returns the time that took.
@@ -146,4 +148,78 @@ fn a_window_that_hangs_does_not_answer() {
     let from = std::time::Instant::now();
     assert!(!answers(h));
     assert!(from.elapsed().as_millis() < u128::from(ASK_MS) + 1_000);
+}
+
+#[test]
+fn a_shell_that_was_closed_makes_room_for_windows() {
+    let closed = Ended { ran_ms: 60_000, ..Default::default() };
+    assert_eq!(closed.next(), Next::Closed);
+    assert_eq!(Ended { ran_ms: 3_000, ..closed }.next(), Next::Failed, "nobody closes it that soon");
+    assert_eq!(Ended { code: 0xC000_0005, ..closed }.next(), Next::Failed);
+    assert_eq!(Ended { turned_off: true, ran_ms: 1_000, ..closed }.next(), Next::TurnedOff);
+    assert_eq!(Ended { for_one_app: true, ..closed }.next(), Next::ForOneApp);
+}
+
+#[test]
+fn an_update_never_brings_explorer() {
+    let ended = Ended { updating: true, ran_ms: 60_000, ..Default::default() };
+    assert_eq!(ended.next(), Next::Again);
+    assert_eq!(Ended { updating: false, another: true, ..ended }.next(), Next::Again);
+    assert_eq!(Ended { new_version: true, ..ended }.next(), Next::NewVersion);
+    // A new version that was asked to end but crashed is a crash.
+    assert_eq!(Ended { new_version: true, code: 1, ..ended }.next(), Next::Failed);
+}
+
+#[test]
+fn who_asks_for_windows_gets_it() {
+    for code in [0, 1, 0xAE00_0001] {
+        let all = Ended { code, go_back: true, new_version: true, turned_off: true, updating: true, another: true, for_one_app: true, ran_ms: 0 };
+        assert_eq!(all.next(), Next::Again, "the loop begins with it");
+    }
+}
+
+#[test]
+fn explorer_comes_back_after_the_fourth_failure() {
+    let mut r = Restarts::new(0);
+    assert_eq!(r.failed(5_000), Try::After(50));
+    assert_eq!(r.failed(10_000), Try::WithoutAddons(1_500));
+    assert_eq!(r.failed(15_000), Try::After(1_500));
+    assert_eq!(r.failed(20_000), Try::GiveUp);
+}
+
+#[test]
+fn a_failure_now_and_then_is_forgiven() {
+    let mut r = Restarts::new(0);
+    for i in 1..50u64 {
+        assert_eq!(r.failed(i * 130_000), Try::After(50));
+    }
+}
+
+#[test]
+fn the_sign_in_waits_for_open_programs_but_not_for_ever() {
+    for early in [false, true] {
+        let p = Patience::new(early);
+        assert_eq!(p.look(Some(Startup::Done), 0), Wait::Started);
+        assert_eq!(p.look(Some(Startup::Open), 100_000), Wait::On);
+        assert_eq!(p.look(Some(Startup::Open), 900_000), Wait::ExplorerStays);
+        assert_eq!(p.look(None, 10_000), Wait::On);
+        assert_eq!(p.look(None, 240_000), Wait::Enough);
+        assert_eq!(p.look(Some(Startup::Unclear), 240_000), Wait::Enough);
+    }
+}
+
+#[test]
+fn explorer_for_one_app_leaves_20_seconds_after_it() {
+    let mut a = OneApp::default();
+    assert!(!a.over(false, 2_000, 30_000), "the app may still come");
+    assert!(!a.over(true, 2_000, 58_000));
+    for i in 1..10u64 {
+        assert!(!a.over(false, 2_000, 58_000 + i * 2_000));
+    }
+    assert!(a.over(false, 2_000, 78_000));
+    assert!(a.seen());
+    let mut never = OneApp::default();
+    assert!(!never.over(false, 2_000, 58_000));
+    assert!(never.over(false, 2_000, 60_000));
+    assert!(!never.seen());
 }

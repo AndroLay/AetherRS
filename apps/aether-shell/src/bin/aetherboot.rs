@@ -44,7 +44,8 @@ use aether_core::log::{boot_log_path, exe_dir, log};
 use aether_core::reg::{self, OUR_KEY};
 use aether_core::wide::{from_wide, pcw, to_wide_z};
 use aether_schema::vdfile::w12_vd_parse_next;
-use aether_shell_core::takeover::watch::{answers, Seen, Startup, startup, startup_log, STARTUP_LOG_MS, Watch};
+use aether_shell_core::takeover::restart::{Ended, Next, OneApp, Patience, Restarts, Try, Wait};
+use aether_shell_core::takeover::watch::{answers, Seen, startup, startup_log, STARTUP_LOG_MS, Watch};
 use aether_shell_core::takeover::WM_W12_TAKEOVER;
 
 /// Only used to read and write `Winlogon\Shell` in HKCU.
@@ -1038,8 +1039,7 @@ fn temp_explorer_session() -> bool {
     }
     log("temporary Explorer: waiting until the app is closed");
     let start: u64 = unsafe { GetTickCount64() };
-    let mut seen = false;
-    let mut idle_ms: u32 = 0;
+    let mut app = OneApp::default();
     loop {
         unsafe { Sleep(2000) };
         if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
@@ -1058,20 +1058,14 @@ fn temp_explorer_session() -> bool {
             windows_leads(true);
             return false;
         }
-        if opened.still_open() || uwp_windows_open() {
-            seen = true;
-            idle_ms = 0;
-        } else {
-            idle_ms += 2000;
-        }
-        let elapsed = unsafe { GetTickCount64() }.saturating_sub(start);
-        if (seen && idle_ms >= 20_000) || (!seen && elapsed >= 60_000) {
+        let open = opened.still_open() || uwp_windows_open();
+        if app.over(open, 2000, unsafe { GetTickCount64() }.saturating_sub(start)) {
             break;
         }
     }
     log(&format!(
         "temporary Explorer: {} -> back to AetherRS only",
-        if seen { "the app is closed" } else { "no app appeared within 60 s" }
+        if app.seen() { "the app is closed" } else { "no app appeared within 60 s" }
     ));
     if !switch_from_explorer(false) {
         return false;
@@ -1217,15 +1211,12 @@ const FROZEN: u32 = 0xAE00_0001;
 ///
 /// `false`: they are still being started after a very long time, so Explorer has to stay.
 fn wait_for_startup_programs(early: bool) -> bool {
-    // Nothing is open, but it is not certain that this was all; or Windows' notes can't be read.
-    let unclear_ms: u64 = if early { 240_000 } else { 20_000 };
-    // Something is open.
-    let open_ms: u64 = if early { 900_000 } else { 120_000 };
+    let patience = Patience::new(early);
     // SAFETY: a plain question to Windows.
     let tick = || unsafe { GetTickCount64() };
     let from = tick();
     if store_programs_at_startup() {
-        let ms = if early { 45_000 } else { 20_000 };
+        let ms = patience.store_ms;
         log(&format!("sign-in: apps from the Store start with Windows; waiting at least {} s", ms / 1000));
         unsafe { Sleep(ms) };
     }
@@ -1235,20 +1226,20 @@ fn wait_for_startup_programs(early: bool) -> bool {
         unsafe { Sleep(500) };
         let gone = tick() - from;
         let now = startup_log(quiet, STARTUP_LOG_MS).map(|l| startup(&l, quiet));
-        match now {
-            Some(Startup::Done) => {
+        match patience.look(now, gone) {
+            Wait::On => {}
+            Wait::Started => {
                 log(&format!("sign-in: Windows has started its programs; switching after {gone} ms"));
                 return true;
             }
-            Some(Startup::Open) if gone >= open_ms => {
+            Wait::ExplorerStays => {
                 log(&format!("sign-in: Windows is still starting programs after {} s; Explorer stays, so none is lost", gone / 1000));
                 return false;
             }
-            Some(Startup::Unclear) | None if gone >= unclear_ms => {
+            Wait::Enough => {
                 log(&format!("sign-in: nothing more to wait for after {} s ({now:?})", gone / 1000));
                 return true;
             }
-            _ => {}
         }
     }
 }
@@ -1355,9 +1346,8 @@ fn main() {
     ));
     aether_shell_core::takeover::to_windows::came_back(sw && !early && !cmd.contains("--login"));
     listen_for_emergency();
-    let mut restarts: u32 = 0;
+    let mut restarts = Restarts::new(unsafe { GetTickCount64() });
     let mut replaced = false;
-    let mut window_start: u64 = unsafe { GetTickCount64() };
     loop {
         wait_while_updating();
         if go_back_asked() {
@@ -1441,73 +1431,72 @@ fn main() {
             break;
         }
         let alive_ms = unsafe { GetTickCount64() }.saturating_sub(shell_started);
+        let ended = Ended {
+            code,
+            ran_ms: alive_ms,
+            go_back: go_back_asked(),
+            new_version,
+            turned_off: reg::our_dword("StopRequested") != 0,
+            updating: upd_at_exit || updating(),
+            another: find_window(SHELL_CLASS).is_some(),
+            for_one_app: reg::our_dword("TempExplorer") != 0,
+        };
         log(&format!(
             "shell ended: code=0x{:08X}, ran for {} s, Updating={}, deploy={}",
             code,
             alive_ms / 1000,
             reg::our_dword("Updating"),
-            upd_at_exit || updating()
+            ended.updating
         ));
-        if go_back_asked() {
-            continue; // the loop begins with it
-        }
-        if new_version && code == 0 {
-            replaced = true;
-            continue;
-        }
-        if code == 0 {
-            if reg::our_dword("StopRequested") != 0 {
+        match ended.next() {
+            Next::Again => {
+                if ended.updating && !ended.go_back {
+                    log("deploy: waiting for the new shell");
+                }
+            }
+            Next::NewVersion => replaced = true,
+            Next::TurnedOff => {
                 del_value(OUR_KEY, "StopRequested");
                 start_explorer("AetherRS was turned off in Settings");
                 open_after_switch();
                 break;
             }
-            if upd_at_exit || updating() {
-                log("deploy: waiting for the new shell");
-                continue;
-            }
-            if find_window(SHELL_CLASS).is_some() {
-                continue;
-            }
-            if reg::our_dword("TempExplorer") != 0 {
+            Next::ForOneApp => {
                 del_value(OUR_KEY, "TempExplorer");
-                if temp_explorer_session() {
-                    restarts = 0;
-                    window_start = unsafe { GetTickCount64() };
-                    continue; // back in full shell mode: the loop starts aethershell --shell
+                if !temp_explorer_session() {
+                    break; // stays in Explorer (switching back failed or the session ended)
                 }
-                break; // stays in Explorer (switching back failed or the session ended)
+                // Back in full shell mode: the loop starts aethershell --shell.
+                restarts = Restarts::new(unsafe { GetTickCount64() });
             }
-            // A shell that ends within seconds of its start was not closed by the user, even with code 0: it is
-            // treated like a crash (started again, at most 3 times in 2 minutes).
-            if alive_ms >= 20_000 {
+            Next::Closed => {
                 start_explorer("AetherRS was closed by the user");
                 windows_leads(false);
                 open_after_switch();
                 break;
             }
-            log(&format!("shell exited with code 0 after {alive_ms} ms (too soon); treated as a failed start"));
+            Next::Failed => {
+                if code == 0 {
+                    log(&format!("shell exited with code 0 after {alive_ms} ms (too soon); treated as a failed start"));
+                }
+                log(&format!("shell exited, code=0x{:08X} after {} ms", code, alive_ms));
+                replaced = true;
+                let wait = match restarts.failed(unsafe { GetTickCount64() }) {
+                    Try::After(ms) => ms,
+                    Try::WithoutAddons(ms) => {
+                        log("add-ons rest until the next sign-in");
+                        reg::set_our_dword(aether_shell_core::addons::PAUSED, 1);
+                        ms
+                    }
+                    Try::GiveUp => {
+                        start_explorer("the shell crashed more than 3 times in 2 minutes");
+                        windows_leads(true);
+                        break;
+                    }
+                };
+                unsafe { Sleep(wait) };
+            }
         }
-        log(&format!("shell exited, code=0x{:08X} after {} ms", code, alive_ms));
-        let now = unsafe { GetTickCount64() };
-        if now.saturating_sub(window_start) > 120_000 {
-            restarts = 0;
-            window_start = unsafe { GetTickCount64() };
-        }
-        restarts += 1;
-        replaced = true;
-        if restarts == 2 {
-            // Twice in a row: whatever other programs show rests, in case one of them is the reason.
-            log("add-ons rest until the next sign-in");
-            reg::set_our_dword(aether_shell_core::addons::PAUSED, 1);
-        }
-        if restarts > 3 {
-            start_explorer("the shell crashed more than 3 times in 2 minutes");
-            windows_leads(true);
-            break;
-        }
-        // Again and again: give the PC a moment.
-        unsafe { Sleep(if restarts == 1 { 50 } else { 1500 }) };
     }
     if let Ok(h) = mtx {
         unsafe {

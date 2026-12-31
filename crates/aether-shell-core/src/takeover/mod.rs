@@ -5,6 +5,7 @@ pub mod diag_bundle;
 pub mod explorer_takeover;
 pub mod handlers;
 pub mod logon_task;
+pub mod restart;
 pub mod to_windows;
 pub mod uwp_cleanup;
 pub mod watch;
