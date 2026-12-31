@@ -147,6 +147,21 @@ fn bar_glide() {
     start_anim();
 }
 
+/// Where the last part on each taskbar ends, or `None` when two lie on each other. `spans` (taskbar, start, length) may
+/// come in any order: on the upper bar the desktops and a clock in the middle stand elsewhere than in the list.
+fn ends_of(mut spans: Vec<(i32, f32, f32)>) -> Option<[f32; NBOTTOM as usize]> {
+    spans.sort_few_by_key(|s| (s.0, s.1 as i32));
+    let mut end = [0.0f32; NBOTTOM as usize];
+    for (pill, x, w) in spans {
+        let e = &mut end[pill as usize];
+        if x + 1.0 < *e {
+            return None;
+        }
+        *e = x + w;
+    }
+    Some(end)
+}
+
 /// Is there room for everything? Parts must not lie on each other or reach over the end.
 pub(super) fn bar_fits() -> bool {
     let mon = crate::monitors::target_monitor().monitor;
@@ -155,14 +170,8 @@ pub(super) fn bar_fits() -> bool {
     if ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).any(|i| i.group >= 0 && i.pill < 0) {
         return false;
     }
-    let mut end = [0.0f32; NBOTTOM as usize];
-    for i in ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).filter(|i| (0..NBOTTOM).contains(&i.pill)) {
-        let e = &mut end[i.pill as usize];
-        if i.x + 1.0 < *e {
-            return false;
-        }
-        *e = i.x + i.w;
-    }
+    let spans = ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).filter(|i| (0..NBOTTOM).contains(&i.pill)).map(|i| (i.pill, i.x, i.w)).collect();
+    let Some(end) = ends_of(spans) else { return false };
     pills.iter().take(NBOTTOM as usize).zip(end).enumerate().filter(|(_, (p, _))| p.want).all(|(n, (p, e))| {
         // Only the bar one sees: the room for magnified icons around it may reach over the edge.
         let r = (crate::hooks::tb().bar_rect)(n as i32, p);
@@ -700,4 +709,18 @@ pub fn wg_edit_taskbar() {
     }
     shelf_section(SEC_BAR);
     invalidate_pills(true, true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ends_of;
+
+    #[test]
+    fn parts_fit_in_any_order_of_the_list() {
+        // The desktops stand on the left of the upper bar, but after the clock in the list.
+        let upper = vec![(2, 8.0, 60.0), (2, 900.0, 100.0), (2, 1000.0, 80.0), (2, 68.0, 120.0), (0, 10.0, 50.0)];
+        let end = ends_of(upper).expect("there is room");
+        assert_eq!((end[0], end[2]), (60.0, 1080.0));
+        assert!(ends_of(vec![(2, 900.0, 100.0), (2, 8.0, 895.0)]).is_none(), "these lie on each other");
+    }
 }

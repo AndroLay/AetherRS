@@ -5844,3 +5844,4 @@ Not installed = Belum terpasang
 {} could not be installed. Check your internet connection and try again = {} tidak bisa dipasang. Periksa koneksi internet lalu coba lagi
 Could not start yet: another program is still being installed = Belum bisa dimulai: program lain masih dipasang
 New app = Aplikasi baru
+Added. It appears when the top bar has room for it = Ditambahkan. Muncul saat bilah atas punya ruang untuknya

@@ -81,6 +81,7 @@ Widgets can have narrow letters or letters of one width, and corners of 14 px
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Edit Desktop**: adding Desktops to "Top bar and dock", or anything while the clock is in the middle, no longer says that there is no room left on the taskbar. What a small screen leaves out is named as such.
 - **Start**: pulling its edge toward the middle now leaves the other edge where it is, so Start can be put lower or higher. It keeps that place; close to the taskbar it snaps back.
 - **Start search**: "More options" below Open unfolds buttons: Run as administrator, Open file location, Pin to Start, Pin to taskbar, Copy path, and Uninstall.
 - **Live wallpaper**: opening Start over an app no longer makes a wallpaper move that is set to pause while an app is in use.

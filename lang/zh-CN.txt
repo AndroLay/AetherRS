@@ -5844,3 +5844,4 @@ Not installed = 未安装
 {} could not be installed. Check your internet connection and try again = 无法安装 {}。请检查网络连接后重试
 Could not start yet: another program is still being installed = 暂时无法开始：正在安装其他程序
 New app = 新应用
+Added. It appears when the top bar has room for it = 已添加。顶部栏有空间时会显示

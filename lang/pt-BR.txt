@@ -5844,3 +5844,4 @@ Not installed = Não instalado
 {} could not be installed. Check your internet connection and try again = Não foi possível instalar {}. Verifique a conexão com a internet e tente novamente
 Could not start yet: another program is still being installed = Ainda não é possível: outro programa está sendo instalado
 New app = App novo
+Added. It appears when the top bar has room for it = Adicionado. Aparece quando a barra superior tem espaço

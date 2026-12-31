@@ -5844,3 +5844,4 @@ Not installed = Не установлено
 {} could not be installed. Check your internet connection and try again = Не удалось установить: {}. Проверьте подключение к интернету и повторите попытку
 Could not start yet: another program is still being installed = Пока нельзя начать: устанавливается другая программа
 New app = Новое приложение
+Added. It appears when the top bar has room for it = Добавлено. Появится, когда на верхней панели будет место

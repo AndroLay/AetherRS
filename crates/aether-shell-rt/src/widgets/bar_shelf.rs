@@ -7,7 +7,7 @@ use crate::battery::HAS_BAT;
 use crate::prefs::{BAR2, MODE};
 use crate::session::USB_COUNT;
 use super::bar::bar_here;
-use super::bar_edit::{bar_fits, bar_note, bar_remove, bar_setup, bar_use};
+use super::bar_edit::{bar_fits, bar_note, bar_part_of, bar_remove, bar_setup, bar_use};
 use super::calls::{app_bar_set_pos, bar_part};
 use super::history::wg_remember;
 use super::state::WG;
@@ -40,7 +40,10 @@ pub(super) fn bar_card_click(p: Part) {
         bar_use(&was);
         return bar_note("No room left on the taskbar");
     }
+    // The upper bar of a small screen leaves out what only informs.
+    let left_out = crate::bar::ITEMS.borrow().iter().take(crate::bar::NITEMS.get().max(0) as usize).any(|i| i.pill < 0 && bar_part_of(i) == Some(p));
     bar_note(match p {
+        _ if left_out => "Added. It appears when the top bar has room for it",
         Part::Battery if !HAS_BAT.get() => "Added. It appears when the PC has a battery",
         Part::Usb if USB_COUNT.get() <= 0 => "Added. It appears when a USB drive is connected",
         Part::Printer => "Added. It appears while something is printed",
