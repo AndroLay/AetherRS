@@ -87,19 +87,6 @@ fn test_history() {
 }
 
 #[test]
-fn test_tab_geometry() {
-    check!(w12_fm_tab_width(1, 1000, 80, 200) == 200); // maximum
-    check!(w12_fm_tab_width(4, 600, 80, 200) == 150); // divided evenly
-    check!(w12_fm_tab_width(12, 600, 80, 200) == 80); // the minimum (may exceed the bar)
-    check!(w12_fm_tab_slot_at(0, 3, 100, 36) == 0 && w12_fm_tab_slot_at(99, 3, 100, 36) == 0);
-    check!(w12_fm_tab_slot_at(100, 3, 100, 36) == 1);
-    check!(w12_fm_tab_slot_at(300, 3, 100, 36) == 3 && w12_fm_tab_slot_at(335, 3, 100, 36) == 3); // the + button
-    check!(w12_fm_tab_slot_at(336, 3, 100, 36) == -1 && w12_fm_tab_slot_at(-1, 3, 100, 36) == -1);
-    check!(w12_fm_tab_close_hit(180, 100, 100, 16, 8)); // the x box: [176, 192)
-    check!(!w12_fm_tab_close_hit(175, 100, 100, 16, 8) && !w12_fm_tab_close_hit(192, 100, 100, 16, 8));
-}
-
-#[test]
 fn test_commands() {
     check!(w12_fm_cmd_needs_selection(W12FC_CUT) && w12_fm_cmd_needs_selection(W12FC_COPY));
     check!(w12_fm_cmd_needs_selection(W12FC_RENAME) && w12_fm_cmd_needs_selection(W12FC_DELETE));
@@ -131,22 +118,6 @@ fn test_sort() {
     check!(s.col == 0 && !s.desc);
     s = w12_fm_sort_next(s, 2);
     check!(s.col == 2 && !s.desc); // another column: ascending
-}
-
-#[test]
-fn test_search_scope() {
-    check!(w12_fm_under_folder("C:\\Users\\u\\Documents\\a.txt", Some("C:\\Users\\u\\Documents")));
-    check!(w12_fm_under_folder("C:\\Users\\u\\Documents\\x\\y.txt", Some("C:\\Users\\u\\Documents"))); // below it
-    check!(w12_fm_under_folder("c:\\USERS\\u\\documents\\a.txt", Some("C:\\Users\\u\\Documents"))); // case ignored
-    check!(!w12_fm_under_folder("C:\\Users\\u\\Documents2\\a.txt", Some("C:\\Users\\u\\Documents"))); // boundary '\'
-    check!(!w12_fm_under_folder("C:\\Users\\u\\Documents", Some("C:\\Users\\u\\Documents"))); // the folder itself
-    check!(!w12_fm_under_folder("C:\\Windows\\a.txt", Some("C:\\Users\\u\\Documents")));
-    check!(w12_fm_under_folder("C:\\Windows\\a.txt", Some("C:\\"))); // root
-    check!(!w12_fm_under_folder("D:\\a.txt", Some("C:\\")));
-    check!(w12_fm_under_folder("C:\\Users\\u\\Documents\\a.txt", Some("C:\\Users\\u\\Documents\\"))); // a folder that ends in '\'
-    check!(!w12_fm_under_folder("C:\\Users\\u\\Documents", Some("C:\\Users\\u\\Documents\\")));
-    check!(w12_fm_under_folder("C:\\a\\b.txt", Some(""))); // no filter
-    check!(!w12_fm_under_folder("", Some("C:\\")));
 }
 
 #[test]

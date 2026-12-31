@@ -266,20 +266,6 @@ impl IniStore {
         }
     }
 
-    /// Perform a lossless `0.7.1 -> 0.8.0` schema upgrade in-place without overwriting any user key.
-    /// Returns `Ok(true)` if the file was migrated, `Ok(false)` if already current or absent.
-    pub fn ensure_compatible_migration(&self) -> std::io::Result<bool> {
-        if !self.path.is_file() {
-            return Ok(false);
-        }
-        let cur = self.schema_version();
-        if cur >= CONFIG_SCHEMA_VERSION {
-            return Ok(false);
-        }
-        self.set("meta", "schema_version", &CONFIG_SCHEMA_VERSION.to_string())?;
-        Ok(true)
-    }
-
     /// Read a key from `[section]` (case-insensitive section & key match), using the `(mtime, size)` cache.
     pub fn get(&self, section: &str, key: &str) -> Option<String> {
         let raw_text = read_cached_text(&self.path)?;

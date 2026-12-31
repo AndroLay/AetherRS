@@ -6,13 +6,6 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use crate::aether_settings::model::backup::backup_file_path;
 use std::path::{Path, PathBuf};
-pub fn parse_active_power_plan(raw: &str) -> Option<String> {
-    let start = raw.find('(')?;
-    let end = raw[start + 1..].find(')')?;
-    let name = raw[start + 1..start + 1 + end].trim();
-    (!name.is_empty()).then(|| name.to_string())
-}
-
 /// Battery line for the settings row; `None` on a PC without a battery.
 pub fn battery_text() -> Option<String> {
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};

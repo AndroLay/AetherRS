@@ -1,8 +1,5 @@
 //! Tests of `aether_rs::start_lists`: pure functions, without registry, files or processes.
-use aether_rs::start_lists::{
-    w12_start_build_pin_indices, w12_start_query_clear_selection, w12_start_query_insert_char,
-    w12_start_query_select_all, w12_start_visible_items, AppLike, W12StartVisibleRange,
-};
+use aether_rs::start_lists::{w12_start_build_pin_indices, AppLike};
 
 // A program with only the fields the lists need.
 #[derive(Clone, Copy)]
@@ -22,24 +19,7 @@ impl AppLike for TestApp {
 }
 
 // Text in a fixed buffer; the rest is zero.
-fn wide<const N: usize>(s: &str) -> [u16; N] {
-    let mut buf = [0u16; N];
-    for (dst, src) in buf.iter_mut().zip(s.encode_utf16()) {
-        *dst = src;
-    }
-    buf
-}
-
 // The buffer's content up to its first NUL.
-fn cstr(buf: &[u16]) -> String {
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..end])
-}
-
-fn range(first: i32, last: i32) -> W12StartVisibleRange {
-    W12StartVisibleRange { first, last }
-}
-
 #[test]
 fn explicit_order_keeps_duplicate_ranks_stable() {
     let apps = [
@@ -93,29 +73,4 @@ fn no_pins_returns_empty() {
     let apps = [TestApp { spin: 0, pin: -1 }; 3];
     let mut out = [0i32; 3];
     assert_eq!(w12_start_build_pin_indices(&apps, 3, 3, &mut out), 0);
-}
-
-#[test]
-fn select_all_query_typing_replaces_selection() {
-    let mut query = wide::<8>("alpha");
-    assert!(w12_start_query_select_all(5));
-    assert!(!w12_start_query_select_all(0));
-    let mut length = w12_start_query_insert_char(&mut query, 5, true, u16::from(b'b'));
-    assert_eq!(length, 1);
-    assert_eq!(cstr(&query), "b");
-    length = w12_start_query_insert_char(&mut query, length, false, u16::from(b'c'));
-    assert_eq!(length, 2);
-    assert_eq!(cstr(&query), "bc");
-    length = w12_start_query_clear_selection(&mut query, length, true);
-    assert_eq!(length, 0);
-    assert_eq!(query[0], 0);
-}
-
-#[test]
-fn all_apps_visible_range_is_virtualized() {
-    assert_eq!(w12_start_visible_items(100, 0, 40, 100), range(0, 3));
-    assert_eq!(w12_start_visible_items(100, 120, 40, 100), range(3, 6));
-    assert_eq!(w12_start_visible_items(5, 0, 40, 100), range(0, 3));
-    assert_eq!(w12_start_visible_items(5, -10, 40, 100), range(0, 3));
-    assert_eq!(w12_start_visible_items(5, 0, 0, 100), range(0, 0));
 }

@@ -11,7 +11,7 @@
 //! Every app passes its own immutable `TabStripConfig` so customizing thresholds, animations, or
 //! visual chrome in one app never affects another.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// 3-phase direct-manipulation tab drag state (Zen Browser / Chrome / Edge style).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,50 +109,6 @@ impl TabDragState {
         }
     }
 
-    /// Enter Phase 2 Detached mode directly on a newly torn-off single-tab window.
-    #[inline]
-    pub fn begin_detached(
-        grab_x: i32,
-        grab_y: i32,
-        win_grab_x: i32,
-        cfg: &TabStripConfig,
-    ) -> Self {
-        Self {
-            phase: TabDragPhase::Detached,
-            grab_x,
-            grab_y,
-            win_grab_x,
-            cursor_x: grab_x,
-            start_x: 0,
-            start_y: 0,
-            moved: true,
-            guard_until: Instant::now() + Duration::from_millis(cfg.handoff_guard_ms),
-        }
-    }
-
-    /// Enter Phase 1 Reorder directly after magnetically docking into a target sibling window.
-    #[inline]
-    pub fn begin_reattached(
-        grab_x: i32,
-        grab_y: i32,
-        win_grab_x: i32,
-        client_x: i32,
-        client_y: i32,
-        cfg: &TabStripConfig,
-    ) -> Self {
-        Self {
-            phase: TabDragPhase::Reorder,
-            grab_x,
-            grab_y,
-            win_grab_x,
-            cursor_x: client_x,
-            start_x: client_x,
-            start_y: client_y,
-            moved: true,
-            guard_until: Instant::now() + Duration::from_millis(cfg.handoff_guard_ms),
-        }
-    }
-
     /// Update pointer motion and check whether the drag-start deadzone has been cleared.
     #[inline]
     pub fn update_motion(&mut self, client_x: i32, client_y: i32, dpi: u32, cfg: &TabStripConfig) -> bool {
@@ -218,42 +174,6 @@ impl TabDragState {
         raw.clamp(0, (tab_count - 1) as i32) as usize
     }
 
-    /// True if a pointer at target window's `(local_x, local_y)` is inside the magnetic re-attach
-    /// zone (including `reattach_hysteresis_dip` margin).
-    #[inline]
-    #[allow(clippy::too_many_arguments)]
-    pub fn in_reattach_band(
-        local_x: i32,
-        local_y: i32,
-        strip_x0: i32,
-        strip_x1: i32,
-        bar_top: i32,
-        bar_bottom: i32,
-        dpi: u32,
-        cfg: &TabStripConfig,
-    ) -> bool {
-        let hyst = cfg.px(dpi, cfg.reattach_hysteresis_dip);
-        local_x >= strip_x0 - hyst
-            && local_x <= strip_x1 + hyst
-            && local_y >= bar_top - hyst
-            && local_y <= bar_bottom + hyst
-    }
-
-    /// Compute the exact insertion index (`0..=target_count`) when magnetically docking into a
-    /// sibling window's tab bar.
-    #[inline]
-    pub fn reattach_insert_slot(
-        local_x: i32,
-        strip_x0: i32,
-        tab_w: i32,
-        target_count: usize,
-    ) -> usize {
-        if target_count == 0 || tab_w <= 0 {
-            return 0;
-        }
-        let raw = (local_x - strip_x0 + tab_w / 2).div_euclid(tab_w);
-        raw.clamp(0, target_count as i32) as usize
-    }
 }
 
 /// Smooth (~120 ms) per-tab horizontal slide animation offsets with automatic zero-CPU settle.
@@ -312,21 +232,6 @@ impl TabSlideAnim {
         }
     }
 
-    /// Apply a smooth opening-gap animation when a tab is magnetically inserted at `insert_idx`.
-    pub fn on_insert(&mut self, insert_idx: usize, tab_w: i32, new_count: usize) {
-        self.sync_len(new_count);
-        if tab_w <= 0 {
-            return;
-        }
-        let w = tab_w as f32;
-        for off in self.offsets.iter_mut().skip(insert_idx + 1) {
-            *off -= w;
-        }
-        if insert_idx < self.offsets.len() {
-            self.offsets[insert_idx] = 0.0;
-        }
-    }
-
     /// Advance one ~16 ms animation tick. Returns `true` while still moving, `false` once fully
     /// settled at `0.0` (callers should stop their timer immediately for 0.00% idle CPU).
     pub fn tick(&mut self, cfg: &TabStripConfig) -> bool {
@@ -373,10 +278,6 @@ mod tests {
         assert!(!td.should_tear_off(90, 0, 40, 1, 96, &cfg));
 
         // Magnetic re-attach band includes 12 DIP hysteresis around [0, 40].
-        assert!(TabDragState::in_reattach_band(150, 50, 100, 400, 0, 40, 96, &cfg));
-        assert!(!TabDragState::in_reattach_band(150, 60, 100, 400, 0, 40, 96, &cfg));
-        assert_eq!(TabDragState::reattach_insert_slot(210, 100, 100, 2), 1);
-        assert_eq!(TabDragState::reattach_insert_slot(340, 100, 100, 2), 2);
     }
 
     #[test]

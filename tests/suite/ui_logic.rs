@@ -1,7 +1,6 @@
 //! Tests of the plain UI helpers: colors, Win/Start shortcuts, pills, battery, USB texts.
 use aether_rs::ui_logic::{
-    w12_average_rgb, w12_battery_alert, w12_can_capture_win_key, w12_can_trim_native_start_working_set,
-    w12_decode_windows_accent, w12_should_show_pill, w12_start_context_from_hit, w12_start_shortcut_action,
+    w12_average_rgb, w12_battery_alert,     w12_should_show_pill, w12_start_context_from_hit, w12_start_shortcut_action,
     w12_tint_surface, w12_usb_eject_fail_text, W12Rgb8, W12StartContextRef, W12_CTX_APP, W12_CTX_NONE,
     W12_CTX_SEARCH_RESULT, W12_STARTKEY_NONE, W12_STARTKEY_SEARCH, W12_STARTKEY_TOGGLE,
 };
@@ -10,12 +9,6 @@ use aether_rs::ui_logic::{
 fn wide_to_string(buf: &[u16]) -> String {
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..end])
-}
-
-#[test]
-fn windows_accent_urutan_byte() {
-    // The DWORD 0xAABBGGRR: 0xFFD47800 becomes r=0, g=120, b=212.
-    assert_eq!(w12_decode_windows_accent(0xFFD4_7800), W12Rgb8 { r: 0, g: 120, b: 212 });
 }
 
 #[test]
@@ -38,16 +31,6 @@ fn rata_rata_wallpaper() {
 }
 
 #[test]
-fn tombol_win_termasuk_layar_penuh() {
-    assert!(w12_can_capture_win_key(true, true, true, false, true));
-    assert!(w12_can_capture_win_key(true, true, false, false, true));
-    assert!(!w12_can_capture_win_key(false, true, true, false, true));
-    assert!(!w12_can_capture_win_key(true, false, true, false, true));
-    assert!(!w12_can_capture_win_key(true, true, true, true, true));
-    assert!(!w12_can_capture_win_key(true, true, true, false, false));
-}
-
-#[test]
 fn pintasan_start_diarahkan_ke_aether() {
     assert_eq!(w12_start_shortcut_action(true, false, false, true, false, true), W12_STARTKEY_TOGGLE);
     assert_eq!(w12_start_shortcut_action(false, true, false, true, false, true), W12_STARTKEY_SEARCH);
@@ -56,15 +39,6 @@ fn pintasan_start_diarahkan_ke_aether() {
     assert_eq!(w12_start_shortcut_action(false, true, false, false, false, true), W12_STARTKEY_NONE);
     assert_eq!(w12_start_shortcut_action(false, false, true, true, true, true), W12_STARTKEY_NONE);
     assert_eq!(w12_start_shortcut_action(true, false, false, true, false, false), W12_STARTKEY_NONE);
-}
-
-#[test]
-fn trim_start_native_hanya_saat_aether_memiliki_pintasan() {
-    assert!(!w12_can_trim_native_start_working_set(false, true, false, true));
-    assert!(!w12_can_trim_native_start_working_set(true, false, false, true));
-    assert!(!w12_can_trim_native_start_working_set(true, true, true, true));
-    assert!(!w12_can_trim_native_start_working_set(true, true, false, false));
-    assert!(w12_can_trim_native_start_working_set(true, true, false, true));
 }
 
 #[test]

@@ -9,15 +9,6 @@ pub struct W12Rgb8 {
     pub b: u8,
 }
 
-/// Windows' accent color from the registry (a DWORD in the order AABBGGRR).
-pub fn w12_decode_windows_accent(packed: u32) -> W12Rgb8 {
-    W12Rgb8 {
-        r: (packed & 0xFF) as u8,
-        g: ((packed >> 8) & 0xFF) as u8,
-        b: ((packed >> 16) & 0xFF) as u8,
-    }
-}
-
 /// Mixes `surface` with `wallpaper` by `amount`/255 (rounded to the nearest).
 pub fn w12_tint_surface(surface: W12Rgb8, wallpaper: W12Rgb8, amount: u8) -> W12Rgb8 {
     let amt = u32::from(amount);
@@ -43,18 +34,6 @@ pub fn w12_average_rgb(red_sum: u64, green_sum: u64, blue_sum: u64, count: u32) 
         g: avg(green_sum),
         b: avg(blue_sum),
     }
-}
-
-/// The Win key alone belongs to AetherRS, with windows and in full screen (`fullscreen` isn't used).
-pub fn w12_can_capture_win_key(
-    solo: bool,
-    enabled: bool,
-    fullscreen: bool,
-    quitting: bool,
-    main_window_ready: bool,
-) -> bool {
-    let _ = fullscreen;
-    solo && enabled && !quitting && main_window_ready
 }
 
 pub const W12_STARTKEY_NONE: i32 = 0;
@@ -84,15 +63,6 @@ pub fn w12_start_shortcut_action(
     } else {
         W12_STARTKEY_NONE
     }
-}
-
-pub fn w12_can_trim_native_start_working_set(
-    win_key_enabled: bool,
-    hook_ready: bool,
-    quitting: bool,
-    host_found: bool,
-) -> bool {
-    win_key_enabled && hook_ready && !quitting && host_found
 }
 
 pub fn w12_should_show_pill(wants: bool, fullscreen: bool, fullscreen_peek: bool, taskbar_pill: bool) -> bool {

@@ -177,20 +177,6 @@ pub fn inside(r: RECT, wa: RECT) -> Option<RECT> {
     (to != r).then_some(to)
 }
 
-/// Smart Dialog Placement (`71-18` / `A7`): center a dialog of `(dlg_w, dlg_h)` near its `parent`
-/// window and clamp it cleanly inside `work_area` so it never spawns off-screen or split across monitors.
-pub fn smart_dialog_rect(parent: RECT, dlg_w: i32, dlg_h: i32, work_area: RECT) -> RECT {
-    let w = dlg_w.clamp(120, (work_area.right - work_area.left).max(120));
-    let h = dlg_h.clamp(80, (work_area.bottom - work_area.top).max(80));
-    let cx = (parent.left + parent.right) / 2;
-    let cy = (parent.top + parent.bottom) / 2;
-    let raw_l = cx - w / 2;
-    let raw_t = cy - h / 2;
-    let left = raw_l.clamp(work_area.left, (work_area.right - w).max(work_area.left));
-    let top = raw_t.clamp(work_area.top, (work_area.bottom - h).max(work_area.top));
-    RECT { left, top, right: left + w, bottom: top + h }
-}
-
 /// On a small screen or with large text a window can be larger than its screen: its buttons would be out of reach.
 pub fn keep_on_screen(h: HWND) {
     let mut r = RECT::default();

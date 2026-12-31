@@ -108,25 +108,6 @@ fn photos_real_filter_thumbnails_and_palette() {
 }
 
 #[test]
-fn ini_071_to_080_backward_compatible_migration() {
-    let dir = std::env::temp_dir().join("aether_v080_ini_mig");
-    let _ = std::fs::create_dir_all(&dir);
-    let p = dir.join("settings.ini");
-    std::fs::write(&p, "[shell]\ntheme=dark\naccent=#8B5CF6\n").unwrap();
-
-    let ini = aether_core::ini::IniStore::from_path(&p);
-    assert_eq!(ini.schema_version(), 1);
-    assert!(ini.ensure_compatible_migration().unwrap());
-    assert_eq!(ini.schema_version(), aether_core::ini::CONFIG_SCHEMA_VERSION);
-    assert_eq!(ini.get("shell", "theme").as_deref(), Some("dark"));
-    assert_eq!(ini.get("shell", "accent").as_deref(), Some("#8B5CF6"));
-    // Second call is idempotent.
-    assert!(!ini.ensure_compatible_migration().unwrap());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn spotlight_converter_handles_base_percent_timezone_currency_and_units() {
     use aether_rs::features::start::query::w12_spotlight_answer;
 

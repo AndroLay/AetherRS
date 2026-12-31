@@ -29,6 +29,15 @@ pub const MIN_HOVER_RGB: (u8, u8, u8) = (254, 188, 46);
 pub const MAX_HOVER_RGB: (u8, u8, u8) = (40, 200, 64);
 pub const CLOSE_HOVER_RGB: (u8, u8, u8) = (196, 43, 28);
 
+/// How strong the soft highlight behind `-` and `[]` is: white over a dark title bar, black over a light one.
+pub const fn soft_hover(dark: bool) -> f32 {
+    if dark {
+        0.10
+    } else {
+        0.06
+    }
+}
+
 impl CaptionButton {
     /// Hover accent color for each caption button (`-` amber-orange, `[]` green, `x` Windows red).
     pub const fn hover_rgb(self) -> (u8, u8, u8) {
@@ -98,25 +107,6 @@ pub struct D2DCaptionStyle {
 }
 
 impl D2DCaptionStyle {
-    pub fn from_theme(
-        theme: &ThemeTokens,
-        scale: f32,
-        maximized: bool,
-        hot: Option<CaptionButton>,
-        active: bool,
-        opacity: f32,
-    ) -> Self {
-        Self {
-            scale,
-            maximized,
-            hot,
-            active,
-            opacity,
-            hover_bg: theme.pill_hover,
-            fg: theme.text_primary,
-            fg_inactive: theme.text_muted,
-        }
-    }
 }
 
 /// Render unified vector caption buttons on an `aether-ui` [`DrawCtx`] (DIP).
@@ -137,9 +127,9 @@ pub fn draw_caption_buttons(
     }
     let base_fg = if active { theme.text_secondary } else { theme.text_muted };
     let soft_bg = if theme.dark {
-        Color::rgba(255, 255, 255, 0.10)
+        Color::rgba(255, 255, 255, soft_hover(true))
     } else {
-        Color::rgba(0, 0, 0, 0.06)
+        Color::rgba(0, 0, 0, soft_hover(false))
     };
     let draw_btn = |r: Rect, btn: CaptionButton| {
         let is_hot = hot == Some(btn);

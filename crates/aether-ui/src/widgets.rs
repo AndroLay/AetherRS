@@ -505,15 +505,6 @@ pub struct FocusState {
 }
 
 impl FocusState {
-    pub fn set_count(&mut self, count: usize) {
-        self.count = count;
-        if let Some(i) = self.index {
-            if i >= count {
-                self.index = if count == 0 { None } else { Some(count - 1) };
-            }
-        }
-    }
-
     pub fn next(&mut self) {
         if self.count == 0 {
             self.index = None;

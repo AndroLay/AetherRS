@@ -1,7 +1,7 @@
 //! Tests of the search scores, without registry, files or processes.
 
 use aether_shell_core::search::{
-    w12_search_backspace, w12_search_build_fields, w12_search_make_query, w12_search_score, w12_search_top_add,
+    w12_search_build_fields, w12_search_make_query, w12_search_score, w12_search_top_add,
     w12_search_top_sort, W12SearchHit, W12SearchQuery,
 };
 
@@ -14,11 +14,6 @@ fn hit(reference: i32, score: i32, order: i32) -> W12SearchHit {
         match_len: 1,
         order,
     }
-}
-
-fn as_text(buf: &[u16]) -> String {
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..end])
 }
 
 #[test]
@@ -59,21 +54,4 @@ fn stable_top_results() {
     assert!(heap[0].reference == 1 && heap[0].score == 100);
     assert!(heap[1].reference == 4 && heap[1].score == 100);
     assert!(heap[2].reference == 2 && heap[2].score == 90);
-}
-
-#[test]
-fn backspace_by_word() {
-    let mut text = [0u16; 32];
-    let src: Vec<u16> = "hello world".encode_utf16().collect();
-    text[..src.len()].copy_from_slice(&src);
-    let mut n = w12_search_backspace(&mut text, src.len(), true);
-    assert!(n == 6 && as_text(&text) == "hello ");
-    n = w12_search_backspace(&mut text, n, true);
-    assert!(n == 0 && text[0] == 0);
-
-    text = [0u16; 32];
-    let src: Vec<u16> = "hello".encode_utf16().collect();
-    text[..src.len()].copy_from_slice(&src);
-    n = w12_search_backspace(&mut text, src.len(), false);
-    assert!(n == 4 && as_text(&text) == "hell");
 }

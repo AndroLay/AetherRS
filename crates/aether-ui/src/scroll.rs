@@ -68,13 +68,6 @@ impl ScrollArea {
         self.clamp();
     }
 
-    pub fn set_bounds_2d(&mut self, viewport: Rect, content_w: f32, content_h: f32) {
-        self.viewport = viewport;
-        self.content_w = content_w.max(0.0);
-        self.content_h = content_h.max(0.0);
-        self.clamp();
-    }
-
     pub fn max_y(&self) -> f32 {
         (self.content_h - self.viewport.h).max(0.0)
     }
@@ -103,14 +96,6 @@ impl ScrollArea {
         self.target_y = (self.target_y + delta_dip).clamp(0.0, self.max_y());
         self.wake();
         (self.target_y - before).abs() > 0.01
-    }
-
-    /// Scroll horizontally (`WM_MOUSEHWHEEL` or `Shift+Wheel`). Returns `true` if view moved.
-    pub fn wheel_x(&mut self, delta_dip: f32) -> bool {
-        let before = self.target_x;
-        self.target_x = (self.target_x + delta_dip).clamp(0.0, self.max_x());
-        self.wake();
-        (self.target_x - before).abs() > 0.01
     }
 
     /// Jump directly (e.g. restoring saved gallery scroll memory) with zero inertia lag.

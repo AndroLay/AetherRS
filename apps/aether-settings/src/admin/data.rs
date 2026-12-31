@@ -16,14 +16,13 @@ use windows::Win32::Devices::Properties::{
     DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverProvider,
     DEVPKEY_Device_DriverVersion, DEVPROPTYPE,
 };
-use windows::Win32::Foundation::{DEVPROPKEY, ERROR_SUCCESS};
+use windows::Win32::Foundation::DEVPROPKEY;
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, HKEY,
-    HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ,
-    REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ, REG_VALUE_TYPE,
+    HKEY,
+    HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS,
 };
 use windows::Win32::System::Services::{
     CloseServiceHandle, EnumServicesStatusExW,
@@ -280,80 +279,6 @@ pub struct RegValRow {
     pub name: String,
     pub kind: &'static str,
     pub data: String,
-}
-
-pub fn list_registry(root: RegRoot, subkey: &str) -> (Vec<String>, Vec<RegValRow>) {
-    let mut hk = HKEY::default();
-    let sw = to_wide_z(subkey);
-    let open = unsafe { RegOpenKeyExW(root.hkey(), pcw(&sw), Some(0), KEY_READ, &mut hk) };
-    if open != ERROR_SUCCESS {
-        return (Vec::new(), Vec::new());
-    }
-    let mut subkeys = Vec::new();
-    let mut idx = 0u32;
-    let mut name_buf = vec![0u16; 512];
-    while idx < 500 {
-        let mut len = name_buf.len() as u32;
-        let r = unsafe {
-            RegEnumKeyExW(hk, idx, Some(PWSTR(name_buf.as_mut_ptr())), &mut len, None, None, None, None)
-        };
-        if r != ERROR_SUCCESS {
-            break;
-        }
-        subkeys.push(String::from_utf16_lossy(&name_buf[..len as usize]));
-        idx += 1;
-    }
-    subkeys.sort_few_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
-
-    let mut vals = Vec::new();
-    let mut vidx = 0u32;
-    let mut data_buf = vec![0u8; 4096];
-    while vidx < 500 {
-        let mut nlen = name_buf.len() as u32;
-        let mut dlen = data_buf.len() as u32;
-        let mut vtype = 0u32;
-        let r = unsafe {
-            RegEnumValueW(
-                hk,
-                vidx,
-                Some(PWSTR(name_buf.as_mut_ptr())),
-                &mut nlen,
-                None,
-                Some(&mut vtype),
-                Some(data_buf.as_mut_ptr()),
-                Some(&mut dlen),
-            )
-        };
-        if r != ERROR_SUCCESS {
-            break;
-        }
-        let mut name = String::from_utf16_lossy(&name_buf[..nlen as usize]);
-        if name.is_empty() {
-            name = "(Default)".into();
-        }
-        let raw = &data_buf[..(dlen as usize).min(data_buf.len())];
-        let (kind, data) = match REG_VALUE_TYPE(vtype) {
-            REG_SZ => ("REG_SZ", read_wide_z(raw)),
-            REG_EXPAND_SZ => ("REG_EXPAND_SZ", read_wide_z(raw)),
-            REG_DWORD if raw.len() >= 4 => {
-                let v = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-                ("REG_DWORD", format!("0x{v:08X} ({v})"))
-            }
-            REG_QWORD if raw.len() >= 8 => {
-                let v = u64::from_le_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]]);
-                ("REG_QWORD", format!("0x{v:016X} ({v})"))
-            }
-            REG_BINARY => {
-                let hex: Vec<String> = raw.iter().take(16).map(|b| format!("{b:02X}")).collect();
-                ("REG_BINARY", hex.join(" "))
-            }
-            _ => ("REG_DATA", format!("{} bytes", raw.len())),
-        };
-        vals.push(RegValRow { name, kind, data });
-        vidx += 1;
-    }
-    let _ = unsafe { RegCloseKey(hk) };
-    (subkeys, vals)
 }
 
 // ---- Device Manager & Installed Drivers ----

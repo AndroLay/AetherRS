@@ -19,10 +19,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1HwndRenderTarget,
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1HwndRenderTarget,
     ID2D1LinearGradientBrush, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_BITMAP_PROPERTIES,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
     D2D1_LAYER_PARAMETERS, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
@@ -173,11 +172,6 @@ struct CachedLayout {
     last_frame: u32,
 }
 
-struct CachedBitmap {
-    bmp: ID2D1Bitmap,
-    last_frame: u32,
-}
-
 /// Per-frame Direct2D drawing context operating in DIP coordinates.
 pub struct DrawCtx {
     rt: ID2D1RenderTarget,
@@ -189,7 +183,6 @@ pub struct DrawCtx {
     formats: RefCell<HashMap<FontSpec, IDWriteTextFormat>>,
     layouts: RefCell<HashMap<(String, FontSpec, i32, i32), CachedLayout>>,
     gradients: RefCell<HashMap<[u8; 8], ID2D1LinearGradientBrush>>,
-    bitmaps: RefCell<HashMap<u64, CachedBitmap>>,
 }
 
 impl DrawCtx {
@@ -211,21 +204,7 @@ impl DrawCtx {
             formats: RefCell::new(HashMap::new()),
             layouts: RefCell::new(HashMap::new()),
             gradients: RefCell::new(HashMap::new()),
-            bitmaps: RefCell::new(HashMap::new()),
         })
-    }
-
-    /// Access the underlying `ID2D1RenderTarget` for advanced custom drawing (e.g. video frame).
-    pub fn raw_target(&self) -> &ID2D1RenderTarget {
-        &self.rt
-    }
-
-    /// Wrap an external `ID2D1RenderTarget` (e.g. Media Player's `ID2D1DeviceContext`) so it
-    /// can render all `aether-ui` widgets seamlessly on top of hardware video.
-    pub fn wrap_external(rt: ID2D1RenderTarget, scale: f32, target_id: u32) -> Option<Self> {
-        // SAFETY: shared DirectWrite factory.
-        let dw: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.ok()?;
-        Self::from_target(rt, dw, scale, target_id)
     }
 
     pub fn set_scale(&mut self, scale: f32) {
@@ -251,9 +230,6 @@ impl DrawCtx {
         let now = self.frame.get();
         if now.is_multiple_of(240) {
             self.layouts
-                .borrow_mut()
-                .retain(|_, v| now.wrapping_sub(v.last_frame) < 240);
-            self.bitmaps
                 .borrow_mut()
                 .retain(|_, v| now.wrapping_sub(v.last_frame) < 240);
             let mut g = self.gradients.borrow_mut();
@@ -576,62 +552,6 @@ impl DrawCtx {
         }
     }
 
-    /// Upload (cached by `cache_key`) and draw a premultiplied BGRA8 image into `dest`.
-    pub fn draw_bgra_cached(
-        &self,
-        cache_key: u64,
-        w: u32,
-        h: u32,
-        bgra: &[u8],
-        dest: Rect,
-        crisp_nearest: bool,
-    ) {
-        if w == 0 || h == 0 || bgra.len() < (w as usize * h as usize * 4) {
-            return;
-        }
-        let now = self.frame.get();
-        let bmp = {
-            let mut cache = self.bitmaps.borrow_mut();
-            if let Some(hit) = cache.get_mut(&cache_key) {
-                hit.last_frame = now;
-                hit.bmp.clone()
-            } else {
-                let props = D2D1_BITMAP_PROPERTIES {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                    },
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                };
-                // SAFETY: `bgra` length verified above for `w * h * 4` bytes.
-                let Ok(b) = (unsafe {
-                    self.rt.CreateBitmap(
-                        D2D_SIZE_U { width: w, height: h },
-                        Some(bgra.as_ptr().cast()),
-                        w * 4,
-                        &props,
-                    )
-                }) else {
-                    return;
-                };
-                if cache.len() > 256 {
-                    cache.clear();
-                }
-                cache.insert(cache_key, CachedBitmap { bmp: b.clone(), last_frame: now });
-                b
-            }
-        };
-        let mode = if crisp_nearest {
-            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
-        } else {
-            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
-        };
-        // SAFETY: live bitmap created on this render target.
-        unsafe {
-            self.rt.DrawBitmap(&bmp, Some(&dest.to_d2d()), 1.0, mode, None);
-        }
-    }
 }
 
 /// Owns the Direct2D factory + `ID2D1HwndRenderTarget` with automatic GPU->Software fallback
@@ -745,10 +665,6 @@ impl UiSurface {
                 sticky_soft_path: Some(sticky_soft_path),
             })
         }
-    }
-
-    pub fn is_software(&self) -> bool {
-        self.force_software
     }
 
     /// Call immediately after the first `dc.end_frame().is_ok()` to clear the startup crash probe.

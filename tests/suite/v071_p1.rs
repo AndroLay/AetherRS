@@ -141,9 +141,8 @@ fn privacy_activity_and_format_classifier_and_screenshot_name() {
 }
 
 #[test]
-fn settings_store_undo_and_smart_dialog_placement() {
+fn settings_store_undo() {
     use aether_rs::aether_settings::model::Store;
-    use windows::Win32::Foundation::RECT;
 
     let dir = std::env::temp_dir().join("aetherrs_v071_undo_test");
     let _ = std::fs::create_dir_all(&dir);
@@ -158,11 +157,6 @@ fn settings_store_undo_and_smart_dialog_placement() {
     assert_eq!(undone.1, "tb_midclick");
     assert_eq!(store.get("shell", "tb_midclick"), None);
     let _ = std::fs::remove_dir_all(&dir);
-
-    let wa = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
-    let parent_near_edge = RECT { left: 1700, top: 800, right: 1920, bottom: 1040 };
-    let dlg = aether_core::app_frame::smart_dialog_rect(parent_near_edge, 400, 300, wa);
-    assert!(dlg.left >= wa.left && dlg.right <= wa.right && dlg.top >= wa.top && dlg.bottom <= wa.bottom);
 }
 
 #[test]

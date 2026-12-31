@@ -79,10 +79,6 @@ impl Json {
         self.get(key)?.as_u64()
     }
 
-    pub fn get_f64(&self, key: &str) -> Option<f64> {
-        self.get(key)?.as_f64()
-    }
-
     pub fn get_bool(&self, key: &str) -> Option<bool> {
         self.get(key)?.as_bool()
     }

@@ -457,39 +457,6 @@ pub fn w12_hist_forward(h: &mut W12Hist) -> i32 {
     }
 }
 
-/// Width of one tab (any unit): the bar is divided evenly, then clamped to [min_w, max_w].
-pub fn w12_fm_tab_width(n: i32, avail: i32, min_w: i32, max_w: i32) -> i32 {
-    let mut w = if n > 0 { avail / n } else { max_w };
-    if w < min_w {
-        w = min_w;
-    }
-    if w > max_w {
-        w = max_w;
-    }
-    w
-}
-
-/// The slot at x: 0..n-1 = tab, n = the "+" button (right after the last tab), -1 = nothing.
-pub fn w12_fm_tab_slot_at(x: i32, n: i32, tab_w: i32, plus_w: i32) -> i32 {
-    if x < 0 || tab_w <= 0 {
-        return -1;
-    }
-    let span = n.saturating_mul(tab_w);
-    if x < span {
-        return x / tab_w;
-    }
-    if x < span.saturating_add(plus_w) {
-        return n;
-    }
-    -1
-}
-
-/// The close box (x) at the tab's right edge: [right - pad - size, right - pad).
-pub fn w12_fm_tab_close_hit(x: i32, tab_left: i32, tab_w: i32, size: i32, pad: i32) -> bool {
-    let right = tab_left + tab_w - pad;
-    x >= right - size && x < right
-}
-
 /// Commands that need a selection (gray without one): Cut, Copy, Rename, Delete.
 pub fn w12_fm_cmd_needs_selection(cmd: i32) -> bool {
     cmd == W12FC_CUT || cmd == W12FC_COPY || cmd == W12FC_RENAME || cmd == W12FC_DELETE
@@ -569,30 +536,6 @@ pub fn w12_fm_sort_next(cur: W12FmSort, clicked: i32) -> W12FmSort {
         s.desc = !cur.desc;
     }
     s
-}
-
-/// Is the path INSIDE the folder (below it; the folder itself doesn't count)? ASCII case ignored, boundary at '\'. No
-/// folder or an empty one = no filter. A folder that ends in '\' (e.g. "C:\") is a direct parent.
-pub fn w12_fm_under_folder(path: &str, folder: Option<&str>) -> bool {
-    let f = match folder {
-        Some(s) => to_units(s),
-        None => return true,
-    };
-    if f.is_empty() {
-        return true;
-    }
-    let p = to_units(path);
-    let flen = f.len();
-    if p.len() <= flen {
-        return false;
-    }
-    for i in 0..flen {
-        if w12_fm_fold_ascii(p[i]) != w12_fm_fold_ascii(f[i]) {
-            return false;
-        }
-    }
-    let ends_sep = f[flen - 1] == U_BACKSLASH;
-    ends_sep || p[flen] == U_BACKSLASH
 }
 
 /// Arguments for explorer.exe: "<path>" or /select,"<path>". An empty path = no arguments. A path with a quote is

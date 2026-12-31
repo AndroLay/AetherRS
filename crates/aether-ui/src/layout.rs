@@ -74,10 +74,6 @@ impl Rect {
         }
     }
 
-    pub fn translate(self, dx: f32, dy: f32) -> Self {
-        Self { x: self.x + dx, y: self.y + dy, w: self.w, h: self.h }
-    }
-
     pub fn to_d2d(self) -> D2D_RECT_F {
         D2D_RECT_F {
             left: self.x,
@@ -162,20 +158,6 @@ pub struct GridLayout {
 }
 
 impl GridLayout {
-    pub fn fit_columns(area: Rect, min_cell_w: f32, aspect_h_over_w: f32, gap: f32) -> Self {
-        let cols = (((area.w + gap) / (min_cell_w + gap)).floor() as usize).max(1);
-        let cell_w = ((area.w - gap * (cols as f32 - 1.0)) / cols as f32).max(1.0);
-        let cell_h = (cell_w * aspect_h_over_w).max(1.0);
-        Self {
-            origin_x: area.x,
-            origin_y: area.y,
-            cols,
-            cell_w,
-            cell_h,
-            gap,
-        }
-    }
-
     pub fn fixed_columns(area: Rect, cols: usize, cell_h: f32, gap: f32) -> Self {
         let cols = cols.max(1);
         let cell_w = ((area.w - gap * (cols as f32 - 1.0)) / cols as f32).max(1.0);

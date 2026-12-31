@@ -58,11 +58,6 @@ fn is_sep(c: u16) -> bool {
     c < 128 && matches!(c as u8, b' ' | b'-' | b'_' | b'.' | b'(' | b'/' | b'&')
 }
 
-/// ASCII whitespace.
-fn is_space(c: u16) -> bool {
-    c < 128 && matches!(c as u8, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r')
-}
-
 /// The UTF-16 units of `s` up to the first NUL, at most `max`.
 fn units_until_nul(s: &str, max: usize) -> Vec<u16> {
     s.encode_utf16().take_while(|&c| c != 0).take(max).collect()
@@ -277,28 +272,6 @@ pub fn w12_search_top_sort(hits: &mut [W12SearchHit]) {
         }
         hits[j] = value;
     }
-}
-
-/// Deletes one character, or a word with `control_down`. Gives the new length and writes a NUL there. `length` is
-/// limited to the length of `text`.
-pub fn w12_search_backspace(text: &mut [u16], length: usize, control_down: bool) -> usize {
-    let length = length.min(text.len());
-    if length == 0 {
-        return 0;
-    }
-    let mut cut = length;
-    if control_down {
-        while cut > 0 && is_space(text[cut - 1]) {
-            cut -= 1;
-        }
-        while cut > 0 && !is_space(text[cut - 1]) {
-            cut -= 1;
-        }
-    } else {
-        cut -= 1;
-    }
-    text[cut] = 0;
-    cut
 }
 
 /// Letters that differ between `a` and `b`: inserted, missing, wrong, or two swapped neighbours. Stops above `max`.

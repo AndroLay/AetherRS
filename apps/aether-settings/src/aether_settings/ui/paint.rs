@@ -207,7 +207,8 @@ impl App {
                 self.text(glyph, &self.fonts.cap, r, mix(c, rgb(255, 255, 255), k));
             } else {
                 if k > 0.005 {
-                    let soft = if self.dark { alpha(rgb(255, 255, 255), 0.10 * k) } else { alpha(rgb(0, 0, 0), 0.06 * k) };
+                    let white = if self.dark { 255 } else { 0 };
+                    let soft = alpha(rgb(white, white, white), aether_ui::caption::soft_hover(self.dark) * k);
                     self.fill(r, 0.0, soft);
                 }
                 let hl = rgb(accent_rgb.0, accent_rgb.1, accent_rgb.2);

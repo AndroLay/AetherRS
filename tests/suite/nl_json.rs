@@ -1,7 +1,7 @@
 //! Tests of the NectarLink JSON parser, without registry, files or processes.
 
 use aether_rs::nl_json::{
-    nl_json_parse_api_token, nl_json_parse_devices, nl_json_read_bool, NlJsonApiToken,
+    nl_json_parse_api_token, nl_json_parse_devices, NlJsonApiToken,
     NlJsonDeviceList,
 };
 
@@ -59,13 +59,9 @@ fn empty_and_malformed_responses() {
 fn token_and_boolean_settings() {
     let token_json = "{\"port\":53320,\"token\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}";
     let invalid_token = "{\"port\":53320,\"token\":\"short\"}";
-    let settings = "{\"theme\":\"dark\",\"awayMode\":true,\"localApiEnabled\":true}";
     let mut token = NlJsonApiToken::default();
-    let mut away = false;
     assert!(nl_json_parse_api_token(token_json.as_bytes(), &mut token));
     assert_eq!(token.port, 53320);
     assert_eq!(c_text(&token.token).len(), 64);
     assert!(!nl_json_parse_api_token(invalid_token.as_bytes(), &mut token));
-    assert!(nl_json_read_bool(settings.as_bytes(), "awayMode", Some(&mut away)));
-    assert!(away);
 }

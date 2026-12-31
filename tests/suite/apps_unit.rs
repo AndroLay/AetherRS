@@ -1,7 +1,7 @@
 //! Unit tests for pure logic across AetherRS apps (Calculator, Disk Cleanup, System Tools, Apps registry metadata).
 
 use std::path::PathBuf;
-use aether_rs::admin::data::{list_devices, list_registry, list_services, list_volumes, RegRoot};
+use aether_rs::admin::data::{list_devices, list_services, list_volumes};
 use aether_shell_core::programs::apps::{ALL_APPS, APPS, default_apps_uri, PHOTOS};
 use aether_rs::calc::engine::{fmt_num, fmt_with_commas, CalcEngine, ConvKind, Mode, Op, Radix};
 use aether_rs::cleanup::scan::{clean_selected, fmt_bytes, scan_categories};
@@ -98,8 +98,6 @@ fn admin_live_queries_and_app_table_invariants() {
     assert!(!list_volumes().is_empty());
     assert!(!list_services().is_empty());
     assert!(!list_devices().is_empty());
-    let (subs, vals) = list_registry(RegRoot::Hklm, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
-    assert!(!subs.is_empty() || !vals.is_empty());
 
     let mut keys = std::collections::HashSet::new();
     for a in ALL_APPS {
@@ -216,20 +214,6 @@ fn explorer_address_bar_word_boundaries() {
     assert_eq!(w12_edit_prev_word(&words, 8), 0);
     assert_eq!(w12_edit_next_word(&words, 0), 8);
     assert_eq!(w12_edit_next_word(&words, 8), words.len());
-}
-
-#[test]
-fn settings_parse_active_power_plan() {
-    use aether_rs::aether_settings::model::parse_active_power_plan;
-
-    let sample = "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)\r\n";
-    assert_eq!(parse_active_power_plan(sample).as_deref(), Some("Balanced"));
-
-    let perf = "Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)";
-    assert_eq!(parse_active_power_plan(perf).as_deref(), Some("High performance"));
-
-    assert_eq!(parse_active_power_plan("no parens here"), None);
-    assert_eq!(parse_active_power_plan("Power Scheme GUID: ()"), None);
 }
 
 #[test]

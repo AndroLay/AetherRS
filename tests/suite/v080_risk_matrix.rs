@@ -174,7 +174,6 @@ fn risk_3_ipc_open_target_allowlist() {
 #[test]
 fn risk_4_hidpi_and_tiny_zero_viewport_bounds() {
     use aether_core::scroll_math::{clamp_f32_safe, clamp_i32_safe, ScrollbarMetrics};
-    use aether_shell_core::{dip_to_px, dpi_scale, px_to_dip, MonitorRect};
 
     // Inverted/NaN clamps never panic.
     assert_eq!(clamp_f32_safe(50.0, 100.0, 20.0), 20.0);
@@ -194,19 +193,6 @@ fn risk_4_hidpi_and_tiny_zero_viewport_bounds() {
         let _ = ScrollbarMetrics::compute(0.0, track, vp, content, scroll, 36.0);
         let _ = ScrollbarMetrics::compute_i32(0, track as i32, vp as i32, content as i32, scroll as i32, 24);
     }
-
-    // HiDPI scaling across 100%..200% and multi-monitor negative coordinates.
-    for dpi in [96u32, 120, 144, 168, 192] {
-        let s = dpi_scale(dpi);
-        assert!(s >= 1.0 && s <= 2.5);
-        let px = dip_to_px(100.0, dpi);
-        let back = px_to_dip(px, dpi);
-        assert!((back - 100.0).abs() <= 1.0);
-    }
-    let left_mon = MonitorRect { left: -1920, top: 0, right: 0, bottom: 1080 };
-    assert_eq!(left_mon.clamp_rect(-2000, -50, 400, 300), (-1920, 0));
-    let zero_mon = MonitorRect { left: 0, top: 0, right: 0, bottom: 0 };
-    assert_eq!(zero_mon.clamp_rect(10, 10, 400, 300), (0, 0));
 }
 
 #[test]

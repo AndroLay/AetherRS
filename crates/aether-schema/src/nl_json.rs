@@ -1,6 +1,5 @@
 //! A small JSON parser for the Neon Link replies. Buffers are `[u8; N]` with a NUL; tokens are cut to fit, secrets
 //! are wiped with volatile writes, and numbers saturate at 32 bits. The `nl_json_parse_*` functions fill `out`;
-//! `nl_json_read_bool` accepts `None`.
 
 use std::path::PathBuf;
 use std::ptr;
@@ -50,10 +49,8 @@ pub fn refresh_installed() -> bool {
 
 const MAX_DEVICES_JSON: usize = 32768;
 const MAX_TOKEN_JSON: usize = 4096;
-const MAX_BOOL_JSON: usize = 65536;
 const MAX_SKIP_DEPTH: u32 = 24;
 const KEY_CAP: usize = 48;
-const ROOT_KEY_CAP: usize = 64;
 const BATTERY_KEY_CAP: usize = 32;
 const PLATFORM_CAP: usize = 24;
 
@@ -621,56 +618,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// finds a bool in the root object; other keys are skipped. `out` is only filled on success.
-    fn read_root_bool(&mut self, wanted: &[u8], out: Option<&mut bool>) -> bool {
-        let mut found = false;
-        let mut value = false;
-        if !self.take(b'{') {
-            return false;
-        }
-        self.white();
-        if self.take(b'}') {
-            return false;
-        }
-        loop {
-            let mut key = [0u8; ROOT_KEY_CAP];
-            if !self.read_string(Some(&mut key[..])) {
-                return false;
-            }
-            if !self.take(b':') {
-                return false;
-            }
-            if c_eq(&key, wanted) {
-                if found {
-                    return false;
-                }
-                let Some(v) = self.read_bool() else {
-                    return false;
-                };
-                value = v;
-                found = true;
-            } else if !self.skip_value(0) {
-                return false;
-            }
-            self.white();
-            if self.take(b'}') {
-                break;
-            }
-            if !self.take(b',') {
-                return false;
-            }
-            self.white();
-        }
-        self.white();
-        if !self.at_end() || !found {
-            return false;
-        }
-        if let Some(out) = out {
-            *out = value;
-        }
-        true
-    }
-
     /// the root object has to contain `ok` (true) and `devices`; nothing may follow it.
     fn parse_devices(&mut self, out: &mut NlJsonDeviceList) -> bool {
         let mut result = NlJsonDeviceList::default();
@@ -818,12 +765,4 @@ pub fn nl_json_parse_api_token(json: &[u8], out: &mut NlJsonApiToken) -> bool {
         return fail_token(out);
     }
     Parser::new(json).parse_api_token(out)
-}
-
-/// reads a bool from a key of the root object. `out` is not touched on failure.
-pub fn nl_json_read_bool(json: &[u8], key: &str, out: Option<&mut bool>) -> bool {
-    if json.is_empty() || json.len() > MAX_BOOL_JSON {
-        return false;
-    }
-    Parser::new(json).read_root_bool(c_str(key.as_bytes()), out)
 }

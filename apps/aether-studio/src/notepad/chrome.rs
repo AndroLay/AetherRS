@@ -14,8 +14,6 @@ const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
 const RIGHT_VC: u32 = 2 | 4 | 32 | 2048;
 /// Flag DT_END_ELLIPSIS.
 const ELLIPSIS: u32 = 32768;
-/// Color of the window's close button under the pointer.
-const CLOSE_HOT: u32 = 0xC42B1C;
 
 /// The window's main areas. Worked out again on every paint and resize.
 #[derive(Clone, Copy, Debug, Default)]
@@ -183,7 +181,8 @@ pub fn paint_title(
     let cl = R::new(t.r - cap, t.t, t.r, t.b);
     let ic = p(10);
     let is_dark = ((th.title >> 16) & 0xFF) < 128;
-    let soft_hot = if is_dark { mix(th.title, 0xFFFFFF, 26) } else { mix(th.title, 0x000000, 15) };
+    let soft = (aether_ui::caption::soft_hover(is_dark) * 255.0).round() as u32;
+    let soft_hot = mix(th.title, if is_dark { 0xFFFFFF } else { 0x000000 }, soft);
     let pack = |(r, g, b): (u8, u8, u8)| ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
     let min_hot = hover == Some(Hit::Min);
     let max_hot = hover == Some(Hit::Max);
@@ -195,7 +194,7 @@ pub fn paint_title(
         cx.cv.fill(mx, soft_hot);
     }
     if cls_hot {
-        cx.cv.fill(cl, CLOSE_HOT);
+        cx.cv.fill(cl, pack(aether_ui::caption::CLOSE_HOVER_RGB));
     }
     let min_col = if min_hot { pack(aether_ui::caption::MIN_HOVER_RGB) } else { th.text };
     let max_col = if max_hot { pack(aether_ui::caption::MAX_HOVER_RGB) } else { th.text };

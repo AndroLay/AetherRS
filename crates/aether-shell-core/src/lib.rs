@@ -63,40 +63,10 @@ impl MonitorRect {
         self.bottom - self.top
     }
 
-    /// Clamp a child window rectangle `(w, h)` so it stays completely inside `self`.
-    pub fn clamp_rect(self, x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
-        let max_x = (self.right - w).max(self.left);
-        let max_y = (self.bottom - h).max(self.top);
-        (x.clamp(self.left, max_x), y.clamp(self.top, max_y))
-    }
 }
 
 /// Convert DPI (`96`, `120`, `144`, `192`, ...) into scale factor (`1.0`, `1.25`, `1.5`, `2.0`).
 #[inline]
 pub fn dpi_scale(dpi: u32) -> f32 {
     (dpi.max(96) as f32) / 96.0
-}
-
-#[inline]
-pub fn dip_to_px(dip: f32, dpi: u32) -> i32 {
-    (dip * dpi_scale(dpi)).round() as i32
-}
-
-#[inline]
-pub fn px_to_dip(px: i32, dpi: u32) -> f32 {
-    (px as f32) / dpi_scale(dpi)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn monitor_clamp_handles_tiny_and_normal_bounds() {
-        let m = MonitorRect { left: 0, top: 0, right: 1920, bottom: 1080 };
-        assert_eq!(m.clamp_rect(1800, 1000, 400, 300), (1520, 780));
-        assert_eq!(m.clamp_rect(-50, -20, 400, 300), (0, 0));
-        let tiny = MonitorRect { left: 0, top: 0, right: 100, bottom: 80 };
-        assert_eq!(tiny.clamp_rect(20, 20, 400, 300), (0, 0));
-    }
 }
