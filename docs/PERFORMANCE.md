@@ -6,19 +6,23 @@ What was measured, how, and what the numbers don't say.
 
 ## 1. How it was measured
 
-- **Where:** a virtual PC with Windows 11 (build 26100), 4 processor cores, 4 GB of memory, and no graphics card. Each side started from the same saved state: install, restart, wait about three minutes, then read for 60 seconds without touching anything.
-- **When:** 31 December 2026, one reading per side. Opening an app was measured three times; the middle value counts.
+- **Where:** a virtual PC with Windows 11 (build 26100), 4 processor cores, 4 GB of memory, and no graphics card. Each side started from the same saved state: install, restart, wait until the desktop stands and about two minutes more, then read twice for 50 seconds without touching anything.
+- **When:** the desktop at rest on 1 January 2027, two readings per side, of which the mean counts; both were nearly the same. Opening an app on 31 December 2026, three times; the middle value counts.
 - **Memory** is the *private working set*, what Task Manager shows as "Memory": what a program uses for itself alone. Memory that programs share is not counted, on both sides.
 - **The Windows desktop** is Explorer with Start, Search, Widgets and their helpers. **AetherRS** is every running `aether*` program, plus the part of the Windows desktop that keeps running.
 
 ## 2. The desktop at rest
 
-| | Windows desktop | AetherRS only |
-| --- | ---: | ---: |
-| Memory of the desktop | 199 MB | **18 MB** |
-| Processor time, of one core | 1.28% | **0.41%** |
+| | Windows desktop | AetherRS only | AetherRS only, 8 widgets |
+| --- | ---: | ---: | ---: |
+| Memory of the desktop | 180 MB | **17 MB** | **22 MB** |
+| Processor time, of one core | 0.33% | 0.37% | 1.64% |
 
-- The 18 MB are 12 MB of AetherRS and 6 MB of `ShellHost.exe`, which Windows keeps running.
+- The 17 MB are 11 MB of AetherRS and 6 MB of `ShellHost.exe`, which Windows keeps running.
+- *AetherRS only* is as installed, with the two widgets System and Calendar. *8 widgets* is the ready-made desktop Aurora: clock, calendar, system, network, to do, top processes, search and shortcuts, and the processor and memory in the bar.
+- The processor time at rest is about the same on both sides. Live graphs and the list of processes are read and drawn again and again, so a desktop full of them needs more. Without a graphics card, as here, drawing costs the processor more than on a real PC.
+- After signing in, Explorer stays until Windows has started the programs of the user, and leaves then. On this virtual PC that took a minute or two after an installation, and until then both desktops are in memory.
+- An earlier reading of 31 December gave Windows 199 MB and 1.28%, AetherRS 18 MB and 0.41%. Windows was busy with something at that moment, so its processor time was too high.
 - Not running in *AetherRS only*: Explorer, the Start and Search hosts, Widgets with its six web processes, and the helper for resuming from a phone.
 - In *Side by side* and *Apps only* the Windows desktop stays, so its share comes on top of that of AetherRS.
 - The memory of the whole PC is not compared: Windows Update and Defender were at work and use more than either desktop.

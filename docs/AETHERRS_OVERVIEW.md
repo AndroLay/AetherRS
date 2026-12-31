@@ -6,7 +6,7 @@
 
 - **Reversible & non-destructive:** AetherRS installs per-user under `%LOCALAPPDATA%\AetherRS` and **never modifies `HKLM\...\Winlogon\Shell`**. Press `Ctrl+Alt+Shift+Backspace` or choose *Switch to Windows* at any time to return to Windows Explorer immediately.
 - **Modular 28-binary architecture:** Each capability lives in its own focused executable (`aethershell.exe`, `aetherfiles.exe`, `aethersettings.exe`, `aetherstore.exe`, `aethertaskmgr.exe`, `aethernotepad.exe`, `aetherphotos.exe`, `aethermedia.exe`, `aethercopy.exe`, `aethercleanup.exe`, `aethervolmixer.exe`, `aetherwall.exe`, `aethertools.exe`, `aethersetup.exe`, and companion tools) built on 19 internal crates in `crates/`.
-- **Measured performance:** On a clean Windows 11 the whole desktop used 18 MB of memory at rest, the Windows desktop 199 MB. [`docs/PERFORMANCE.md`](PERFORMANCE.md) has all numbers and how they were measured.
+- **Measured performance:** On a clean Windows 11 the whole desktop used 17 MB of memory at rest, the Windows desktop 180 MB. [`docs/PERFORMANCE.md`](PERFORMANCE.md) has all numbers and how they were measured.
 
 ## Core Capabilities
 
