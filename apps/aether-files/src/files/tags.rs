@@ -140,8 +140,6 @@ fn save_store(st: &TagStore) {
     if st.unreadable {
         return;
     }
-    let dir = data_dir();
-    let _ = std::fs::create_dir_all(&dir);
     let mut out = String::from("# AetherRS File Tags\r\n[colors]\r\n");
     for (k, v) in &st.colors {
         out.push_str(&format!("{k}=#{:06X}\r\n", v & 0x00FF_FFFF));
@@ -156,11 +154,7 @@ fn save_store(st: &TagStore) {
             out.push_str("\r\n");
         }
     }
-    // Through a temporary file, so a crash or a full disk keeps the old tags.
-    let tmp = tags_path().with_extension(format!("tmp{}", std::process::id()));
-    if std::fs::write(&tmp, out).is_err() || std::fs::rename(&tmp, tags_path()).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    } else {
+    if aether_core::save::keep(tags_path(), out) {
         TAG_EPOCH.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -213,12 +207,12 @@ pub fn rename_tag(old_name: &str, new_name: &str) -> bool {
     let old_dir = tags_root().join(safe_name(&old_key));
     let new_dir = tags_root().join(safe_name(&clean));
     if old_dir.is_dir() && old_dir != new_dir {
-        let _ = std::fs::rename(&old_dir, &new_dir);
+        aether_core::save::noted("tag folder", std::fs::rename(&old_dir, &new_dir));
     }
     let old_idx = tag_index_path(&old_key);
     let new_idx = tag_index_path(&clean);
     if old_idx.is_file() && old_idx != new_idx {
-        let _ = std::fs::rename(&old_idx, &new_idx);
+        aether_core::save::noted("tag index", std::fs::rename(&old_idx, &new_idx));
     }
     true
 }
@@ -387,10 +381,7 @@ pub fn materialize_tag(tag: &str) -> Option<PathBuf> {
             idx.push_str(&format!("{name}\t{}\n", f.display()));
         }
     }
-    if let Some(d) = index.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(&index, idx);
+    aether_core::save::keep(&index, idx);
     Some(dir)
 }
 

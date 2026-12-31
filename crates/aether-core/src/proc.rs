@@ -257,6 +257,23 @@ pub fn open(owner: HWND, file: &str, args: &str, dir: &str) -> Result<(), u32> {
     unsafe { ShellExecuteExW(&mut si) }.map_err(|e| win32_code(&e))
 }
 
+/// Start one of our own programs. When it does not work boot.log has a line, and with an `owner` the user is told.
+pub fn run(owner: Option<HWND>, exe: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> bool {
+    std::process::Command::new(exe).args(args).spawn().map_err(|e| not_started(owner, exe, &e)).is_ok()
+}
+
+fn not_started(owner: Option<HWND>, exe: &Path, e: &std::io::Error) {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let name = exe.file_name().unwrap_or_default().to_string_lossy();
+    crate::log::log(&format!("not started: {name}: {e}"));
+    if let Some(h) = owner {
+        let parent = (!h.is_invalid()).then_some(h);
+        // SAFETY: the texts live through the call; a window that is gone only makes the message stand alone.
+        unsafe { MessageBoxW(parent, &HSTRING::from(e.to_string()), &HSTRING::from(&*name), MB_OK | MB_ICONERROR) };
+    }
+}
+
 /// An HRESULT made of a Win32 error is given as that error.
 fn win32_code(e: &windows::core::Error) -> u32 {
     let code = e.code().0 as u32;

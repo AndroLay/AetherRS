@@ -5433,3 +5433,4 @@ Only while open = Hanya saat terbuka
 Thin accent = Aksen tipis
 Monospace = Lebar tetap
 Segmented top pills & command bar = Bilah atas berkelompok & bilah pencarian
+Not saved: {} = Tidak tersimpan: {}

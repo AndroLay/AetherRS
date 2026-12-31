@@ -43,12 +43,12 @@ pub fn remember(list: &mut Vec<PathBuf>, p: &Path) {
     save(list);
 }
 
-/// Writes the list to `recent.txt`. A failure is ignored, because the list is only a convenience.
+/// Writes the list to `recent.txt`.
 fn save(list: &[PathBuf]) {
     let mut text = String::new();
     for p in list {
         text.push_str(&p.to_string_lossy());
         text.push('\n');
     }
-    let _ = store::write_text(&file(), &text);
+    aether_core::save::keep(file(), text);
 }

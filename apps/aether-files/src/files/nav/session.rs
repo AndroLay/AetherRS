@@ -10,8 +10,6 @@ fn session_path() -> PathBuf {
 }
 
 pub fn save_session(paths: &[String]) {
-    let dir = data_dir();
-    let _ = std::fs::create_dir_all(&dir);
     let kept: Vec<&str> = paths
         .iter()
         .map(|s| s.trim())
@@ -21,7 +19,7 @@ pub fn save_session(paths: &[String]) {
     if kept.is_empty() {
         let _ = std::fs::remove_file(session_path());
     } else {
-        let _ = std::fs::write(session_path(), kept.join("\r\n"));
+        aether_core::save::keep(session_path(), kept.join("\r\n"));
     }
 }
 

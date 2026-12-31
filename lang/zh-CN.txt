@@ -5433,3 +5433,4 @@ Only while open = 仅在打开时
 Thin accent = 细强调色
 Monospace = 等宽
 Segmented top pills & command bar = 顶部分段胶囊与搜索栏
+Not saved: {} = 未保存：{}

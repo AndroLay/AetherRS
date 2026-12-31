@@ -173,11 +173,12 @@ impl App {
             items.push((d.origin.clone(), d.keep.as_ref().map(|k| k.0.clone())));
         }
         store::save_session(&self.dir, act, &items);
-        if errs.is_empty() {
-            Ok(())
-        } else {
-            Err(errs.join("\n"))
+        let trouble = errs.join("\n");
+        if trouble != self.trouble && !trouble.is_empty() {
+            crate::log::log(&format!("notepad: not saved: {trouble}"));
         }
+        self.trouble.clone_from(&trouble);
+        if trouble.is_empty() { Ok(()) } else { Err(trouble) }
     }
 
     /// Files that changed on disk are read again, unless there are unsaved changes: then saving asks.

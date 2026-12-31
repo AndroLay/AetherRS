@@ -110,6 +110,8 @@ pub struct App {
     /// The keyboard is in the search bar.
     pub pill_focus: bool,
     pub recent: Vec<PathBuf>,
+    /// Why the last try to keep the notes did not work. The status bar shows it.
+    pub trouble: String,
     pub geo: Geo,
     /// Hits from the last paint.
     pub hits: Vec<(R, Hit)>,
@@ -202,6 +204,7 @@ impl App {
             },
             pill_focus: false,
             recent: recent::load(),
+            trouble: String::new(),
             geo: Geo::default(),
             hits: Vec::new(),
             hover: None,

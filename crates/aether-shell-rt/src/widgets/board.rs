@@ -191,24 +191,7 @@ pub fn widgets_load() {
 /// Persist the current widget board layout and visual customization to `widgets.ini`.
 pub(super) fn widgets_save() {
     let text = WG.board.borrow().format_ini();
-    let _ = write_atomic(&widgets_ini_path(), &text);
-}
-
-/// Write to a temp file, flush it to disk, then replace the target. A crash mid-write keeps the old layout.
-pub(super) fn write_atomic(path: &str, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let tmp = format!("{path}.tmp");
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-    }
-    // std::fs::rename replaces an existing file on Windows (MoveFileExW with MOVEFILE_REPLACE_EXISTING).
-    let res = std::fs::rename(&tmp, path);
-    if res.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    res
+    aether_core::save::keep(widgets_ini_path(), text);
 }
 
 /// Reload widget configuration when `AetherRS.SettingsChanged` fires.

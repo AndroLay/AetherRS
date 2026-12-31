@@ -28,7 +28,7 @@ use crate::ids::WM_W12_NOTIF;
 use crate::notch::notch_notify;
 
 pub use banners::restore_banners;
-pub use history::{history_encode, history_parse, history_write_atomic, save_now, HistoryFile};
+pub use history::{history_encode, history_parse, save_now, HistoryFile};
 pub use labels::{clean_source_label, format_notif_when, notif_group_key};
 pub use open::open_notification_source;
 pub use state::*;

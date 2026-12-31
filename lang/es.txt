@@ -5433,3 +5433,4 @@ Only while open = Solo si están abiertas
 Thin accent = Acento fino
 Monospace = Ancho fijo
 Segmented top pills & command bar = Píldoras arriba y barra de búsqueda
+Not saved: {} = No se guardó: {}

@@ -151,54 +151,6 @@ fn read_for_update(path: &Path) -> std::io::Result<Vec<u8>> {
     }
 }
 
-fn atomic_write_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(1);
-
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let pid = std::process::id();
-    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(
-        "{}.{pid}.{seq}.tmp",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("settings.ini")
-    );
-    let tmp_path = path.with_file_name(tmp_name);
-    {
-        let mut f = std::fs::File::create(&tmp_path)?;
-        f.write_all(content)?;
-        f.sync_data()?;
-    }
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn MoveFileExW(existing: *const u16, new_name: *const u16, flags: u32) -> i32;
-    }
-    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
-    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
-
-    let src_w = crate::wide::to_wide_z(&tmp_path.to_string_lossy());
-    let dst_w = crate::wide::to_wide_z(&path.to_string_lossy());
-    let mut left = 10;
-    let err = loop {
-        // SAFETY: both pointers are NUL-terminated UTF-16 buffers alive for the duration of the call.
-        let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) };
-        if ok != 0 {
-            return Ok(());
-        }
-        let err = std::io::Error::last_os_error();
-        if left == 0 {
-            break err;
-        }
-        left -= 1; // a virus scanner or a reader has the old file open
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    };
-    let _ = std::fs::remove_file(&tmp_path);
-    Err(err)
-}
-
 /// The text of a small file, whichever program wrote it. None = there is no such file; an error = it is there but can't
 /// be read now, so nothing may be written over it.
 pub fn read_text(path: &Path) -> std::io::Result<Option<String>> {
@@ -211,7 +163,7 @@ pub fn read_text(path: &Path) -> std::io::Result<Option<String>> {
 
 /// Write a small file whole: another program sees the old or the new one, never a part.
 pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
-    atomic_write_file(path, text.as_bytes())
+    crate::save::write(path, text.as_bytes())
 }
 
 /// Change a small text file. `f` gets what is in it (empty when it isn't there yet) and gives the new text, or None to
@@ -424,7 +376,7 @@ impl IniStore {
 
         let mut body = lines.join(&b"\r\n"[..]);
         body.extend_from_slice(b"\r\n");
-        atomic_write_file(&self.path, &body)?;
+        crate::save::write(&self.path, &body)?;
         if let Ok(mut guard) = ini_cache().lock() {
             if let Ok(meta) = std::fs::metadata(&self.path) {
                 guard.insert(

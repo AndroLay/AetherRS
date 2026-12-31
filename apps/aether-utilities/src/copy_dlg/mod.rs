@@ -421,7 +421,7 @@ fn write_undo_journal(pairs: &[(PathBuf, PathBuf)], is_move: bool, path: &Path) 
     }
     // Keep file bounded if nobody runs File Explorer Ctrl+Z for a long time.
     if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 256 * 1024 {
-        let _ = std::fs::write(&path, text);
+        aether_core::save::keep(&path, text);
         return;
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {

@@ -521,7 +521,7 @@ impl AppState {
             let dir = p.parent().unwrap_or(&p);
             let files_exe = aether_core::ini::install_dir().join("aetherfiles.exe");
             if files_exe.is_file() {
-                let _ = std::process::Command::new(files_exe).arg(dir).spawn();
+                aether_core::proc::run(Some(self.hwnd), &files_exe, &[dir]);
                 return;
             }
         } else if p.is_file() && aether_shell_core::files::file_ops::activate_file_smart(self.hwnd, &p) {

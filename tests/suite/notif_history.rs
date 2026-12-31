@@ -1,6 +1,6 @@
 //! Notification history file: encode/parse round trip, caps, damaged input and the atomic write
 //! into a fresh temp folder. Run with `cargo test --test notif_history`.
-use aether_rs::shell::notifications::{history_encode, history_parse, history_write_atomic, NotifRecord};
+use aether_rs::shell::notifications::{history_encode, history_parse, NotifRecord};
 use std::path::PathBuf;
 
 fn rec(i: u32, body: &str) -> NotifRecord {
@@ -76,12 +76,12 @@ fn damaged_input_is_tolerated() {
 fn atomic_write_replaces_file_and_leaves_no_temp() {
     let dir = temp_dir("write");
     let path = dir.join("notif_history.txt");
-    history_write_atomic(&path, &history_encode(&[rec(1, "first")], &[])).unwrap();
-    history_write_atomic(&path, &history_encode(&[rec(2, "second")], &["k".into()])).unwrap();
+    aether_core::save::write(&path, history_encode(&[rec(1, "first")], &[]).as_bytes()).unwrap();
+    aether_core::save::write(&path, history_encode(&[rec(2, "second")], &["k".into()]).as_bytes()).unwrap();
     let back = history_parse(&std::fs::read_to_string(&path).unwrap());
     assert_eq!(back.records.len(), 1);
     assert_eq!(back.records[0].body, "second");
     assert_eq!(back.dismissed, vec!["k".to_string()]);
-    assert!(!dir.join("notif_history.tmp").exists());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -248,6 +248,9 @@ impl App {
         }
 
         if self.cfg.show_status {
+            if let Some(why) = self.trouble.lines().next() {
+                status = format!("Not saved: {}", crate::lang::keep(why));
+            }
             chrome::paint_status(&mut cx, geo.status, &face, base, &status);
         }
         // The Settings pop-up: above content and bars, below the comparison and the overlays. The whole client area

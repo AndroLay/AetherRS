@@ -229,7 +229,7 @@ fn finish(h: HWND, todo: Todo) {
         if let Some(p) = todo.open_path {
             let files_exe = aether_core::ini::install_dir().join("aetherfiles.exe");
             if files_exe.is_file() {
-                let _ = std::process::Command::new(files_exe).arg(&p).spawn();
+                aether_core::proc::run(Some(h), &files_exe, &[&p]);
             } else {
                 let pw = to_wide_z(&p.to_string_lossy());
                 let _ = ShellExecuteW(None, PCWSTR::null(), pcw(&pw), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);

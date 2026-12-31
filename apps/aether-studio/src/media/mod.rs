@@ -1047,15 +1047,12 @@ pub fn save_queue(p: &Player) {
         let _ = std::fs::remove_file(&f);
         return;
     }
-    if let Some(dir) = f.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
     let mut s = format!("{}\n{:.1}\n", p.pos, p.time());
     for q in &p.queue {
         s.push_str(q);
         s.push('\n');
     }
-    let _ = std::fs::write(&f, s);
+    aether_core::save::keep(&f, s);
 }
 
 /// The saved queue, current index, and position; files that no longer exist are dropped.

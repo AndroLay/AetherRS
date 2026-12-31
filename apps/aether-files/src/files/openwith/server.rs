@@ -285,10 +285,7 @@ pub fn run_execute_unknown_server() -> i32 {
                 } else if p.is_file() {
                     let _ = activate_file(HWND::default(), p);
                 } else if p.is_dir() {
-                    let exe = crate::log::exe_dir().join("aetherfiles.exe");
-                    if exe.is_file() {
-                        let _ = std::process::Command::new(exe).arg(p).spawn();
-                    }
+                    aether_core::proc::run(Some(HWND::default()), &crate::log::exe_dir().join("aetherfiles.exe"), &[p]);
                 } else {
                     let pdo = data_object_for_path(p);
                     show_dialog(HWND::default(), p, pdo);

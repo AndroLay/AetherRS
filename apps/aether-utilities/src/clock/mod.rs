@@ -1231,14 +1231,7 @@ fn save_clock_state(timers: &[TimerItem], alarms: &[AlarmItem], cities: &[Place]
     if std::fs::read_to_string(&p).is_ok_and(|old| old == out) {
         return;
     }
-    if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    // A crash halfway must not cost the alarms: write next to the file, then swap.
-    let tmp = p.with_extension("tmp");
-    if std::fs::write(&tmp, out).is_ok() {
-        let _ = std::fs::rename(&tmp, &p);
-    }
+    aether_core::save::keep(&p, out);
 }
 
 fn load_clock_state() -> Option<Saved> {

@@ -104,12 +104,11 @@ pub(crate) fn filter_menu(w: &mut FmWin, r: RECT) {
     let Some(id) = show_animated_menu(w.h, w.dark, w.accent, anchor, items) else { return };
     if id == ID_FAST_WINDOW {
         let exe = aether_core::ini::install_dir().join("aethersearch.exe");
-        let mut cmd = std::process::Command::new(exe);
-        cmd.arg("--pc");
+        let mut args = vec!["--pc".to_string()];
         if !text.trim().is_empty() {
-            cmd.arg(format!("--query={}", text.trim()));
+            args.push(format!("--query={}", text.trim()));
         }
-        let _ = cmd.spawn();
+        aether_core::proc::run(Some(w.h), &exe, &args);
         return;
     }
     if id >= ID_TAG_BASE && id < ID_TAG_BASE + tags.len() {

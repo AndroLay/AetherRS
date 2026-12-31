@@ -3,7 +3,7 @@
 
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY,
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_BINARY, REG_DWORD, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
@@ -53,7 +53,7 @@ pub fn set_dword(subkey: &str, name: &str, value: u32) -> bool {
             std::mem::size_of::<u32>() as u32,
         )
     };
-    rc == ERROR_SUCCESS
+    kept(rc, subkey, name)
 }
 
 /// Reads a string (REG_SZ) from HKCU. `None` when the value is missing or has another type.
@@ -130,6 +130,14 @@ pub fn get_string_lm(subkey: &str, name: &str) -> Option<String> {
     Some(crate::wide::from_wide(&buf[..chars]))
 }
 
+/// What was not kept leaves a line in boot.log: most callers can do nothing about it.
+fn kept(rc: WIN32_ERROR, subkey: &str, name: &str) -> bool {
+    if rc != ERROR_SUCCESS {
+        crate::log::log(&format!("not kept: HKCU\\{subkey} [{name}]: error {}", rc.0));
+    }
+    rc == ERROR_SUCCESS
+}
+
 /// Writes a string (REG_SZ) to HKCU; the key is created when it is missing.
 pub fn set_string(subkey: &str, name: &str, value: &str) -> bool {
     let sub = to_wide_z(subkey);
@@ -145,7 +153,7 @@ pub fn set_string(subkey: &str, name: &str, value: &str) -> bool {
             (data.len() * 2) as u32,
         )
     };
-    rc == ERROR_SUCCESS
+    kept(rc, subkey, name)
 }
 
 /// Read a binary value (REG_BINARY, at most 4 KB) from HKCU. `None` when missing or not binary.
@@ -186,7 +194,7 @@ pub fn set_binary(subkey: &str, name: &str, data: &[u8]) -> bool {
             data.len() as u32,
         )
     };
-    rc == ERROR_SUCCESS
+    kept(rc, subkey, name)
 }
 
 /// Deletes one value from HKCU. `true` when it was deleted or was not there.

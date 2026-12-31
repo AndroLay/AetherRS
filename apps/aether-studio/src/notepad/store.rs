@@ -62,11 +62,6 @@ pub fn read_text(path: &Path) -> std::io::Result<String> {
     Ok(super::files::read(path)?.0)
 }
 
-/// For Notepad's own files.
-pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
-    fs::write(path, text.as_bytes())
-}
-
 /// Open dialog. None when cancelled.
 pub unsafe fn pick_open(owner: HWND) -> Option<PathBuf> {
     let filter = wide("Text files\0*.txt;*.md;*.markdown;*.log;*.ini;*.cfg;*.conf;*.json;*.toml;*.yaml;*.yml;*.xml;*.csv;*.html;*.css;*.js;*.ts;*.py;*.rs;*.c;*.cpp;*.h;*.java;*.bat;*.cmd;*.ps1;*.sh\0All files (*.*)\0*.*\0\0");
@@ -139,7 +134,7 @@ pub fn save_session(dir: &Path, active: usize, items: &[Kept]) {
             (Origin::Untitled(p), _) => s.push_str(&format!("U\t{}\n", p.display())),
         }
     }
-    let _ = super::files::write(&dir.join("session.txt"), &s, super::files::Encoding::Utf8, super::files::Eol::Lf);
+    aether_core::save::keep(dir.join("session.txt"), s);
 }
 
 /// The last session. Files that are gone are left out unless they have unsaved changes; when the active tab is

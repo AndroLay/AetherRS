@@ -154,7 +154,7 @@ pub fn load() -> Config {
                 t.lines().filter(own).collect::<Vec<_>>().join("\n").trim_start().to_string()
             });
             let text = old.unwrap_or_else(|| TEMPLATE.to_string());
-            let _ = fs::write(&p, &text);
+            aether_core::save::keep(&p, &text);
             text
         }
     };
@@ -355,5 +355,5 @@ pub fn set(section: &str, key: &str, value: &str) {
     }
     let mut out = lines.join(nl);
     out.push_str(nl);
-    let _ = fs::write(&p, out);
+    aether_core::save::keep(&p, out);
 }

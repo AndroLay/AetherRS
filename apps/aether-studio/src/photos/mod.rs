@@ -156,12 +156,9 @@ pub fn toggle_favorite_path(path: &str) -> bool {
         true
     };
     let p = fav_file_path();
-    if let Some(parent) = p.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     let mut lines: Vec<String> = set.into_iter().collect();
     lines.sort();
-    let _ = std::fs::write(&p, lines.join("\n"));
+    aether_core::save::keep(&p, lines.join("\n"));
     added
 }
 

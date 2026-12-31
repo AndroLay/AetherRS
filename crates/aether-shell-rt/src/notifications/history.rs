@@ -139,13 +139,6 @@ pub fn history_parse(text: &str) -> HistoryFile {
     out
 }
 
-/// Write to a temporary file, then replace the target, so a crash never leaves a half-written file.
-pub fn history_write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
-}
-
 /// Load the saved history into memory once at startup, before the notification worker runs.
 pub(super) fn history_load() {
     let path = history_path();
@@ -179,7 +172,7 @@ pub fn save_now() {
     };
     let mut dismissed: Vec<String> = dismissed.into_iter().collect();
     dismissed.sort_few();
-    if history_write_atomic(&history_path(), &history_encode(&recs, &dismissed)).is_err() {
+    if aether_core::save::write(&history_path(), history_encode(&recs, &dismissed).as_bytes()).is_err() {
         with(|s| s.unsaved = true); // tried again after the pause
     }
 }
