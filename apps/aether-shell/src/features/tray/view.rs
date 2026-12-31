@@ -3,8 +3,9 @@
 use windows::Win32::UI::Controls::{
     TTM_GETBUBBLESIZE, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTTOOLINFOW,
 };
+use aether_core::uia::{Item, Role};
 use aether_shell_rt::bar::layer_present;
-use aether_shell_rt::drawing::{MEMDC, RT, TF_SC, create_target, ensure_mem, fill_rr, text};
+use aether_shell_rt::drawing::{MEMDC, RT, TF_SC, create_target, ensure_mem, fill_rr, offer, text};
 use aether_shell_rt::icons::{Icon, icon_from_hicon};
 use aether_shell_rt::mica::{mica_begin, surface};
 use aether_shell_rt::prelude::*;
@@ -91,6 +92,7 @@ pub(super) fn render(h: HWND) {
         }
     }
     drop(pictures);
+    offer(h, icons);
     // SAFETY: ends the drawing begun above.
     if let Err(e) = unsafe { rt.EndDraw(None, None) } {
         if e.code() == D2DERR_RECREATE_TARGET {
@@ -100,6 +102,19 @@ pub(super) fn render(h: HWND) {
         }
     }
     layer_present(h, &wr, 255);
+}
+
+/// The icons, named by what their programs say about them.
+fn icons() -> Vec<Item> {
+    with(|t| {
+        let g = &t.flyout.grid;
+        let one = |k| {
+            let (i, (x, y)) = (t.in_cell(k)?, g.corner(k));
+            let at = [x, y, x + g.cell, y + g.cell].map(|v| v as f32);
+            Some(Item { name: i.tip.clone(), fixed: true, focused: t.flyout.hot == Some(k), ..Item::new(i.id as i32 + 1, Role::Button, at) })
+        };
+        (0..t.flyout.cells.len()).filter_map(one).collect()
+    })
 }
 
 /// The tooltip above cell `k`.

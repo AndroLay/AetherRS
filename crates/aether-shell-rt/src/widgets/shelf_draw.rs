@@ -1,5 +1,6 @@
 //! The picture of the shelf.
 
+use aether_core::uia::{Item, Role};
 use aether_widget_sdk::WidgetStyle;
 use crate::bar::{PILLS, WG_PILL};
 use crate::drawing::{BR, MEMDC, RT, TF_GLYPH_SM, ensure_mem, fill_rr, glyph, rf, rgba, set_color, text};
@@ -8,7 +9,7 @@ use crate::theme::{LIGHT, PALETTE, Palette};
 use crate::win::sf;
 use super::backdrop::wg_rrect;
 use super::bar_edit::bar_drag_note;
-use super::bar_shelf::{SEC_BAR, bar_help, bar_shelf_draw};
+use super::bar_shelf::{BAR_ROWS, SEC_BAR, T_BAR_STEP, bar_help, bar_row_rect, bar_shelf_draw, bar_shelf_layout};
 use super::board::{PREVIEW_SLOT, ensure_slot_vecs, wg_idx};
 use super::draw::widget_draw_id;
 use super::history::desk_now;
@@ -202,6 +203,40 @@ fn gallery_preview(rt: &ID2D1DCRenderTarget, c: &GalCard, area: &D2D_RECT_F, hot
     }
 }
 
+/// What can be used on the shelf. The numbers are those of `gallery_hit`.
+fn gallery_places(fw: f32) -> Vec<Item> {
+    let at = |r: &D2D_RECT_F| [r.left, r.top, r.right, r.bottom];
+    let button = |id: i32, r: &D2D_RECT_F| Item::new(id + 1, Role::Button, at(r));
+    let bar = WG.shelf.section.get() == SEC_BAR;
+    let mut out: Vec<Item> = Vec::new();
+    for (i, r) in shelf_tool_rects(fw).iter().enumerate() {
+        out.push(button(200 + i as i32, r).called(SH_TOOLSET[i].1));
+    }
+    for (i, r) in shelf_kind_rects().iter().enumerate() {
+        out.push(Item::new(T_WIDGETS + i as i32 + 1, Role::Tab(bar == (i == 1)), at(r)));
+    }
+    if shelf_folded() {
+        return out;
+    }
+    for (i, r) in shelf_chip_rects(fw).iter().enumerate() {
+        out.push(Item::new(100 + i as i32 + 1, Role::Tab(WG.shelf.section.get() == i), at(r)));
+    }
+    let view = gallery_view(fw);
+    let cards = if bar { bar_shelf_layout(fw).1 } else { gallery_layout(fw).1 };
+    for (i, r) in cards.iter().enumerate() {
+        let r = rf(r.left.max(view.left), r.top, r.right.min(view.right), r.bottom + sf(40.0));
+        out.push(button(i as i32, &r)); // the name below belongs to the card
+    }
+    if let Some(p) = if bar { bar_shelf_layout(fw).0 } else { None } {
+        for i in 0..BAR_ROWS {
+            for (k, r) in bar_row_rect(&p, i).1.iter().enumerate() {
+                out.push(button(T_BAR_STEP + (i * 2 + k) as i32, r).called(if k == 0 { "Previous" } else { "Next" }));
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn wg_gallery_paint(h: HWND) {
     use windows::Win32::Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, PAINTSTRUCT};
     let mut rc = RECT::default();
@@ -217,6 +252,7 @@ pub(super) fn wg_gallery_paint(h: HWND) {
             if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_ok() {
                 unsafe { rt.BeginDraw() };
                 gallery_draw(&rt, cw as f32, ch as f32);
+                crate::drawing::offer(h, || gallery_places(cw as f32));
                 unsafe {
                     let _ = rt.EndDraw(None, None);
                     let _ = BitBlt(hdc, 0, 0, cw, ch, Some(MEMDC.get()), 0, 0, SRCCOPY);

@@ -73,9 +73,10 @@ pub(super) fn c_rgba(r: u8, g: u8, b: u8, a: f32) -> CColor {
     CColor { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
 }
 
-/// What a screen reader hears of the toolbar. The picture is put together off-screen, so `Canvas` can't tell it.
-pub(super) fn tell(s: &Shot, h: HWND) {
-    aether_core::uia::present(h, false, 0.0, s.scale, || {
+/// The buttons for the Tab key and for screen readers. The picture is put together off-screen, so `Canvas` can't tell it.
+/// The answer is where the frame of the keyboard belongs, in DIPs of the window.
+fn tell(s: &Shot) -> Option<aether_core::uia::Area> {
+    aether_core::uia::offer(s.hwnd, 0.0, s.scale, || {
         let (l, t) = (s.tb.left as f32 / s.scale, s.tb.top as f32 / s.scale);
         let one = |(id, x): (i32, f32)| {
             let (name, chosen) = match id {
@@ -91,7 +92,7 @@ pub(super) fn tell(s: &Shot, h: HWND) {
             Item { enabled: id != B_FREE || !s.record, ..Item::new(id + 1, role, at).called(name) }
         };
         tb_buttons().into_iter().map(one).collect()
-    });
+    })
 }
 
 /// Draw the toolbar (and the hover label) into `dc`, whose logical origin is the client origin.
@@ -202,6 +203,10 @@ pub(super) fn paint_toolbar(s: &Shot, dc: HDC) {
         c.fill(tr, 4.0, c_rgba(36, 36, 36, 0.95));
         c.stroke(tr, 4.0, c_rgba(255, 255, 255, 0.10), 1.0);
         c.text(hint, &f_tip, tr, ink);
+    }
+    if let Some([l, t, r, b]) = tell(s) {
+        let (x, y) = (area.left as f32 / s.scale, area.top as f32 / s.scale);
+        c.stroke(CRect { left: l - x - 2.0, top: t - y - 2.0, right: r - x + 2.0, bottom: b - y + 2.0 }, 6.0, white, 2.0);
     }
 
     // SAFETY: dc is the paint back buffer; the viewport origin is restored right after.

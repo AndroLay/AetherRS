@@ -132,6 +132,17 @@ pub fn create_target() -> bool {
     true
 }
 
+/// `win::tell` for a window that has the keyboard and is also used with the Tab key. Called before `EndDraw`, without a
+/// transform: it draws the frame around what the keyboard would use.
+pub fn offer(h: HWND, items: impl Fn() -> Vec<aether_core::uia::Item>) {
+    crate::win::say_how_to_redraw();
+    let Some(at) = aether_core::uia::offer(h, 0.0, 1.0, items) else { return };
+    let (rt, br) = (RT.borrow().clone(), BR.borrow().clone());
+    if let (Some(rt), Some(br)) = (rt, br) {
+        aether_ui::focus::draw_focus_frame_d2d(&rt, &br, at, sf(1.0));
+    }
+}
+
 /// The shared 32-bit DIB of at least `w` x `h`, selected into `MEMDC`.
 pub fn ensure_mem(w: i32, h: i32) {
     aether_core::uia::begin();

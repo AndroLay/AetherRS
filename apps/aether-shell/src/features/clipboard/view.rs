@@ -1,8 +1,9 @@
 //! Draws the window. All numbers are for a screen of 96 DPI; `Pen` makes them fit the real one, as the fonts do.
 
 use windows::Win32::Graphics::Gdi::{DIB_RGB_COLORS, StretchDIBits};
+use aether_core::uia::{Item, Role, id_of};
 use aether_shell_rt::drawing::{
-    MEMDC, RT, TF_BS, TF_GLYPH_SM, TF_S, TF_XS, create_target, ensure_mem, fill_rr, glyph, rf, rgba, stroke_rr, text,
+    MEMDC, RT, TF_BS, TF_GLYPH_SM, TF_S, TF_XS, create_target, ensure_mem, fill_rr, glyph, offer, rf, rgba, stroke_rr, text,
 };
 use aether_shell_rt::mica::{mica_begin, surface};
 use aether_shell_rt::prelude::*;
@@ -113,6 +114,7 @@ fn draw(h: HWND, dc: HDC) {
     }
     unsafe { rt.PopAxisAlignedClip() };
     foot(&pen, &look, &p);
+    offer(h, || places(&look, pen.0));
     // SAFETY: ends what BeginDraw began.
     if let Err(e) = unsafe { rt.EndDraw(None, None) } {
         if e.code() == D2DERR_RECREATE_TARGET {
@@ -126,6 +128,31 @@ fn draw(h: HWND, dc: HDC) {
     }
     // SAFETY: copies our bitmap to the window that is being painted.
     let _ = unsafe { BitBlt(dc, 0, 0, rc.right, rc.bottom, Some(MEMDC.get()), 0, 0, SRCCOPY) };
+}
+
+/// What can be used here, in pixels: `k` of them are one length for 96 DPI.
+fn places(look: &Look, k: f32) -> Vec<Item> {
+    let (w, end) = (WIDTH as f32, look.height - FOOT as f32);
+    let item = |what: (u8, u64), role, l: f32, t: f32, r: f32, b: f32| Item::new(id_of(&what), role, [l * k, t * k, r * k, b * k]);
+    let mut out = vec![
+        item((0, 0), Role::Button, w - 122.0, 8.0, w - 42.0, 32.0),
+        item((0, 1), Role::Button, w - 36.0, 8.0, w - 12.0, 32.0).called("Close"),
+    ];
+    for (i, (f, _, l, r)) in FILTERS.into_iter().enumerate() {
+        out.push(item((1, i as u64), Role::Choice(look.filter == f), l as f32, 78.0, r as f32, 104.0));
+    }
+    for (n, y, e) in &look.cards {
+        // Only what is seen of a card can be clicked.
+        let (top, low) = (y.max(TOP as f32), (y + CARD as f32).min(end));
+        let id = e.clip.id;
+        out.push(Item { focused: *n == look.selected, ..item((2, id), Role::Button, 12.0, top, w - 12.0, low) });
+        let (t, b) = (y + CARD as f32 - 26.0, y + CARD as f32 - 4.0);
+        if t >= top && b <= low + 4.0 {
+            out.push(item((3, id), Role::Switch(e.pinned), w - 66.0, t, w - 42.0, b).called("Pinned"));
+            out.push(item((4, id), Role::Button, w - 36.0, t, w - 14.0, b).called("Delete"));
+        }
+    }
+    out
 }
 
 fn head(pen: &Pen, look: &Look, p: &Palette) {

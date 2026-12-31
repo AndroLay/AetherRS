@@ -60,11 +60,15 @@ pub fn w12_invalidate(h: HWND, rect: Option<&RECT>, erase: bool) -> bool {
     unsafe { InvalidateRect(Some(h), rect.map(|r| r as *const RECT), erase) }.as_bool()
 }
 
-/// `uia::present` for a window that is drawn with `w12_invalidate`. The places are pixels of the window.
-pub fn tell(h: HWND, items: impl FnOnce() -> Vec<aether_core::uia::Item>) {
+pub(crate) fn say_how_to_redraw() {
     aether_core::uia::redraws(|h| {
         w12_invalidate(h, None, false);
     });
+}
+
+/// `uia::present` for a window that is drawn with `w12_invalidate`. The places are pixels of the window.
+pub fn tell(h: HWND, items: impl FnOnce() -> Vec<aether_core::uia::Item>) {
+    say_how_to_redraw();
     aether_core::uia::present(h, false, 0.0, 1.0, items);
 }
 

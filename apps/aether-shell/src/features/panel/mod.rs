@@ -163,6 +163,7 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
     let from = crate::features::bar_place::opening_edge();
     with(|s| s.open(anchor_x, bar_top, from, aether_core::anim::is_enabled(), Instant::now()));
     PAN_HOV.set(-1);
+    aether_core::walk::rest(pan);
     panel_area::release();
     panel_area::forget_asks();
     PAN_DRAG.set(false);

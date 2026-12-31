@@ -97,6 +97,7 @@ pub fn close_flyout() {
 
 fn show() {
     let fly = FLY.get();
+    aether_core::walk::rest(fly);
     arrange();
     // It needs the focus: without it a click outside doesn't close it (WM_ACTIVATE). When SetForegroundWindow fails,
     // SwitchToThisWindow is used.

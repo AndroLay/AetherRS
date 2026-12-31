@@ -7,6 +7,7 @@ use crate::drawing::{
     TF_BS, TF_GLYPH, TF_GLYPH_MD, TF_GLYPH_SM, TF_S, TF_XS, fill_rr, glyph, measure_text, measure_text_wrap_h, rgba,
     text, text_wrap,
 };
+use aether_core::uia::{Item, Role};
 use crate::mica::surface;
 use crate::notch::{NtNotif, nt_app_icon};
 use crate::theme::PALETTE;
@@ -224,6 +225,32 @@ pub(super) fn draw_cards(w: f32) {
             glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), cx + size * 0.5, cy + size * 0.5, sf(7.0), ink, 1.0);
         }
     }
+}
+
+/// What a screen reader hears of the window: the value, or the cards with their buttons.
+pub(super) fn places(which: Which, w: f32, h: f32) -> Vec<Item> {
+    if which == Which::Hud {
+        let (name, v) = match with(|s| s.what.clone()) {
+            Some(What::Volume) => ("Volume", if MUTE.get() { 0 } else { VOL.get() }),
+            Some(What::Brightness(v)) => ("Brightness", v),
+            _ => return Vec::new(),
+        };
+        return vec![Item::new(1, Role::Slider(v.clamp(0, 100).into(), 0.0, 100.0), [0.0, 0.0, w, h]).called(name)];
+    }
+    let (list, place) = with(|s| (s.list.clone(), s.set.place));
+    let mut out = Vec::new();
+    for (i, (c, (t, h))) in list.iter().zip(rows(&list, place).0).enumerate() {
+        let id = i as i32 * 4 + 1;
+        out.push(Item::new(id, Role::Button, [sf(EDGE), t, w - sf(EDGE), t + h]));
+        let (x, y, size) = cross(t, w);
+        out.push(Item::new(id + 1, Role::Button, [x, y, x + size, y + size]).called("Close"));
+        if c.n.reminder.is_some() {
+            for (k, (_, label, (l, t, r, b))) in buttons(t + h, w).into_iter().enumerate() {
+                out.push(Item::new(id + 2 + k as i32, Role::Button, [l, t, r, b]).called(label));
+            }
+        }
+    }
+    out
 }
 
 /// The card under the mouse, in a window of this width.

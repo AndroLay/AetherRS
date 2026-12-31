@@ -2,6 +2,7 @@
 //! back effects; `effects.rs` carries them out once the state is free again.
 
 use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_LEFT, VK_RIGHT, VK_UP};
 use windows::Win32::UI::Shell::NIN_SELECT;
 use windows::Win32::UI::WindowsAndMessaging::{
     WM_CONTEXTMENU, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
@@ -172,6 +173,21 @@ impl Tray {
     /// The pointer is over another cell. False when it is still over the same one.
     pub fn hover(&mut self, k: Option<usize>) -> bool {
         std::mem::replace(&mut self.flyout.hot, k) != k
+    }
+
+    /// An arrow key: the icon it goes to, when that is another one.
+    pub fn step(&mut self, key: VIRTUAL_KEY) -> Option<usize> {
+        let (n, cols) = (self.flyout.cells.len() as i32, self.flyout.grid.cols);
+        let by = match key {
+            VK_LEFT => -1,
+            VK_RIGHT => 1,
+            VK_UP => -cols,
+            VK_DOWN => cols,
+            _ => return None,
+        };
+        let to = self.flyout.hot.map_or(0, |k| k as i32 + by);
+        let to = usize::try_from(to).ok().filter(|_| to < n)?;
+        self.hover(Some(to)).then_some(to)
     }
 
     /// Put the icons that can be shown into cells, and give the place of the flyout.

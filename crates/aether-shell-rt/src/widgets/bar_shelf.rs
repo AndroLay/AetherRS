@@ -25,7 +25,7 @@ use super::state::WG;
 /// Its section on the shelf.
 pub(super) const SEC_BAR: usize = 2;
 const BAR_PANEL: f32 = 900.0;
-const BAR_ROWS: usize = 10;
+pub(super) const BAR_ROWS: usize = 10;
 const BAR_CARD: f32 = 96.0;
 pub(super) const T_BAR_STEP: i32 = 400;
 pub(super) const T_BAR_END: i32 = T_BAR_STEP + 2 * BAR_ROWS as i32;
@@ -176,7 +176,7 @@ pub(super) fn bar_help(hov: i32) -> Option<&'static str> {
 }
 
 /// Row `i` of the panel: the whole row, and its two arrows.
-fn bar_row_rect(panel: &D2D_RECT_F, i: usize) -> (D2D_RECT_F, [D2D_RECT_F; 2]) {
+pub(super) fn bar_row_rect(panel: &D2D_RECT_F, i: usize) -> (D2D_RECT_F, [D2D_RECT_F; 2]) {
     let wide = (panel.right - panel.left) / BAR_ROWS.div_ceil(3) as f32;
     let l = panel.left + (i / 3) as f32 * wide + sf(14.0);
     let r = l + wide - sf(28.0);

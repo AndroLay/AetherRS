@@ -16,7 +16,7 @@ use aether_shell_rt::win::HI;
 use crate::features::capture::screen::hk_publish_shot_ex;
 use super::picture::{crop, mask_outside, sa_capture, sa_del, sa_dib, sa_dim};
 use super::toolbar::{
-    B_CLOSE, B_FREE, B_FULL, B_RECORD, B_RECT, B_WINDOW, paint_toolbar, tb_hit, tb_paint_rect, tell as toolbar_tell, toolbar_rect,
+    B_CLOSE, B_FREE, B_FULL, B_RECORD, B_RECT, B_WINDOW, paint_toolbar, tb_hit, tb_paint_rect, toolbar_rect,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -259,9 +259,7 @@ unsafe extern "system" fn sa_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             LRESULT(0)
         }
         WM_KEYDOWN => {
-            if wp.0 == VK_ESCAPE.0 as usize {
-                run(h, Act::Close);
-            }
+            key(h, VIRTUAL_KEY(wp.0 as u16));
             LRESULT(0)
         }
         WM_DESTROY => {
@@ -273,6 +271,36 @@ unsafe extern "system" fn sa_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         }
         _ => unsafe { DefWindowProcW(h, m, wp, lp) },
     }
+}
+
+/// Without a mouse: the arrows move the pointer, Enter or Space sets the first corner and then the second one, and
+/// chooses the window or screen below the pointer. Tab goes through the toolbar.
+fn key(h: HWND, k: VIRTUAL_KEY) {
+    if k == VK_ESCAPE {
+        return run(h, Act::Close);
+    }
+    let Some((vx, vy, scale, begun)) = with_shot(|s| (s.vx, s.vy, s.scale, s.drag.is_some() || s.drawing)) else { return };
+    let mut at = POINT::default();
+    // SAFETY: plain questions; `at` lives for the call.
+    let held = unsafe {
+        let _ = GetCursorPos(&mut at);
+        |k: VIRTUAL_KEY| GetKeyState(k.0.into()) < 0
+    };
+    let step = if held(VK_CONTROL) { 1 } else { (if held(VK_SHIFT) { 80.0 } else { 16.0 } * scale) as i32 };
+    let (dx, dy) = match k {
+        VK_LEFT => (-step, 0),
+        VK_RIGHT => (step, 0),
+        VK_UP => (0, -step),
+        VK_DOWN => (0, step),
+        VK_RETURN | VK_SPACE => {
+            let p = (at.x - vx, at.y - vy);
+            let act = if begun { on_up(h, p) } else { on_down(h, p) };
+            return run(h, act);
+        }
+        _ => return,
+    };
+    // SAFETY: the mouse message for it comes by itself.
+    let _ = unsafe { SetCursorPos(at.x + dx, at.y + dy) };
 }
 
 fn on_move(h: HWND, p: (i32, i32)) {
@@ -661,7 +689,6 @@ fn sa_paint(h: HWND) {
                 let tp = tb_paint_rect(s);
                 if tp.right > rc.left && tp.left < rc.right && tp.bottom > rc.top && tp.top < rc.bottom {
                     paint_toolbar(s, mem);
-                    toolbar_tell(s, h);
                 }
 
                 let _ = SetViewportOrgEx(mem, 0, 0, None);

@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_START, layer_present};
-use aether_shell_rt::drawing::{MEMDC, RT, create_target, ensure_mem, fill_rr};
+use aether_shell_rt::drawing::{MEMDC, RT, create_target, ensure_mem, fill_rr, offer};
 use aether_shell_rt::mica::mica_begin;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::theme::PALETTE;
@@ -136,6 +136,7 @@ pub(super) fn render(h: HWND) {
     unsafe {
         rt.SetTransform(&ident);
     }
+    offer(h, || uia::items(fm));
     let hr = crate::log::timed("EndDraw", || unsafe { rt.EndDraw(None, None) });
     if let Err(e) = hr {
         if e.code() == D2DERR_RECREATE_TARGET {
@@ -148,7 +149,6 @@ pub(super) fn render(h: HWND) {
     let at = RECT { top: wr.top + up, bottom: wr.bottom + up, ..wr };
     with(|s| s.up = up);
     crate::log::timed("show", || layer_present(h, &at, (255.0 * ease()) as u8));
-    aether_shell_rt::win::tell(h, || uia::items(fm));
     let ms = begun.elapsed().as_millis();
     if ms > 40 {
         log(&format!("panel {}: one picture took {ms} ms ({ww} x {wh}){}", PANEL_OPEN.get(), crate::log::slow_steps()));

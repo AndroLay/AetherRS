@@ -196,6 +196,9 @@ fn draw(h: HWND) {
     let (dx, dy) = view::offset(which, p);
     let to = RECT { left: wr.left + dx, top: wr.top + dy, right: wr.right + dx, bottom: wr.bottom + dy };
     layer_present(h, &to, (p.clamp(0.0, 1.0) * 255.0) as u8);
+    if p >= 1.0 {
+        crate::win::tell(h, || view::places(which, w as f32, ht as f32));
+    }
 }
 
 unsafe extern "system" fn popup_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

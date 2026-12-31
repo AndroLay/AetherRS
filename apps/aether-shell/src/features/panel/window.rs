@@ -161,9 +161,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 start_context_menu(h, -1, -1);
                 return LRESULT(0);
             }
-            if PANEL_OPEN.get() == PN_START && start_key(wp.0 as i32) {
-                w12_invalidate(h, None, false);
-            } else if contents::page_key(key) {
+            if (PANEL_OPEN.get() == PN_START && start_key(wp.0 as i32)) || contents::page_key(key) {
+                if key == VK_TAB.0 {
+                    aether_core::walk::took(); // from one text box to the next, or a completed command
+                }
                 w12_invalidate(h, None, false);
             } else if key == VK_ESCAPE.0 {
                 panel_close();

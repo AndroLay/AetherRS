@@ -16,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetLayeredWindowAttributes, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CANCELMODE, WM_ERASEBKGND,
     WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WS_EX_LAYERED,
 };
+use aether_core::uia::{Item, Role};
 use aether_shell_rt::drawing::{
     BR, MEMDC, RT, TF_GLYPH, TF_S, TF_XS, TF_XSC, ensure_mem, fill_rr, glyph, rf, rgba, set_color, text,
 };
@@ -856,6 +857,7 @@ fn paint_menu_window(h: HWND, is_sub: bool) {
         }
     }
     let _ = unsafe { EndPaint(h, &ps) };
+    aether_shell_rt::win::tell(h, || menu_places(is_sub, cw as f32));
 }
 
 fn execute_act(act: DeskAct) {
@@ -889,6 +891,124 @@ fn execute_act(act: DeskAct) {
         DeskAct::WindowsPersonalize => crate::shell::open::shell_open("ms-settings:personalization"),
         DeskAct::AetherTaskbarMenu => crate::shell::hooks::main_menu(MSG.get(), pt, false),
     }
+}
+
+/// The next row in the direction `by` that can be used, round and round. `from` -1: from the end it comes in at.
+fn next_row(items: &[MenuRow], from: i32, by: i32) -> i32 {
+    let n = items.len() as i32;
+    let start = if from < 0 && by < 0 { n } else { from };
+    (1..=n).map(|k| (start + by * k).rem_euclid(n)).find(|&i| !items[i as usize].sep && items[i as usize].enabled).unwrap_or(-1)
+}
+
+/// A key for the menu. The sub menu never has the focus; it has the keys while one of its rows is lit.
+fn menu_key(h: HWND, key: VIRTUAL_KEY) {
+    enum Then {
+        Nothing,
+        Draw,
+        Close,
+        CloseSub,
+        Open(SubId, usize),
+        Run(DeskAct),
+    }
+    let then = {
+        let mut st = DM_ST.borrow_mut();
+        let st = &mut *st;
+        let in_sub = st.active_sub.is_some() && st.sub_hover >= 0;
+        let in_quick = !in_sub && st.quick_hover >= 0;
+        let row = if in_sub { st.sub_items.get(st.sub_hover as usize) } else { st.main_items.get(st.main_hover.max(0) as usize).filter(|_| st.main_hover >= 0) };
+        let act = row.filter(|r| r.enabled).map_or(DeskAct::None, |r| r.act);
+        match key {
+            VK_ESCAPE | VK_LEFT if in_sub => Then::CloseSub,
+            VK_ESCAPE => Then::Close,
+            VK_DOWN | VK_UP | VK_HOME | VK_END => {
+                let by = if matches!(key, VK_DOWN | VK_HOME) { 1 } else { -1 };
+                let edge = matches!(key, VK_HOME | VK_END);
+                if in_sub {
+                    st.sub_hover = next_row(&st.sub_items, if edge { -1 } else { st.sub_hover }, by);
+                } else {
+                    let to = next_row(&st.main_items, if edge || in_quick { -1 } else { st.main_hover }, by);
+                    // Above the first row are the quick actions.
+                    let up = !edge && !in_quick && by < 0 && st.main_hover >= 0 && to > st.main_hover;
+                    let quick = if up { st.quick_btns.iter().position(|b| b.enabled) } else { None };
+                    (st.quick_hover, st.main_hover) = quick.map_or((-1, to), |q| (q as i32, -1));
+                }
+                Then::Draw
+            }
+            VK_LEFT | VK_RIGHT if in_quick => {
+                let (n, by) = (st.quick_btns.len() as i32, if key == VK_RIGHT { 1 } else { -1 });
+                let to = (1..=n).map(|k| (st.quick_hover + by * k).rem_euclid(n)).find(|&i| st.quick_btns[i as usize].enabled);
+                st.quick_hover = to.unwrap_or(st.quick_hover);
+                Then::Draw
+            }
+            VK_RETURN | VK_SPACE if in_quick => {
+                Then::Run(st.quick_btns.get(st.quick_hover as usize).filter(|b| b.enabled).map_or(DeskAct::None, |b| b.act))
+            }
+            VK_RIGHT | VK_RETURN | VK_SPACE => match act {
+                DeskAct::Sub(sub) => Then::Open(sub, st.main_hover as usize),
+                DeskAct::None => Then::Nothing,
+                act if key != VK_RIGHT => Then::Run(act),
+                _ => Then::Nothing,
+            },
+            _ => Then::Nothing,
+        }
+    };
+    let sub = match then {
+        Then::Nothing | Then::Run(DeskAct::None) => return,
+        Then::Close => return desk_menu_close(),
+        Then::Run(act) => return execute_act(act),
+        Then::CloseSub => {
+            close_sub_only();
+            HWND::default()
+        }
+        Then::Open(sub, row) => {
+            open_sub(sub, row);
+            let mut st = DM_ST.borrow_mut();
+            st.sub_hover = next_row(&st.sub_items, -1, 1);
+            st.sub_hwnd
+        }
+        Then::Draw => {
+            // A sub menu that the mouse opened belongs to the row that was left.
+            let (sub, keep) = {
+                let st = DM_ST.borrow();
+                (st.sub_hwnd, st.sub_hover >= 0)
+            };
+            if !keep && !sub.0.is_null() {
+                close_sub_only();
+                HWND::default()
+            } else {
+                sub
+            }
+        }
+    };
+    // SAFETY: our own windows; one that is gone gives an error.
+    unsafe {
+        let _ = InvalidateRect(Some(h), None, false);
+        if !sub.0.is_null() {
+            let _ = InvalidateRect(Some(sub), None, false);
+        }
+    }
+}
+
+/// What a screen reader hears of the menu or its sub menu. The words are those that were drawn.
+fn menu_places(is_sub: bool, cw: f32) -> Vec<Item> {
+    let st = DM_ST.borrow();
+    let (items, hover, top) = if is_sub { (&st.sub_items, st.sub_hover, s(6.0)) } else { (&st.main_items, st.main_hover, quick_bar_h()) };
+    let mut out = Vec::new();
+    if !is_sub {
+        for (i, b) in st.quick_btns.iter().enumerate() {
+            let r = quick_btn_rect(cw, i, st.quick_btns.len());
+            let role = if b.active { Role::Choice(true) } else { Role::Button };
+            let item = Item::new(100 + i as i32, role, [r.left, r.top, r.right, r.bottom]);
+            out.push(Item { enabled: b.enabled, focused: st.quick_hover == i as i32, ..item });
+        }
+    }
+    for (i, r) in items.iter().enumerate().filter(|(_, r)| !r.sep) {
+        let y = row_top(items, i, top) as f32;
+        let role = if matches!(r.icon, IconStyle::RadioDot | IconStyle::Checkmark) { Role::Choice(true) } else { Role::Button };
+        let item = Item::new(1 + i as i32, role, [0.0, y, cw, y + row_h(r) as f32]);
+        out.push(Item { enabled: r.enabled, focused: hover == i as i32, ..item });
+    }
+    out
 }
 
 unsafe extern "system" fn dm_main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -995,57 +1115,7 @@ unsafe extern "system" fn dm_main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             LRESULT(0)
         }
         WM_KEYDOWN => {
-            let vk = wp.0 as u16;
-            if vk == VK_ESCAPE.0 {
-                desk_menu_close();
-            } else if vk == VK_DOWN.0 || vk == VK_UP.0 {
-                let delta = if vk == VK_DOWN.0 { 1 } else { -1 };
-                let changed = {
-                    let mut st = DM_ST.borrow_mut();
-                    st.quick_hover = -1;
-                    let n = st.main_items.len() as i32;
-                    if n > 0 {
-                        let mut cur = if st.main_hover < 0 {
-                            if delta > 0 { 0 } else { n - 1 }
-                        } else {
-                            (st.main_hover + delta + n) % n
-                        };
-                        for _ in 0..n {
-                            if !st.main_items[cur as usize].sep && st.main_items[cur as usize].enabled {
-                                break;
-                            }
-                            cur = (cur + delta + n) % n;
-                        }
-                        st.main_hover = cur;
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if changed {
-                    let _ = InvalidateRect(Some(h), None, false);
-                }
-            } else if vk == VK_RIGHT.0 || vk == VK_RETURN.0 {
-                let chosen = {
-                    let st = DM_ST.borrow();
-                    let idx = st.main_hover;
-                    if idx >= 0 {
-                        let r = &st.main_items[idx as usize];
-                        if r.enabled { Some((idx as usize, r.act)) } else { None }
-                    } else {
-                        None
-                    }
-                };
-                if let Some((idx, act)) = chosen {
-                    if let DeskAct::Sub(sid) = act {
-                        open_sub(sid, idx);
-                    } else if vk == VK_RETURN.0 {
-                        execute_act(act);
-                    }
-                }
-            } else if vk == VK_LEFT.0 {
-                close_sub_only();
-            }
+            menu_key(h, VIRTUAL_KEY(wp.0 as u16));
             LRESULT(0)
         }
         WM_ACTIVATE => {

@@ -7,9 +7,11 @@
 mod data;
 
 use std::cell::RefCell;
+use aether_core::uia::{Item, Role};
 use aether_shell_rt::drawing::{D2D, make_format};
 use aether_shell_rt::prelude::*;
-use aether_shell_rt::win::HI;
+use aether_shell_rt::theme::{LIGHT, PALETTE};
+use aether_shell_rt::win::{HI, s, sf};
 use data::{EMO_CATS, EMO_ITEMS, EmoItem};
 
 /// Columns and rows of the grid; at most COLS * ROWS emoji are visible at once.
@@ -18,7 +20,7 @@ const EMO_ROWS: usize = 8;
 const EMO_MAX_SHOWN: usize = EMO_COLS * EMO_ROWS;
 /// Longest query (characters).
 const EMO_QUERY_MAX: usize = 32;
-/// Size of a cell and the panel's margin (pixels).
+/// Size of a cell and the panel's margin. All lengths are for a screen of 96 DPI; `Dip` makes them fit the real one.
 const EMO_CELL: i32 = 44;
 const EMO_PAD: i32 = 8;
 /// Height of the title and of the tabs.
@@ -28,17 +30,39 @@ const EMO_TAB_H: i32 = 40;
 const EMO_GRID_Y: i32 = EMO_HEAD + EMO_TAB_H;
 const EMO_W: i32 = EMO_PAD * 2 + EMO_COLS as i32 * EMO_CELL;
 const EMO_H: i32 = EMO_GRID_Y + EMO_ROWS as i32 * EMO_CELL + EMO_PAD;
-/// COLORREF values (0x00BBGGRR), the same as in the clipboard panel.
-const EMO_BG: u32 = 0x0020_2020;
-const EMO_SEL: u32 = 0x00D4_7800;
-const EMO_FG: u32 = 0x00FF_FFFF;
-const EMO_DIM: u32 = 0x00A0_A0A0;
-/// Background of the active tab.
-const EMO_TAB_ON: u32 = 0x0040_4040;
-/// Em height of the glyph font (negative = character height).
-const EMO_FONT_H: i32 = -24;
-/// Size of the color emoji font (Direct2D, DIP at 96 DPI = pixels); the same as `EMO_FONT_H`.
-const EMO_GLYPH_PX: f32 = 24.0;
+/// Em height of the glyph font.
+const EMO_FONT_H: i32 = 24;
+
+/// Colors as 0x00BBGGRR: those of the shell, or of a contrast theme.
+struct Colors {
+    bg: u32,
+    fg: u32,
+    dim: u32,
+    /// Behind the selected emoji and the active tab.
+    sel: u32,
+    tab: u32,
+}
+
+impl Colors {
+    fn now() -> Self {
+        use aether_core::contrast::bgr;
+        let (light, p) = (LIGHT.get(), *PALETTE.borrow());
+        let accent = [p.accent.b, p.accent.g, p.accent.r].iter().fold(0, |n, c| n << 8 | (c.clamp(0.0, 1.0) * 255.0).round() as u32);
+        let pick = |on_light, on_dark| if light { on_light } else { on_dark };
+        Self {
+            bg: bgr(pick(0x00F6_F4F4, 0x0020_2020), |c| c.ground),
+            fg: bgr(pick(0x001A_1A1A, 0x00FF_FFFF), |c| c.ink),
+            dim: bgr(pick(0x0060_6060, 0x00A0_A0A0), |c| c.ink),
+            sel: bgr(accent, |c| c.mark),
+            tab: bgr(pick(0x00DC_DADA, 0x0040_4040), |c| c.mark),
+        }
+    }
+}
+
+/// A length on the real screen.
+fn px(dip: i32) -> i32 {
+    s(dip as f32)
+}
 
 static EMO_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static EMO_PREV: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
@@ -96,7 +120,7 @@ fn emo_open() {
         return;
     }
     let r = mi.rcWork;
-    let (x, y) = (r.right - EMO_W - 12, r.bottom - EMO_H - 12);
+    let (x, y) = (r.right - px(EMO_W + 12), r.bottom - px(EMO_H + 12));
     // SAFETY: the class AetherRSEmojiPanel is registered; a top-level window without a parent.
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
@@ -106,8 +130,8 @@ fn emo_open() {
             WS_POPUP,
             x,
             y,
-            EMO_W,
-            EMO_H,
+            px(EMO_W),
+            px(EMO_H),
             None,
             None,
             Some(hi),
@@ -279,7 +303,10 @@ unsafe extern "system" fn emo_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             } else if vk == VK_RETURN.0 {
                 emo_pick(EMO_SEL_IDX.get());
             } else if vk == VK_TAB.0 {
-                emo_set_cat(EMO_CAT.get() + 1);
+                aether_core::walk::took();
+                // SAFETY: a plain question about the keyboard.
+                let back = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
+                emo_set_cat(EMO_CAT.get() + if back { EMO_CATS.len() - 1 } else { 1 });
             } else if vk == VK_LEFT.0 {
                 emo_move(-1, 0);
             } else if vk == VK_RIGHT.0 {
@@ -292,8 +319,8 @@ unsafe extern "system" fn emo_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let x = (lp.0 & 0xFFFF) as i32;
-            let y = ((lp.0 >> 16) & 0xFFFF) as i32;
+            let dip = |v: isize| ((v & 0xFFFF) as u16 as i16 as f32 / sf(1.0)) as i32;
+            let (x, y) = (dip(lp.0), dip(lp.0 >> 16));
             if let Some(cat) = emo_tab_at(x, y) {
                 emo_set_cat(cat);
             } else if let Some(pos) = emo_cell_at(x, y) {
@@ -317,34 +344,37 @@ unsafe extern "system" fn emo_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
     }
 }
 
-/// Draws background, title (category or search), tabs and the grid with the selected cell. Every GDI object is
-/// deleted before EndPaint.
-fn emo_paint(h: HWND) {
-    // SAFETY: PAINTSTRUCT and RECT are zeroed and filled by the system; BeginPaint and EndPaint are a pair below.
-    let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
-    let mut rc: RECT = unsafe { std::mem::zeroed() };
-    let items = emo_visible();
-    let cat = EMO_CAT.get().min(EMO_CATS.len() - 1);
-    let query = emo_qcell().borrow().clone();
-    unsafe {
-        let dc = BeginPaint(h, &mut ps);
-        let _ = GetClientRect(h, &mut rc);
-        let bg = CreateSolidBrush(COLORREF(EMO_BG));
-        let sel = CreateSolidBrush(COLORREF(EMO_SEL));
-        let tab_on = CreateSolidBrush(COLORREF(EMO_TAB_ON));
-        let _ = FillRect(dc, &rc, bg);
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let old = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
-        let title_text = if query.is_empty() {
-            EMO_CATS[cat].name.to_string()
-        } else {
-            format!("Search: {} ({} results)", query, items.len())
-        };
-        let title_rect = RECT { left: EMO_PAD + 4, top: 0, right: rc.right - EMO_PAD, bottom: EMO_HEAD };
-        emo_draw(dc, &title_text, title_rect, EMO_DIM, DT_LEFT.0);
+/// The tab of a category, and the cell of an emoji, in pixels.
+fn emo_tab(i: usize) -> RECT {
+    let x = EMO_PAD + i as i32 * EMO_CELL;
+    RECT { left: px(x), top: px(EMO_HEAD), right: px(x + EMO_CELL), bottom: px(EMO_GRID_Y) }
+}
 
-        let font = CreateFontW(
-            EMO_FONT_H,
+fn emo_cell(i: usize) -> RECT {
+    let (x, y) = (EMO_PAD + (i % EMO_COLS) as i32 * EMO_CELL, EMO_GRID_Y + (i / EMO_COLS) as i32 * EMO_CELL);
+    RECT { left: px(x), top: px(y), right: px(x + EMO_CELL), bottom: px(y + EMO_CELL) }
+}
+
+fn area(r: RECT) -> [f32; 4] {
+    [r.left, r.top, r.right, r.bottom].map(|v| v as f32)
+}
+
+/// What a screen reader hears: it knows the names of emoji itself.
+fn emo_places(items: &[&EmoItem], cat: usize, by_cat: bool) -> Vec<Item> {
+    let tabs = EMO_CATS.iter().enumerate().map(|(i, c)| Item::new(i as i32 + 1, Role::Tab(by_cat && i == cat), area(emo_tab(i))).called(c.name));
+    let sel = EMO_SEL_IDX.get();
+    let cells = items.iter().enumerate().map(|(i, it)| {
+        let item = Item::new(100 + i as i32, Role::Button, area(emo_cell(i)));
+        Item { name: it.ch.into(), fixed: true, focused: i == sel, ..item }
+    });
+    tabs.chain(cells).collect()
+}
+
+fn emo_font(high: i32, face: PCWSTR) -> HFONT {
+    // SAFETY: plain numbers and the name of a font; the caller deletes it.
+    unsafe {
+        CreateFontW(
+            -px(high),
             0,
             0,
             0,
@@ -357,16 +387,49 @@ fn emo_paint(h: HWND) {
             CLIP_DEFAULT_PRECIS,
             CLEARTYPE_QUALITY,
             (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
-            w!("Segoe UI Emoji"),
-        );
+            face,
+        )
+    }
+}
+
+/// Draws background, title (category or search), tabs and the grid with the selected cell. Every GDI object is
+/// deleted before EndPaint.
+fn emo_paint(h: HWND) {
+    // SAFETY: PAINTSTRUCT and RECT are zeroed and filled by the system; BeginPaint and EndPaint are a pair below.
+    let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
+    let mut rc: RECT = unsafe { std::mem::zeroed() };
+    let items = emo_visible();
+    let cat = EMO_CAT.get().min(EMO_CATS.len() - 1);
+    let query = emo_qcell().borrow().clone();
+    let col = Colors::now();
+    aether_core::uia::begin();
+    unsafe {
+        let dc = BeginPaint(h, &mut ps);
+        let _ = GetClientRect(h, &mut rc);
+        let bg = CreateSolidBrush(COLORREF(col.bg));
+        let sel = CreateSolidBrush(COLORREF(col.sel));
+        let tab_on = CreateSolidBrush(COLORREF(col.tab));
+        let _ = FillRect(dc, &rc, bg);
+        let _ = SetBkMode(dc, TRANSPARENT);
+        let words = emo_font(12, w!("Segoe UI"));
+        let old = SelectObject(dc, HGDIOBJ(words.0));
+        let title_text = if query.is_empty() {
+            crate::lang::tr(EMO_CATS[cat].name).into_owned()
+        } else {
+            crate::lang::tr(&format!("Search: {} ({} results)", query, items.len())).into_owned()
+        };
+        let title_rect = RECT { left: px(EMO_PAD + 4), top: 0, right: rc.right - px(EMO_PAD), bottom: px(EMO_HEAD) };
+        emo_draw(dc, &title_text, title_rect, col.dim, DT_LEFT.0);
+        aether_core::uia::wrote(&title_text, area(title_rect));
+
+        let font = emo_font(EMO_FONT_H, w!("Segoe UI Emoji"));
         SelectObject(dc, HGDIOBJ(font.0));
 
         // The row of tabs; none is highlighted during a search. The emoji (tabs and cells) are collected and drawn
         // after all GDI highlights: in color by Direct2D, or in one color by GDI when that fails.
         let mut glyphs: Vec<(&str, RECT)> = Vec::with_capacity(EMO_CATS.len() + EMO_MAX_SHOWN);
         for (i, c) in EMO_CATS.iter().enumerate() {
-            let x0 = EMO_PAD + i as i32 * EMO_CELL;
-            let tab = RECT { left: x0, top: EMO_HEAD, right: x0 + EMO_CELL, bottom: EMO_GRID_Y };
+            let tab = emo_tab(i);
             if i == cat && query.is_empty() {
                 let _ = FillRect(dc, &tab, tab_on);
             }
@@ -374,47 +437,49 @@ fn emo_paint(h: HWND) {
         }
 
         if items.is_empty() {
-            let r = RECT { left: EMO_PAD, top: EMO_GRID_Y, right: rc.right - EMO_PAD, bottom: EMO_GRID_Y + EMO_CELL };
-            emo_draw(dc, "No results", r, EMO_DIM, DT_CENTER.0);
+            let r = RECT { left: px(EMO_PAD), top: px(EMO_GRID_Y), right: rc.right - px(EMO_PAD), bottom: px(EMO_GRID_Y + EMO_CELL) };
+            let none = crate::lang::tr("No results");
+            emo_draw(dc, &none, r, col.dim, DT_CENTER.0);
+            aether_core::uia::wrote(&none, area(r));
         }
 
         let cur = EMO_SEL_IDX.get();
         for (i, it) in items.iter().enumerate() {
-            let x0 = EMO_PAD + (i % EMO_COLS) as i32 * EMO_CELL;
-            let y0 = EMO_GRID_Y + (i / EMO_COLS) as i32 * EMO_CELL;
+            let cell = emo_cell(i);
             if i == cur {
-                let r = RECT { left: x0 + 2, top: y0 + 2, right: x0 + EMO_CELL - 2, bottom: y0 + EMO_CELL - 2 };
+                let r = RECT { left: cell.left + px(2), top: cell.top + px(2), right: cell.right - px(2), bottom: cell.bottom - px(2) };
                 let _ = FillRect(dc, &r, sel);
             }
-            let cell = RECT { left: x0, top: y0, right: x0 + EMO_CELL, bottom: y0 + EMO_CELL };
             glyphs.push((it.ch, cell));
         }
 
-        if !emo_draw_color(dc, rc, &glyphs) {
+        if !emo_draw_color(dc, rc, &glyphs, col.fg) {
             for (s, r) in &glyphs {
-                emo_draw(dc, s, *r, EMO_FG, DT_CENTER.0);
+                emo_draw(dc, s, *r, col.fg, DT_CENTER.0);
             }
         }
 
         SelectObject(dc, old);
         let _ = DeleteObject(HGDIOBJ(font.0));
+        let _ = DeleteObject(HGDIOBJ(words.0));
         let _ = DeleteObject(HGDIOBJ(bg.0));
         let _ = DeleteObject(HGDIOBJ(sel.0));
         let _ = DeleteObject(HGDIOBJ(tab_on.0));
         let _ = EndPaint(h, &ps);
     }
+    aether_shell_rt::win::tell(h, || emo_places(&items, cat, query.is_empty()));
 }
 
 /// Draws color emoji with Direct2D (`D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT`) into `dc`. `client` is the window's
 /// client area (the `BindDC` rectangle). False when the target, brush, format or EndDraw fails; the caller then draws
 /// with GDI.
-fn emo_draw_color(dc: HDC, client: RECT, glyphs: &[(&str, RECT)]) -> bool {
+fn emo_draw_color(dc: HDC, client: RECT, glyphs: &[(&str, RECT)], ink: u32) -> bool {
     use windows::Win32::Graphics::Direct2D::Common::*;
     use windows::Win32::Graphics::Direct2D::*;
     use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL};
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
     let Some(d2d) = D2D.borrow().as_ref().cloned() else { return false };
-    let Some(fmt) = make_format("Segoe UI Emoji", EMO_GLYPH_PX, DWRITE_FONT_WEIGHT_NORMAL, true) else {
+    let Some(fmt) = make_format("Segoe UI Emoji", sf(EMO_FONT_H as f32), DWRITE_FONT_WEIGHT_NORMAL, true) else {
         return false;
     };
     let p = D2D1_RENDER_TARGET_PROPERTIES {
@@ -425,8 +490,10 @@ fn emo_draw_color(dc: HDC, client: RECT, glyphs: &[(&str, RECT)]) -> bool {
         ..Default::default()
     };
     let Ok(rt) = (unsafe { d2d.CreateDCRenderTarget(&p) }) else { return false };
-    let white = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
-    let Ok(brush) = (unsafe { rt.CreateSolidColorBrush(&white, None) }) else { return false };
+    // For the few signs without colors of their own.
+    let part = |by: u32| (ink >> by & 0xFF) as f32 / 255.0;
+    let ink = D2D1_COLOR_F { r: part(0), g: part(8), b: part(16), a: 1.0 };
+    let Ok(brush) = (unsafe { rt.CreateSolidColorBrush(&ink, None) }) else { return false };
     if unsafe { rt.BindDC(dc, &client) }.is_err() {
         return false;
     }

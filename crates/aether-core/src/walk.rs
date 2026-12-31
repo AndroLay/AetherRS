@@ -9,7 +9,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VIRTUAL_KEY, VK_APPS, VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_LEFT, VK_MENU, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
@@ -60,8 +59,7 @@ fn with<R>(h: HWND, f: impl FnOnce(&mut Walk) -> R) -> Option<R> {
 }
 
 fn again(h: HWND) {
-    // SAFETY: a window of this thread; one that is gone gives an error.
-    let _ = unsafe { InvalidateRect(Some(h), None, false) };
+    crate::uia::redraw(h);
 }
 
 fn inside(a: &Area, (x, y): (f32, f32)) -> bool {
@@ -145,6 +143,11 @@ pub fn start(h: HWND) {
     if there.is_some() {
         again(h);
     }
+}
+
+/// Forgets where the frame was, for a window that is hidden and shown again with something else in it.
+pub fn rest(h: HWND) {
+    with(h, |w| *w = Walk::default());
 }
 
 /// The frame is shown, so the Tab key belongs to it.

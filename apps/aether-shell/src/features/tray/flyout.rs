@@ -80,9 +80,12 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             return LRESULT(0);
         }
         WM_KEYDOWN => {
-            if wp.0 == VK_ESCAPE.0 as usize {
-                close_flyout();
-            }
+            key(h, VIRTUAL_KEY(wp.0 as u16));
+            return LRESULT(0);
+        }
+        // Shift+F10 comes with this one.
+        WM_SYSKEYDOWN if wp.0 == VK_F10.0 as usize => {
+            key(h, VK_APPS);
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
@@ -129,6 +132,28 @@ fn pointer_moved(h: HWND, lp: LPARAM) {
     match cell {
         Some(k) => view::show_tip(k),
         None => (tb().tip_hide)(),
+    }
+}
+
+/// The arrows go through the icons, Enter is a click, and the menu key a right click.
+fn key(h: HWND, k: VIRTUAL_KEY) {
+    if k == VK_ESCAPE {
+        return close_flyout();
+    }
+    let click = match k {
+        VK_RETURN | VK_SPACE => WM_LBUTTONUP,
+        VK_APPS => WM_RBUTTONUP,
+        _ => {
+            if let Some(k) = with(|t| t.step(k)) {
+                let _ = w12_invalidate(h, None, false);
+                view::show_tip(k);
+            }
+            return;
+        }
+    };
+    let at = with(|t| t.flyout.hot.map(|k| (t.flyout.grid.corner(k), t.flyout.grid.cell / 2)));
+    if let Some(((x, y), half)) = at {
+        clicked(click, crate::shell::points::make_lparam(x + half, y + half));
     }
 }
 

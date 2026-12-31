@@ -1,8 +1,10 @@
 //! The layouts that open over a window's maximize button.
 
 use std::mem::size_of;
+use aether_core::uia::{Item, Role};
 use aether_shell_rt::bar::{PANEL_OPEN, layer_present};
 use aether_shell_rt::drawing::{BR, MEMDC, RT, TF_XSC, ensure_mem, fill_rr, rf, rgba, set_color, text};
+use aether_shell_rt::ids::WM_W12_RENDER;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::SHELL_MODE;
 use aether_shell_rt::theme::{LIGHT, PALETTE};
@@ -197,6 +199,7 @@ fn snap_fly_paint(h: HWND, wr: RECT, hover: Option<(usize, usize)>) {
 
     let _ = unsafe { rt.EndDraw(None, None) };
     layer_present(h, &wr, 255);
+    aether_shell_rt::win::tell(h, snap_fly_places);
 }
 
 fn snap_fly_ensure_window() -> HWND {
@@ -235,6 +238,10 @@ fn snap_fly_ensure_window() -> HWND {
         )
         .unwrap_or_default()
     };
+    if !hwnd.0.is_null() {
+        // SAFETY: our own window; the mark says that it is drawn through WM_W12_RENDER.
+        let _ = unsafe { SetPropW(hwnd, w!("w12l"), Some(HANDLE(1usize as *mut std::ffi::c_void))) };
+    }
     SNAP_FLY.borrow_mut().hwnd = hwnd;
     hwnd
 }
@@ -304,62 +311,173 @@ pub fn snap_flyout_open(target: HWND, anchor: POINT, by_key: bool) {
         let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
+    if by_key {
+        // SAFETY: our own window, asked for by a key.
+        let _ = unsafe { SetForegroundWindow(h) };
+        snap_fly_choose(h, Some((0, 0)));
+    }
+}
+
+/// The zone under the mouse or chosen with the keyboard: it is lit, and its place on the screen is shown.
+fn snap_fly_choose(h: HWND, new: Option<(usize, usize)>) {
+    let (changed, fly_rc, work, target) = {
+        let mut st = SNAP_FLY.borrow_mut();
+        let changed = st.hover != new;
+        st.hover = new;
+        (changed, st.fly_rc, st.work_rc, st.target)
+    };
+    if !changed {
+        return;
+    }
+    snap_fly_paint(h, fly_rc, new);
+    let prev = preview_window();
+    if prev.0.is_null() {
+        return;
+    }
+    let Some((li, zi)) = new else {
+        // SAFETY: our own window.
+        let _ = unsafe { ShowWindow(prev, SW_HIDE) };
+        return;
+    };
+    let f = DRAG_LAYOUTS[li].zones[zi].1;
+    let ww = (work.right - work.left) as f32;
+    let hh = (work.bottom - work.top) as f32;
+    let prc = RECT {
+        left: work.left + (ww * f[0]).round() as i32,
+        top: work.top + (hh * f[1]).round() as i32,
+        right: work.left + (ww * f[2]).round() as i32,
+        bottom: work.top + (hh * f[3]).round() as i32,
+    };
+    snap_paint_preview(prev, prc);
+    // SAFETY: our own windows; a target that is gone gives an error.
+    unsafe {
+        let _ = ShowWindow(prev, SW_SHOWNOACTIVATE);
+        let _ = SetWindowPos(prev, Some(target), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// Puts the window into the zone.
+fn snap_fly_pick(picked: Option<(usize, usize)>) {
+    let (target, work) = {
+        let mut st = SNAP_FLY.borrow_mut();
+        st.cooldown_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(700));
+        (st.target, st.work_rc)
+    };
+    snap_flyout_hide();
+    if let Some((li, zi)) = picked {
+        let frac = DRAG_LAYOUTS[li].zones[zi].1;
+        snap_to_frac(target, work, frac);
+        crate::shell::other_windows::activate_window(target);
+    }
+}
+
+/// Closes it without a choice. The window it was opened for gets the keyboard back.
+fn snap_fly_leave() {
+    let (h, target) = {
+        let st = SNAP_FLY.borrow();
+        (st.hwnd, st.target)
+    };
+    // SAFETY: a plain question.
+    let had_keys = unsafe { GetForegroundWindow() } == h;
+    snap_flyout_hide();
+    if had_keys {
+        crate::shell::other_windows::activate_window(target);
+    }
+}
+
+/// The zone an arrow key goes to: the nearest one on that side.
+fn snap_fly_beside(from: (usize, usize), key: VIRTUAL_KEY) -> Option<(usize, usize)> {
+    let mid = |r: D2D_RECT_F| ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+    let (x, y) = mid(snap_fly_zone_rect(from.0, from.1));
+    let zones = DRAG_LAYOUTS.iter().enumerate().flat_map(|(li, d)| (0..d.zones.len()).map(move |zi| (li, zi)));
+    let far = |z: (usize, usize)| {
+        let (zx, zy) = mid(snap_fly_zone_rect(z.0, z.1));
+        let (ahead, aside) = match key {
+            VK_LEFT => (x - zx, zy - y),
+            VK_RIGHT => (zx - x, zy - y),
+            VK_UP => (y - zy, zx - x),
+            _ => (zy - y, zx - x),
+        };
+        (ahead > 1.0).then_some((z, ahead + aside.abs() * 2.0))
+    };
+    zones.filter_map(far).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
+}
+
+/// Win+Z gives the keyboard to the flyout: arrows, Tab, Enter, and Esc.
+fn snap_fly_key(h: HWND, key: VIRTUAL_KEY) {
+    let now = SNAP_FLY.borrow().hover;
+    match (key, now) {
+        (VK_ESCAPE, _) => snap_fly_leave(),
+        (VK_RETURN | VK_SPACE, Some(_)) => snap_fly_pick(now),
+        (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN, Some(z)) => {
+            if let Some(to) = snap_fly_beside(z, key) {
+                snap_fly_choose(h, Some(to));
+            }
+        }
+        (VK_TAB, Some(z)) => {
+            let all: Vec<_> = DRAG_LAYOUTS.iter().enumerate().flat_map(|(li, d)| (0..d.zones.len()).map(move |zi| (li, zi))).collect();
+            // SAFETY: a plain question about the keyboard.
+            let back = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
+            let i = all.iter().position(|a| *a == z).unwrap_or(0) + if back { all.len() - 1 } else { 1 };
+            snap_fly_choose(h, Some(all[i % all.len()]));
+        }
+        (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_TAB, None) => snap_fly_choose(h, Some((0, 0))),
+        _ => {}
+    }
+}
+
+/// The zones, for a screen reader.
+fn snap_fly_places() -> Vec<Item> {
+    let hover = SNAP_FLY.borrow().hover;
+    let mut out = Vec::new();
+    for (li, def) in DRAG_LAYOUTS.iter().enumerate() {
+        for (zi, zone) in def.zones.iter().enumerate() {
+            let r = snap_fly_zone_rect(li, zi);
+            let at = [r.left, r.top, r.right, r.bottom];
+            let mut item = Item::new((li * 10 + zi) as i32 + 1, Role::Button, at).called(zone.0);
+            item.name = format!("{}, {}", item.name, crate::lang::tr(def.name));
+            out.push(Item { focused: hover == Some((li, zi)), ..item });
+        }
+    }
+    out
 }
 
 unsafe extern "system" fn snap_fly_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_W12_RENDER => {
+            let _ = RemovePropW(h, w!("w12p"));
+            let (seen, fly_rc, hover) = {
+                let st = SNAP_FLY.borrow();
+                (st.visible, st.fly_rc, st.hover)
+            };
+            if seen {
+                snap_fly_paint(h, fly_rc, hover);
+            }
+            return LRESULT(0);
+        }
+        WM_KEYDOWN => {
+            snap_fly_key(h, VIRTUAL_KEY(wp.0 as u16));
+            return LRESULT(0);
+        }
+        WM_ACTIVATE if wp.0 & 0xFFFF == WA_INACTIVE as usize => {
+            if SNAP_FLY.borrow().visible {
+                snap_flyout_hide();
+            }
+            return LRESULT(0);
+        }
         WM_MOUSEMOVE => {
             let lx = (lp.0 & 0xFFFF) as u16 as i16 as f32;
             let ly = ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as f32;
-            let new_hov = snap_fly_hit_local(lx, ly);
-            let (changed, fly_rc, work, target) = {
-                let mut st = SNAP_FLY.borrow_mut();
-                let ch = st.hover != new_hov;
-                st.hover = new_hov;
-                (ch, st.fly_rc, st.work_rc, st.target)
-            };
-            if changed {
-                snap_fly_paint(h, fly_rc, new_hov);
-                let prev = preview_window();
-                if !prev.0.is_null() {
-                    if let Some((li, zi)) = new_hov {
-                        let f = DRAG_LAYOUTS[li].zones[zi].1;
-                        let ww = (work.right - work.left) as f32;
-                        let hh = (work.bottom - work.top) as f32;
-                        let prc = RECT {
-                            left: work.left + (ww * f[0]).round() as i32,
-                            top: work.top + (hh * f[1]).round() as i32,
-                            right: work.left + (ww * f[2]).round() as i32,
-                            bottom: work.top + (hh * f[3]).round() as i32,
-                        };
-                        snap_paint_preview(prev, prc);
-                        let _ = ShowWindow(prev, SW_SHOWNOACTIVATE);
-                        let _ = SetWindowPos(prev, Some(target), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                        let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                    } else {
-                        let _ = ShowWindow(prev, SW_HIDE);
-                    }
-                }
-            }
+            snap_fly_choose(h, snap_fly_hit_local(lx, ly));
             return LRESULT(0);
         }
         WM_LBUTTONDOWN | WM_LBUTTONUP => {
             let lx = (lp.0 & 0xFFFF) as u16 as i16 as f32;
             let ly = ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as f32;
             if msg == WM_LBUTTONUP {
-                let picked = snap_fly_hit_local(lx, ly);
-                let (target, work) = {
-                    let mut st = SNAP_FLY.borrow_mut();
-                    st.cooldown_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(700));
-                    (st.target, st.work_rc)
-                };
-                snap_flyout_hide();
-                if let Some((li, zi)) = picked {
-                    let frac = DRAG_LAYOUTS[li].zones[zi].1;
-                    snap_to_frac(target, work, frac);
-                    crate::shell::other_windows::activate_window(target);
-                }
+                snap_fly_pick(snap_fly_hit_local(lx, ly));
             }
             return LRESULT(0);
         }
@@ -456,7 +574,10 @@ pub fn snap_hover_tick() {
             let st = SNAP_FLY.borrow();
             (st.target, st.fly_rc, st.anchor_pt, st.pinned_by_key)
         };
-        if esc || target.0.is_null() || !unsafe { IsWindow(Some(target)) }.as_bool() {
+        if esc {
+            return snap_fly_leave();
+        }
+        if target.0.is_null() || !unsafe { IsWindow(Some(target)) }.as_bool() {
             snap_flyout_hide();
             return;
         }

@@ -103,7 +103,7 @@ pub fn redraws(how: fn(HWND)) {
     let _ = REDRAW.set(how);
 }
 
-fn redraw(h: HWND) {
+pub(crate) fn redraw(h: HWND) {
     match REDRAW.get() {
         Some(how) => how(h),
         // SAFETY: our own window; one that is gone gives an error.

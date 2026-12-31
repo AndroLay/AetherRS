@@ -6,6 +6,7 @@ All notable changes to **AetherRS** are documented in this file.
 
 ### Added
 - **Without a mouse**: in Clock, Calculator, Camera, Sound Recorder, Volume Mixer, Disk Cleanup, Daily Tools, Fast Search, Snipping Tool, Task Manager, the copy window, System Tools and Edit Desktop, `Tab` goes from button to button, `Enter` or the space bar uses it, and the arrow keys move a slider. Photos and Media do it as well. In Notepad `Tab` stays part of the text: `F6` goes to the buttons.
+- **Without a mouse in the taskbar's windows**: `Tab` and `Enter` reach every tile, slider and button of Quick Settings, Start, the calendar, the clipboard and the hidden icons. The menu of the desktop has its quick actions and sub menus on the arrow keys, `Win+Z` chooses a place for the window with the arrows, and a screenshot can be cut out with the arrows and `Enter`. `Esc` closes the Volume Mixer.
 - **Contrast themes** of Windows: the taskbar, Start, the notch, widgets, the names on the desktop and all programs take on their few strong colors, without glass, draw a line around everything that can be pressed, and follow at once when you change the theme.
 - **Problem reports** in *Settings > System > Windows & shortcuts*: what was written down when a program ended by a fault. Read it, copy it, delete it, or open the form on GitHub to report it. Nothing is sent by itself.
 - **Aether Horizon**, a whole desktop to choose under *Settings > Themes* or in the Store: a full taskbar with a search field, a large clock, and cards for the PC, your day and your music. Your own widgets are kept and come back with *Previous look*; no wallpaper is changed.
@@ -40,6 +41,7 @@ All notable changes to **AetherRS** are documented in this file.
 - *Report* for an add-on opens the right page on GitHub.
 - **Rename several files**: a `#` that belongs to a file's own name, as in `C# notes`, stays as it is.
 - **Store**: a download that breaks off is no longer taken for a whole file, a damaged list can't close the Store, and a pack with an unreadable checksum isn't installed.
+- The **emoji panel** follows the light theme, your accent color and the scaling of the screen; before it was always dark, and tiny on a sharp screen.
 - A file with a wrong description of itself, or a program that leaves unfinished text on the clipboard, can no longer close the taskbar or Notepad.
 - Widgets made by other programs show emoji that were written as `\u` codes, and long texts from the internet are read much faster.
 - A click on the **Now Playing** widget opens the media player again.
