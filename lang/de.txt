@@ -5772,3 +5772,5 @@ Windows handles this one itself = Das erledigt Windows selbst
 Works even when the shell does not answer = Funktioniert auch, wenn die Shell nicht reagiert
 Start now = Jetzt starten
 Waiting for another copy on this disk = Wartet auf einen anderen Kopiervorgang auf diesem Datenträger
+Show on all desktops = Auf allen Desktops anzeigen
+Windows doesn't allow this for a program that runs as administrator = Windows erlaubt das nicht für ein Programm, das als Administrator läuft

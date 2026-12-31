@@ -1,5 +1,6 @@
 //! The menus of the taskbar and of a program on it.
 
+use crate::features::switcher::desktops::{vd_count, vd_everywhere, vd_set_everywhere};
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
@@ -35,6 +36,7 @@ const CMD_APP_ADMIN: i32 = 205;
 const CMD_APP_LOC: i32 = 206;
 const CMD_APP_RULE: i32 = 207;
 const CMD_APP_TOP: i32 = 208;
+const CMD_APP_DESKS: i32 = 218;
 const CMD_APP_WINDOWS: i32 = 219;
 const CMD_WIN0: i32 = 300;
 const CMD_RECENT0: i32 = 400;
@@ -410,8 +412,13 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         append_text(m, menu_flags(MF_STRING, MF_CHECKED, ruled), CMD_APP_RULE, "Always open like this");
     }
     let top = !snap.wins.is_empty() && snap.wins.iter().all(|w| crate::features::personal::is_on_top(*w));
+    let everywhere = nwin > 0 && snap.wins.iter().all(|w| vd_everywhere(*w));
+    let desks = SHELL_MODE.get() && (everywhere || vd_count() > 1);
     if nwin > 0 {
         append_text(m, menu_flags(MF_STRING, MF_CHECKED, top), CMD_APP_TOP, "Always on top");
+        if desks {
+            append_text(m, menu_flags(MF_STRING, MF_CHECKED, everywhere), CMD_APP_DESKS, "Show on all desktops");
+        }
         // SAFETY: a separator has no text.
         let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
         let label = if nwin > 1 { "Close all windows" } else { "Close window" };
@@ -453,6 +460,11 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         crate::shell::toast::hk_toast(if on { "This app now always opens in this place" } else { "This app opens where it likes again" }, 0xE73F);
     } else if cmd == CMD_APP_TOP {
         crate::features::personal::set_on_top(&snap.wins, !top);
+    } else if cmd == CMD_APP_DESKS {
+        let done = snap.wins.iter().filter(|w| vd_set_everywhere(**w, !everywhere)).count();
+        if done < snap.wins.len() {
+            crate::shell::toast::hk_toast("Windows doesn't allow this for a program that runs as administrator", 0xE783);
+        }
     } else if cmd == CMD_APP_WINDOWS {
         if ours {
             crate::shell::open::explorer::open_windows_version(&snap.exe);

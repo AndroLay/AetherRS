@@ -230,6 +230,10 @@ pub(super) fn tv_menu(i: i32, pt: POINT) {
     let t_pindah = to_wide_z("Move to");
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_POPUP, sub.0 as usize, pcw(&t_pindah)) };
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+    let everywhere = super::desktops::vd_everywhere(h);
+    let mark = if everywhere { MF_STRING | MF_CHECKED } else { MF_STRING };
+    // SAFETY: a menu of our own and a fixed text.
+    let _ = unsafe { crate::lang::AppendMenuW(m, mark, 2, w!("Show on all desktops")) };
     let close_text = to_wide_z("Close window");
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, 1, pcw(&close_text)) };
     let c = crate::shell::menu::track_menu(m, ov().ui.get(), pt, false);
@@ -239,6 +243,10 @@ pub(super) fn tv_menu(i: i32, pt: POINT) {
     }
     if c == 1 {
         ov_post_close(h);
+    } else if c == 2 {
+        if !super::desktops::vd_set_everywhere(h, !everywhere) {
+            crate::shell::toast::hk_toast("Windows doesn't allow this for a program that runs as administrator", 0xE783);
+        }
     } else if c >= 100 {
         super::desktops::vd_move(h, c - 100);
         let _ = unsafe { KillTimer(Some(TK_MSG.get()), TKT_FOCUS as usize) };

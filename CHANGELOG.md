@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **A window on every virtual desktop:** "Show on all desktops" in the menu of a program on the taskbar and of a window in Task View.
 - **Copies take turns** on hard disks and USB sticks, which is quicker than all at once. "Start now" skips the wait. Fast disks and network folders never wait.
 - **Shortcuts one by one:** Settings → Multitasking switches each built-in shortcut off, so that another tool can have its keys. The list also shows sixteen shortcuts that were missing.
 - **Arranging without a mouse:** in Edit Desktop, Tab chooses a widget or a part of the taskbar, the arrow keys move it (Shift for one pixel, Ctrl+Up and Ctrl+Down for the size), Delete puts it away, and Ctrl+Tab goes from widgets to the taskbar. The notch moves its cards and pages with the arrow keys too.

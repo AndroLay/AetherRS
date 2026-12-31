@@ -5772,3 +5772,5 @@ Windows handles this one itself = De este se encarga Windows
 Works even when the shell does not answer = Funciona aunque el shell no responda
 Start now = Empezar ahora
 Waiting for another copy on this disk = Esperando a otra copia en este disco
+Show on all desktops = Mostrar en todos los escritorios
+Windows doesn't allow this for a program that runs as administrator = Windows no lo permite para un programa que se ejecuta como administrador

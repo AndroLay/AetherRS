@@ -38,6 +38,27 @@ static VD_COUNT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
 /// The active desktop.
 static VD_CUR: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 
+/// The mark of a window that is on every desktop. It is on the window itself, so it lasts as long as the window, also when
+/// the shell starts again.
+const EVERYWHERE: PCWSTR = w!("AetherRSAllDesktops");
+
+pub fn vd_everywhere(h: HWND) -> bool {
+    // SAFETY: a window that is gone has no mark.
+    !unsafe { GetPropW(h, EVERYWHERE) }.0.is_null()
+}
+
+/// False: Windows refused, because the window belongs to an administrator.
+pub fn vd_set_everywhere(h: HWND, on: bool) -> bool {
+    // SAFETY: only a mark with our name; the window's program doesn't see it.
+    unsafe {
+        if on {
+            return SetPropW(h, EVERYWHERE, Some(HANDLE(std::ptr::dangling_mut()))).is_ok();
+        }
+        let _ = RemovePropW(h, EVERYWHERE);
+    }
+    true
+}
+
 /// How many desktops there are.
 pub fn vd_count() -> i32 {
     VD_COUNT.get()
@@ -238,7 +259,8 @@ pub fn vd_scan() {
     vd_tell();
 }
 
-/// Hides the windows of desktop `d` with their dialogs. `only` = just that window (and its dialogs).
+/// Hides the windows of desktop `d` with their dialogs. `only` = just that window (and its dialogs). A window that is on
+/// every desktop stays, and its dialogs with it.
 fn vd_hide(d: i32, only: Option<HWND>) {
     // dialogs and other owned windows are hidden with their owner
     let mut w = top_window();
@@ -260,6 +282,9 @@ fn vd_hide(d: i32, only: Option<HWND>) {
     for i in 0..n {
         let e = VD.borrow()[i];
         if e.d != d || e.hid || !unsafe { IsWindowVisible(e.h) }.as_bool() {
+            continue;
+        }
+        if vd_everywhere(e.h) || vd_everywhere(unsafe { GetWindow(e.h, GW_OWNER) }.unwrap_or_default()) {
             continue;
         }
         if let Some(x) = only {
@@ -345,6 +370,14 @@ pub fn vd_go(n: i32, focus: bool) {
     vd_focus_set(cur, keep);
     vd_hide(cur, None);
     VD_CUR.set(n);
+    // What stayed on the screen is on this desktop now.
+    let many = VD_N.get().clamp(0, VD_WINS) as usize;
+    for i in 0..many {
+        let e = VD.borrow()[i];
+        if e.d == cur && !e.hid && unsafe { IsWindowVisible(e.h) }.as_bool() {
+            VD.borrow_mut()[i].d = n;
+        }
+    }
     vd_show(n);
     vd_tell();
     vd_save();
@@ -544,6 +577,8 @@ pub fn vd_move(h: HWND, n: i32) {
     if from == n {
         return;
     }
+    // Sent to one desktop, it is no longer on all of them.
+    vd_set_everywhere(h, false);
     if from == VD_CUR.get() {
         vd_hide(from, Some(h)); // hide h (and its dialogs) before it moves
     }

@@ -5772,3 +5772,5 @@ Windows handles this one itself = Yang ini ditangani Windows sendiri
 Works even when the shell does not answer = Tetap berfungsi walau shell tidak merespons
 Start now = Mulai sekarang
 Waiting for another copy on this disk = Menunggu salinan lain di disk ini
+Show on all desktops = Tampilkan di semua desktop
+Windows doesn't allow this for a program that runs as administrator = Windows tidak mengizinkan ini untuk program yang berjalan sebagai administrator
