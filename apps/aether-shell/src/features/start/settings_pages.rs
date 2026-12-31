@@ -242,6 +242,16 @@ pub(super) fn st_setting_shown(st: &StSetting) -> bool {
     }
 }
 
+/// `typed` (small letters) is what opens this tool: its file, or a keyword such as "regedit". A plain word of its name
+/// is no command: "services" means Services, not Component Services.
+pub(super) fn is_command_of(st: &StSetting, typed: &str) -> bool {
+    let file = st.uri.strip_suffix(".exe").or_else(|| st.uri.strip_suffix(".msc"));
+    st.uri.eq_ignore_ascii_case(typed)
+        || file.is_some_and(|f| f.eq_ignore_ascii_case(typed))
+        || (st.keywords.split_whitespace().any(|k| k.eq_ignore_ascii_case(typed))
+            && !st.name.split_whitespace().any(|w| w.eq_ignore_ascii_case(typed)))
+}
+
 /// Open what was found. `windows:` = the program of Windows itself, never ours; `admin:` = as administrator.
 pub(super) fn st_setting_open(uri: &str) {
     if let Some(file) = uri.strip_prefix("windows:") {
@@ -261,4 +271,19 @@ pub(super) fn st_setting_is_app(index: usize) -> bool {
     ST_SETTINGS
         .get(index)
         .is_some_and(|st| !st.uri.starts_with("ms-settings:"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_of_the_name_is_no_command() {
+        let named = |n: &str| ST_SETTINGS.iter().find(|s| s.name == n).expect("in the list");
+        assert!(is_command_of(named("Services"), "services"));
+        assert!(!is_command_of(named("Component Services"), "services"));
+        assert!(is_command_of(named("Component Services"), "comexp"));
+        assert!(is_command_of(named("Registry Editor"), "regedit"));
+        assert!(!is_command_of(named("Registry Editor"), "editor"));
+    }
 }

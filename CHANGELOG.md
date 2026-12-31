@@ -72,6 +72,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Start search:** a tool of Windows is listed once, and the one with exactly the typed name comes first ("services" opens Services).
 - A window that cannot get as small as half the screen goes to a corner with Win+Up and Win+Down after it was snapped, instead of being minimized.
 - File Explorer: the search box no longer shows leftovers of its old text when the window gets narrower.
 - **System Tools is gone.** It had become a list of buttons for the tools of Windows, and Start finds those directly. Control Panel, Device Manager, and Services are those of Windows again; an update removes the old program, its shortcut, and its pin. Task Manager, Disk Cleanup, Volume Mixer, and Daily Tools stay.

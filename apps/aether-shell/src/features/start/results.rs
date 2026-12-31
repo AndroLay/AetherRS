@@ -13,7 +13,7 @@ use aether_shell_core::search::{
 };
 use super::commands::{PALETTE_CMDS, is_command};
 use super::file_search;
-use super::settings_pages::{ST_SETTINGS, st_setting_shown, st_settings_ensure};
+use super::settings_pages::{ST_SETTINGS, is_command_of, st_setting_shown, st_settings_ensure};
 use super::state::{START, ST_HITS_Q, ST_Q_LEN};
 use super::usage::{Thing, lifted};
 
@@ -282,12 +282,9 @@ pub fn st_search() {
                 if !st_setting_shown(st) {
                     continue;
                 }
-                let exact_cmd = st.uri.eq_ignore_ascii_case(&q_trim)
-                    || st.uri.strip_suffix(".exe").is_some_and(|u| u.eq_ignore_ascii_case(&q_trim))
-                    || st.uri.strip_suffix(".msc").is_some_and(|u| u.eq_ignore_ascii_case(&q_trim))
-                    || st.keywords.split_whitespace().any(|kw| kw.eq_ignore_ascii_case(&q_trim));
-                if !exact_cmd
-                    && !st.uri.starts_with("ms-settings:")
+                let exact_cmd = is_command_of(st, &q_trim);
+                // The Start Menu often has the same tool: one row is enough.
+                if !st.uri.starts_with("ms-settings:")
                     && !st.name.starts_with("AetherRS ")
                     && st.uri != "aethersearch.exe"
                     && st_has_hit_named(st.name)
