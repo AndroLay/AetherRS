@@ -85,12 +85,14 @@ You want to change something and don't know where it is? This page answers that.
 
 ## The crates
 
-Layer 0 is `crates/aether-core`: windows, drawing, settings files, languages, logs, and messages between threads.
-Everything else in `crates/` is layer 1. Which package may use which is checked by `scripts/check-layers.ps1`.
+Layer 0 is `crates/aether-core` (windows, drawing, settings files, languages, logs, and messages between threads) and
+`crates/aether-theme`, the color tokens that it uses. Everything else in `crates/` is layer 1. Which package may use which
+is checked by `scripts/check-layers.ps1`.
 
 | Crate | What it does | Knows Windows |
 | :--- | :--- | :---: |
 | `aether-core` | The foundation, see above | yes |
+| `aether-theme` | Color tokens, and the accent color from a wallpaper. Layer 0 too, uses nothing | no |
 | `aether-shell-core` | Pipes, devices, the way to and from Windows' desktop, the calendar's files. Draws nothing | yes |
 | `aether-shell-rt` | What the shell, `aetherisland`, and `aetherwidgets` share: notch, widgets, notifications | yes |
 | `aether-ui` | Window frame, tabs, scrolling, and controls of the apps. Try it with `aether-ui-demo` | yes |
@@ -100,7 +102,6 @@ Everything else in `crates/` is layer 1. Which package may use which is checked 
 | `aether-ocr` | Text in pictures, with the recognition of Windows | yes |
 | `aether-sensors` | Network adapters and their speed | yes |
 | `aether-schema` | What may stand in `settings.ini`, what belongs to a look or a backup, rules, layouts | no |
-| `aether-theme` | Color tokens, and the accent color from a wallpaper | no |
 | `aether-text` | Text with undo and search, comparing, Markdown | no |
 | `aether-json`, `aether-zip` | JSON; ZIP files | no |
 | `aether-ical`, `aether-tz` | Calendar files with repeating events; time zones and clocks | no |

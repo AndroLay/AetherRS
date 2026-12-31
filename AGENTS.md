@@ -9,7 +9,8 @@ If `local/SESSION_STATE.md` exists on disk, read it first for local workspace st
 - **Per-User & Non-Destructive:** Installs under `%LOCALAPPDATA%\AetherRS` without UAC; never modifies Windows system files.
 - **3-Layer Strict Crate Boundary:**
   - **Layer 0 (`crates/aether-core`):** OS primitives (`wide`, `sync`, `log`, `crash`, `ini`, `lang`, `hash`/`crypto`, `worker`, `ipc`, `app_frame`, `canvas`, `fmt`, `clamp_safe`). No `WinHTTP`, `D2D1`/`D3D11`, `settings schema`, `pcindex`, `places`, or `flate2`.
-  - **Layer 1 (Domain Crates):** `aether-theme`, `aether-text`, `aether-ui`, `aether-pack`, `aether-zip`, `aether-ocr`, `aether-ical`, `aether-tz`, `aether-build`, `aether-schema`, `aether-index`, `aether-http`, `aether-json`, `aether-shell-core`, `aether-shell-rt`, `aether-sensors`, SDKs.
+    `crates/aether-theme` (color tokens, uses nothing) is layer 0 too, and the only crate of ours that `aether-core` uses.
+  - **Layer 1 (Domain Crates):** `aether-text`, `aether-ui`, `aether-pack`, `aether-zip`, `aether-ocr`, `aether-ical`, `aether-tz`, `aether-build`, `aether-schema`, `aether-index`, `aether-http`, `aether-json`, `aether-shell-core`, `aether-shell-rt`, `aether-sensors`, SDKs.
   - **Layer 2 (`apps/aether-*`):** Clustered apps (`aether-files` isolated with `panic = "unwind"`; all other binaries use `panic = "abort"`). No cross-imports between Layer 2 clusters.
 
 ## 2. Hard Engineering Rules

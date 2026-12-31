@@ -1,7 +1,8 @@
 # How AetherRS works
 
 This page shows the parts of AetherRS, how they talk to each other, and what happens step by step when something important
-takes place. You don't need to know Rust to follow it.
+takes place. Read it before you change something, or to see what runs on your PC and why. [REPO_MAP.md](REPO_MAP.md)
+shows where the code of each part is.
 
 - [The big picture](#the-big-picture)
 - [The parts](#the-parts)
@@ -67,14 +68,16 @@ Three small programs look after the rest, and they are easy to mix up:
 
 The repository is a pure [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) (zero monolith code in the root) organized into a strict **3-Layer Architecture**:
 
-- **Layer 0 (`crates/aether-core`)**: the foundation. It uses none of our other crates except the color tokens of `aether-theme`: low-level Win32, Direct2D/GDI canvas, DPI/HiDPI, animation scheduler, INI/registry, i18n, crash hooks, and COM/process helpers.
-- **Layer 1 (`crates/aether-*`)**: focused domain libraries — pure zero-Win32 `aether-schema`, `aether-index` (`AEPCIX03` list of file names, mapped and shared by all programs), `aether-shell-core` (IPC, Named Pipes, policies, headless RPC), `aether-shell-rt` (shared surface runtime for Notch/Widgets without Taskbar/Start/QS), `aether-ui`, `aether-sensors`, `aether-zip`, `aether-pack`, `aether-ocr`, `aether-http`, `aether-json`, `aether-text`, `aether-theme`, `aether-tz`, `aether-ical`, `aether-build`, and zero-dep SDKs (`aether-island-sdk`, `aether-widget-sdk`).
+- **Layer 0 (`crates/aether-core`, `crates/aether-theme`)**: the foundation. `aether-theme` holds the color tokens and uses nothing at all. `aether-core` uses only those tokens and Windows: low-level Win32, Direct2D/GDI canvas, DPI/HiDPI, animation scheduler, INI/registry, i18n, crash hooks, and COM/process helpers.
+- **Layer 1 (`crates/aether-*`)**: focused domain libraries — pure zero-Win32 `aether-schema`, `aether-index` (`AEPCIX03` list of file names, mapped and shared by all programs), `aether-shell-core` (IPC, Named Pipes, policies, headless RPC), `aether-shell-rt` (shared surface runtime for Notch/Widgets without Taskbar/Start/QS), `aether-ui`, `aether-sensors`, `aether-zip`, `aether-pack`, `aether-ocr`, `aether-http`, `aether-json`, `aether-text`, `aether-tz`, `aether-ical`, `aether-build`, and zero-dep SDKs (`aether-island-sdk`, `aether-widget-sdk`).
 - **Layer 2 (`apps/aether-*`)**: 10 independent app/cluster crates with **zero cross-cluster imports** and fast isolated compilation (`cargo check -p <cluster>`). Only `apps/aether-files` uses `panic = "unwind"` (so that a mistake in reading one file does not close the window); all other 27 production binaries compile with `panic = "abort"` (`release-abort` profile).
 
 ```mermaid
 flowchart BT
-    Theme["<b>aether-theme</b><br/>color tokens, uses nothing"]
-    Core["<b>Layer 0: aether-core</b><br/>Win32, Canvas, DPI, Anim, INI, i18n"]
+    subgraph L0["Layer 0: the foundation"]
+        Core["<b>aether-core</b><br/>Win32, Canvas, DPI, Anim, INI, i18n"]
+        Theme["<b>aether-theme</b><br/>color tokens, uses nothing"]
+    end
     subgraph L1W["Layer 1, built on aether-core"]
         Index["<b>aether-index</b><br/>(AEPCIX03, mapped)"]
         ShellCore["<b>aether-shell-core</b><br/>IPC, RPC, Events, Policies"]
@@ -98,11 +101,11 @@ flowchart BT
     end
 
     Core --> Theme
-    L1W --> Core
+    L1W --> L0
     L1W --> L1P
     L2 --> L1W
     L2 --> L1P
-    L2 --> Core
+    L2 --> L0
 ```
 
 `aether-build` is not in the picture: it only runs while the programs are built. `scripts/check-layers.ps1` stops a change that
@@ -111,11 +114,12 @@ breaks these layers.
 | Folder | Layer | What is in it |
 | :--- | :--- | :--- |
 | `crates/aether-core` | Layer 0 | Shared Win32/D2D/GDI canvas, crisp HiDPI text, animation beat, INI/registry, i18n, crash/log |
+| `crates/aether-theme` | Layer 0 | Color tokens, readable text on any accent, and the accent color from a wallpaper. Uses nothing |
 | `crates/aether-schema` | Layer 1 | Pure zero-Win32 parsers, layouts, rules, widget catalog, logo geometry |
 | `crates/aether-index` | Layer 1 | MFT/USN file index (`AEPCIX03`, mapped from disk) and live search ranking |
 | `crates/aether-shell-core` | Layer 1 | Hardened Named Pipe IPC, headless RPC bridge, OS policies, Quick Settings ops |
 | `crates/aether-shell-rt` | Layer 1 | Standalone-safe surface runtime (settings, drawing, Mica, Notch, Widgets) shared by `aether-surfaces` and `aether-shell` |
-| `crates/aether-ui`, `aether-theme` | Layer 1 | Window frame, buttons, scrolling and color tokens that all apps share |
+| `crates/aether-ui` | Layer 1 | Window frame, buttons and scrolling that all apps share |
 | `crates/aether-zip`, `aether-pack`, `aether-ocr`, `aether-http`, `aether-json`, `aether-sensors`, `aether-text`, `aether-tz`, `aether-ical` | Layer 1 | One job each: archives, `.aetherpack` files, text in pictures, downloads, JSON, sensors, text editing, time zones, calendar files |
 | `crates/aether-island-sdk`, `aether-widget-sdk` | Layer 1 | For programs that put a card in the notch or a widget on the desktop |
 | `crates/aether-build` | Build only | Icons and version numbers of the programs, never part of one |

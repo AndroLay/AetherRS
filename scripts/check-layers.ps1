@@ -17,8 +17,8 @@ $Outside = @('windows', 'windows-core', 'windows-numerics', 'windows-collections
 # These know nothing about Windows, so they can be tested anywhere.
 $Pure = @('aether-build', 'aether-ical', 'aether-island-sdk', 'aether-json', 'aether-schema', 'aether-text',
     'aether-theme', 'aether-tz', 'aether-widget-sdk', 'aether-zip')
-# What layer 0 may use.
-$CoreMayUse = @('aether-theme')
+# Layer 0, the foundation. It uses nothing from the layers above.
+$Foundation = @('aether-core', 'aether-theme')
 $MostOutsidePackages = 35
 # Old habits that only get fewer. Lower the number when you removed some; never raise it.
 $MostGlobals = 521
@@ -51,7 +51,7 @@ $packages = ($json | Out-String | ConvertFrom-Json).packages
 $layer = @{}
 foreach ($p in $packages) {
     $dir = $p.manifest_path.Substring($Root.Length + 1).Replace('\', '/')
-    $layer[$p.name] = if ($p.name -eq 'aether-core') { 0 } elseif ($dir.StartsWith('crates/')) { 1 }
+    $layer[$p.name] = if ($Foundation -contains $p.name) { 0 } elseif ($dir.StartsWith('crates/')) { 1 }
         elseif ($dir.StartsWith('apps/')) { 2 } else { 3 }
 }
 foreach ($p in $packages) {
@@ -59,7 +59,7 @@ foreach ($p in $packages) {
     foreach ($d in $p.dependencies) {
         if ($d.path) {
             if ($layer[$d.name] -ge 2) { $bad.Add("$($p.name) uses $($d.name): nothing may use an app. Move what they share to crates/.") }
-            if ($p.name -eq 'aether-core' -and $CoreMayUse -notcontains $d.name) { $bad.Add("aether-core uses $($d.name): layer 0 stands on its own.") }
+            if ($layer[$p.name] -eq 0 -and $layer[$d.name] -ne 0) { $bad.Add("$($p.name) uses $($d.name): layer 0 stands on its own.") }
             if ($Pure -contains $p.name -and $Pure -notcontains $d.name) { $bad.Add("$($p.name) uses $($d.name): it must not know Windows.") }
         } else {
             if ($Outside -notcontains $d.name) { $bad.Add("$($p.name) uses $($d.name) from outside: that needs a decision first (docs/decisions).") }
