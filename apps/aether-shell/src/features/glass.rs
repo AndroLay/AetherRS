@@ -135,6 +135,16 @@ pub fn live_glass_capture(force: bool) -> bool {
     true
 }
 
+/// Another wallpaper is on the desktop now: what the glass shows of the screen is from before that.
+pub fn wallpaper_shown() {
+    if LIVE_SRC.borrow().is_some() {
+        LIVE_AT.set(None);
+        // SAFETY: no parameters. The screen is read back, so the new picture has to be on it: at most one frame.
+        let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+        crate::shell::hooks::invalidate_pills(true, true);
+    }
+}
+
 /// Fills `(l, t, r, b)` with the blurred live behind-window backdrop; falls back to `mica_fill`.
 pub fn live_glass_fill(l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
     let rad = aether_core::corners::round(r - l, b - t, rad, sf(1.0));

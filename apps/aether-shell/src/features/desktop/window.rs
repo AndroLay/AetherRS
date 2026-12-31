@@ -319,6 +319,7 @@ pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP, painted: fn()) {
         }
         painted();
         super::layer::cover_end();
+        crate::features::glass::wallpaper_shown();
         super::draw::desk_icons_dirty(); // also for a new desktop window
     }
     if !b.0.is_null() {
