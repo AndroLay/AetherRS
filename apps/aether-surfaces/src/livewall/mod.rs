@@ -616,10 +616,39 @@ fn counts(h: HWND) -> Option<Area> {
     aether_core::proc::cover_area(h).map(|r| (r.left, r.top, r.right, r.bottom))
 }
 
+/// The window the person works in. While a part of the desktop is in front that only comes for a moment (Start, a menu,
+/// the taskbar), that is still the window from before: opening Start doesn't make the wallpaper move.
+fn front() -> HWND {
+    static BEFORE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+    // SAFETY: a plain question.
+    let h = unsafe { GetForegroundWindow() };
+    let class = class_of(h);
+    let passing = h.0.is_null()
+        || matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+        || (class.starts_with("AetherRS") && !matches!(class.as_str(), "AetherRSDesktop" | "AetherRSWall") && counts(h).is_none());
+    if !passing {
+        BEFORE.store(h.0 as isize, Relaxed);
+        return h;
+    }
+    let before = HWND(BEFORE.load(Relaxed) as *mut _);
+    if before.0.is_null() {
+        // Just started: the first real window below.
+        let mut w = h;
+        // SAFETY: questions about windows; one that is gone ends the search.
+        while let Ok(n) = unsafe { GetWindow(w, GW_HWNDNEXT) } {
+            if counts(n).is_some() {
+                return n;
+            }
+            w = n;
+        }
+    }
+    if counts(before).is_some() { before } else { h }
+}
+
 fn full_screen() -> bool {
     // SAFETY: plain questions about the window in front.
     unsafe {
-        let h = GetForegroundWindow();
+        let h = front();
         let Some(a) = (!h.0.is_null()).then(|| counts(h)).flatten() else { return false };
         let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let s = |r: RECT| (r.left, r.top, r.right, r.bottom);
@@ -650,8 +679,7 @@ fn fg_exe_lower(h: HWND) -> String {
 
 /// Returns `(app_focused, explorer_focused)` from the current foreground window.
 fn focus_state() -> (bool, bool) {
-    // SAFETY: plain foreground window query.
-    let h = unsafe { GetForegroundWindow() };
+    let h = front();
     if h.0.is_null() {
         return (false, false);
     }
