@@ -262,7 +262,7 @@ impl ModMenuState {
         let acc = c_rgba(ar, ag, ab, 1.0);
         let (veil, hov, text, sub, sep_c, sheen, del_col) = if self.dark {
             (
-                aether_core::canvas::tint(true, 0.05),
+                crate::files::chrome::surface(true, 0.05),
                 c_rgba(255, 255, 255, 0.09),
                 c_rgba(246, 248, 252, 0.98),
                 c_rgba(166, 174, 192, 0.90),
@@ -272,7 +272,7 @@ impl ModMenuState {
             )
         } else {
             (
-                aether_core::canvas::tint(false, 0.09),
+                crate::files::chrome::surface(false, 0.09),
                 c_rgba(15, 23, 42, 0.065),
                 c_rgba(20, 24, 34, 0.97),
                 c_rgba(95, 104, 122, 0.92),
@@ -412,7 +412,7 @@ impl ModMenuState {
         let acc = c_rgba(ar, ag, ab, 1.0);
         let (veil, hov, text, sep_c, sheen) = if self.dark {
             (
-                aether_core::canvas::tint(true, 0.05),
+                crate::files::chrome::surface(true, 0.05),
                 c_rgba(255, 255, 255, 0.09),
                 c_rgba(246, 248, 252, 0.98),
                 c_rgba(255, 255, 255, 0.09),
@@ -420,7 +420,7 @@ impl ModMenuState {
             )
         } else {
             (
-                aether_core::canvas::tint(false, 0.09),
+                crate::files::chrome::surface(false, 0.09),
                 c_rgba(15, 23, 42, 0.065),
                 c_rgba(20, 24, 34, 0.97),
                 c_rgba(15, 23, 42, 0.09),

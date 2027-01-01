@@ -154,7 +154,7 @@ fn paint_popup(dc: HDC) {
         let borrow = cell.borrow();
         let Some(st) = borrow.as_ref() else { return };
         let (w, hh, dpi) = (st.w, st.h, st.dpi);
-        let bg = if st.dark { 0x1E1B35 } else { 0xFCFCFD };
+        let bg = if st.dark { 0x2A2A2E } else { 0xFCFCFD };
         let border = if st.dark { 0x3F3F45 } else { 0xDADCE2 };
         let hov = if st.dark { 0x3A3A40 } else { 0xEBEDF1 };
         let sep_c = if st.dark { 0x3F3F45 } else { 0xE2E4E9 };

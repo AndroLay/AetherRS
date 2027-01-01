@@ -222,7 +222,7 @@ unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         cv.clear_transparent();
                         let text = if st.dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
                         let sub = if st.dark { rgba(170, 174, 184, 1.0) } else { rgba(96, 100, 110, 1.0) };
-                        let card = Color { a: 0.86, ..aether_core::canvas::tint(st.dark, 0.09) };
+                        let card = Color { a: 0.86, ..crate::files::chrome::surface(st.dark, 0.09) };
                         let border = if st.dark { rgba(255, 255, 255, 0.10) } else { rgba(0, 0, 0, 0.10) };
                         let f_h1 = Font::new("Segoe UI Variable Display", 17.0, 600, false, st.scale);
                         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, st.scale);

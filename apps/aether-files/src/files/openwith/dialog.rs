@@ -341,8 +341,8 @@ impl DlgState {
 
         let dark = self.dark;
         let white = c_rgba(255, 255, 255, 1.0);
-        let body_bg = Color { a: 0.97, ..aether_core::canvas::tint(dark, 0.05) };
-        let foot_bg = aether_core::canvas::tint(dark, 0.0);
+        let body_bg = Color { a: 0.97, ..crate::files::chrome::surface(dark, 0.05) };
+        let foot_bg = crate::files::chrome::surface(dark, 0.0);
         let hover_bg = if dark { c_rgba(255, 255, 255, 0.06) } else { c_rgba(0, 0, 0, 0.04) };
         let sel_bg = if dark { c_rgba(255, 255, 255, 0.09) } else { c_rgba(0, 0, 0, 0.06) };
         let btn_bg = if dark { c_rgba(255, 255, 255, 0.07) } else { c_rgba(255, 255, 255, 1.0) };

@@ -112,6 +112,19 @@ pub(crate) struct Pal {
     pub raised: u32,
 }
 
+/// Menus, dialogs and cards of File Explorer: gray with a little of the accent color, like its window (`pal`), not the
+/// purple and blue of the other apps. `lift` as in `aether_core::canvas::tint`.
+pub(crate) fn surface(dark: bool, lift: f32) -> aether_core::canvas::Color {
+    use aether_core::canvas::{accent, Color};
+    let (g, share, lift) = if dark { ([0.125, 0.129, 0.149], 0.07, lift) } else { ([0.957, 0.961, 0.973], 0.045, (lift * 9.0).min(1.0)) };
+    let a = accent(dark);
+    let mix = |g: f32, a: f32| {
+        let c = g + (a - g) * share;
+        c + (1.0 - c) * lift
+    };
+    Color { r: mix(g[0], a.r), g: mix(g[1], a.g), b: mix(g[2], a.b), a: 1.0 }
+}
+
 /// Colors close to Windows 11 File Explorer (light/dark). 0xRRGGBB.
 pub(crate) fn pal(dark: bool) -> Pal {
     if let Some(c) = contrast::now() {
@@ -138,40 +151,40 @@ pub(crate) fn pal(dark: bool) -> Pal {
     }
     if dark {
         Pal {
-            tabrow: 0x0C0B19,
-            layer: 0x0C0B19,
-            box_fill: 0x1A182D,
-            box_line: 0x2F2B4A,
-            line: 0x221F38,
-            sep: 0x353150,
-            text: 0xF4F2FF,
-            dim: 0x837DA3,
-            hover: 0x211E38,
-            press: 0x2C2848,
-            tab_hover: 0x19172B,
-            status: 0x0C0B19,
-            sub: 0xB7B1D3,
-            card: 0x110F20,
-            card_line: 0x24213B,
-            raised: 0x1E1B35,
+            tabrow: 0x202023,
+            layer: 0x202023,
+            box_fill: 0x2B2B2F,
+            box_line: 0x3A3A3F,
+            line: 0x303034,
+            sep: 0x3F3F45,
+            text: 0xF5F5F7,
+            dim: 0x77777F,
+            hover: 0x303035,
+            press: 0x3A3A40,
+            tab_hover: 0x29292D,
+            status: 0x202023,
+            sub: 0xACACB5,
+            card: 0x191919,
+            card_line: 0x2F2F33,
+            raised: 0x2A2A2E,
         }
     } else {
         Pal {
-            tabrow: 0xEEF3FD,
-            layer: 0xEEF3FD,
+            tabrow: 0xF1F2F5,
+            layer: 0xF1F2F5,
             box_fill: 0xFFFFFF,
-            box_line: 0xD3DDEF,
-            line: 0xDCE5F4,
-            sep: 0xC8D4EA,
+            box_line: 0xDADCE2,
+            line: 0xE2E4E9,
+            sep: 0xD0D3DA,
             text: 0x1B1C1F,
-            dim: 0x919BB3,
-            hover: 0xE0E9F9,
-            press: 0xD2DFF5,
-            tab_hover: 0xE4ECFA,
-            status: 0xEEF3FD,
-            sub: 0x56607A,
+            dim: 0x9A9DA6,
+            hover: 0xE4E6EB,
+            press: 0xD8DBE2,
+            tab_hover: 0xE8EAEE,
+            status: 0xF1F2F5,
+            sub: 0x5B606B,
             card: 0xFFFFFF,
-            card_line: 0xD8E2F3,
+            card_line: 0xDFE1E7,
             raised: 0xFFFFFF,
         }
     }

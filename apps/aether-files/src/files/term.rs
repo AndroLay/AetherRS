@@ -78,7 +78,7 @@ fn usual_theme(dark: bool) -> Theme {
         // Campbell (Windows Terminal) on top of the dark Explorer content background.
         Theme {
             fg: 0xCCCCCC,
-            bg: 0x110F20,
+            bg: 0x191919,
             cursor: 0xFFFFFF,
             sel: 0x264F78,
             pal: [
