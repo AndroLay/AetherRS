@@ -164,7 +164,7 @@ impl Theme {
         };
         let (bg, fg, pbg, pfg) = match cfg.theme {
             ThemeKind::Custom => (cfg.ed_bg, cfg.ed_fg, cfg.pv_bg, cfg.pv_fg),
-            ThemeKind::Auto if dark => (0x1C1C1F, 0xEDEDEF, 0x1C1C1F, 0xEDEDEF),
+            ThemeKind::Auto if dark => (0x110F20, 0xEDEDEF, 0x110F20, 0xEDEDEF),
             ThemeKind::Auto => (0xFFFFFF, 0x1A1C20, 0xFFFFFF, 0x1A1C20),
             _ if dark => (0x110F20, 0xEDEDED, 0x110F20, 0xEDEDED),
             _ => (0xFBF5E5, 0x1E1E1E, 0xFBF5E5, 0x1E1E1E),
