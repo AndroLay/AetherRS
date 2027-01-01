@@ -104,6 +104,16 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                 return LRESULT(1);
             }
 
+            // Calculator key (VK_LAUNCH_APP2): route to AetherRS Calculator when set to "AetherRS only".
+            if vk == 0xB7 && aether_shell_core::programs::apps::replaces_windows(&aether_shell_core::programs::apps::CALC) {
+                if down {
+                    aether_core::background::aside("calc", || {
+                        let _ = aether_shell_core::programs::apps::open_builtin("calc.exe", None);
+                    });
+                }
+                return LRESULT(1);
+            }
+
             let tab_off = vk == VK_TAB.0 as u32 && KB_WIN_DOWN.get() && is_off(MOD_WIN.0, vk);
             if SHELL_MODE.get() && !tab_off {
                 let r = crate::features::switcher::window::tasks_key(k, wp.0, KB_WIN_DOWN.get());

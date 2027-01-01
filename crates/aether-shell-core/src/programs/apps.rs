@@ -422,10 +422,13 @@ fn match_builtin_target(
 
     if is_leaf("calc.exe")
         || is_leaf("calc")
+        || is_leaf("win32calc.exe")
+        || is_leaf("calculatorapp.exe")
         || is_leaf("calculator.lnk")
         || target_low.starts_with("calculator:")
+        || target_low.starts_with("ms-calculator:")
         || contains("microsoft.windowscalculator")
-        || name_low == "calculator"
+        || matches!(name_low, "calculator" | "kalkulator" | "rechner" | "calculadora" | "калькулятор" | "计算器")
     {
         return Some(BuiltinTarget::App(&CALC));
     }
@@ -487,9 +490,12 @@ fn match_builtin_target(
     // devmgmt, diskmgmt) launch Windows' own signed tools directly with proper UAC instead of custom rewrites.
 
     if is_leaf("camera.lnk")
+        || is_leaf("windowscamera.exe")
         || target_low.starts_with("microsoft.windows.camera:")
+        || target_low.starts_with("windowscamera:")
+        || target_low.starts_with("camera:")
         || contains("microsoft.windowscamera")
-        || name_low == "camera"
+        || matches!(name_low, "camera" | "kamera" | "cámara" | "câmera" | "камера" | "相机")
     {
         return Some(BuiltinTarget::App(&CAMERA));
     }
@@ -735,6 +741,7 @@ pub fn apps_only_mode() -> bool {
 fn app_protocols(app: &App) -> &'static [&'static str] {
     match app.key {
         "calc" => &["calculator"],
+        "camera" => &["microsoft.windows.camera"],
         "clock" => &["ms-clock"],
         "snip" => &["ms-screenclip"],
         "photos" => &["ms-photos"],
@@ -978,7 +985,7 @@ pub fn sync() {
         launchable_enabled(&dir, "aethertools.exe", Some("tools")) as u8,
         launchable_enabled(&dir, "aethercalendar.exe", Some("calendar")) as u8
     );
-    let stamp = format!("7|{}|{}|{}", dir.display(), extra, all_state.join(","));
+    let stamp = format!("8|{}|{}|{}", dir.display(), extra, all_state.join(","));
     // The stamp alone isn't enough: another copy of AetherRS (an old folder) can overwrite the handlers later,
     // or Apps-only shortcuts may have been removed manually.
     let intact = APPS.iter().filter(|a| enabled(a)).all(|a| {

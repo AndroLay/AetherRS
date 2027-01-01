@@ -168,10 +168,18 @@ pub(super) fn st_all_app_open(index: i32) {
         start_pick(r.reference);
         return;
     }
+    // Only rows of the index (kind 0) count in that list; the others count in `APPS`.
+    let name = match r.kind {
+        0 => START.index.borrow().get(r.reference as usize).map(|e| e.name.clone()).unwrap_or_default(),
+        _ => String::new(),
+    };
     let Some(uri) = st_all_app_parsing_name(index) else {
         return;
     };
     panel_close();
+    if !name.is_empty() && aether_shell_core::programs::apps::open_builtin_by_name(&name) {
+        return;
+    }
     pan_uri(&uri);
 }
 
