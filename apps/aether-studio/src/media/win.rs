@@ -8,7 +8,6 @@ use std::cell::RefCell;
 use std::time::Instant;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient, UpdateWindow, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
@@ -25,7 +24,7 @@ use super::engine::{self, Engine, WM_MF_EVENT};
 use super::meta::{self, WM_ART};
 use super::render::Gpu;
 use super::smtc::{self, Smtc, WM_SMTC, WM_SMTC_SEEK};
-use super::{draw, load_queue, save_queue, Hit, Player, T_FRAME, T_HIDE, T_TIP, T_TOAST};
+use super::{draw, vblank, load_queue, save_queue, Hit, Player, T_FRAME, T_HIDE, T_TIP, T_TOAST};
 use crate::app_frame::{self, apply_frame, menu_theme, want_dark};
 use super::commands::*;
 use super::menus::menu;
@@ -301,10 +300,11 @@ fn forward(other: HWND, paths: &[String]) {
     }
 }
 
-/// Paint the next video frame when the engine has one; otherwise wait for the next vertical blank.
+/// Paint the next video frame when the engine has one; otherwise wait for the screen or a message, never longer
+/// than a moment: the window has to answer also while the screen changes.
 fn frame_tick() {
     let drew = with(|p| {
-        let fresh = p.take_frame();
+        let fresh = p.gpu.check_unoccluded() && p.take_frame();
         if fresh {
             draw::paint(p);
         }
@@ -312,11 +312,7 @@ fn frame_tick() {
     })
     .unwrap_or(false);
     if !drew {
-        let waited = with(|p| p.gpu.wait_vblank()).unwrap_or(false);
-        if !waited {
-            // SAFETY: plain call.
-            let _ = unsafe { DwmFlush() };
-        }
+        vblank::wait(with(|p| p.gpu.screen()).flatten());
     }
 }
 
@@ -474,6 +470,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             WM_PAINT => {
                 with(draw::paint);
                 let _ = ValidateRect(Some(h), None);
+                // A picture that was left out has to come after all, or a paused window would keep the old one.
+                with(|p| {
+                    if p.gpu.missed {
+                        p.redraw();
+                    }
+                });
                 LRESULT(0)
             }
             WM_ERASEBKGND => LRESULT(1),
@@ -527,6 +529,27 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     p.redraw();
                 });
                 LRESULT(0)
+            }
+            WM_ACTIVATE => {
+                let active = (wp.0 & 0xFFFF) != WA_INACTIVE as usize;
+                if active {
+                    with(|p| {
+                        p.gpu.occluded = false;
+                        p.redraw();
+                    });
+                } else {
+                    let had_drag = with(|p| {
+                        let d = p.drag.is_some() || p.pressed.is_some();
+                        p.drag = None;
+                        p.pressed = None;
+                        d
+                    })
+                    .unwrap_or(false);
+                    if had_drag {
+                        let _ = ReleaseCapture();
+                    }
+                }
+                DefWindowProcW(h, m, wp, lp)
             }
             WM_MOUSEACTIVATE => {
                 let front = GetForegroundWindow() == h;
@@ -851,7 +874,9 @@ pub fn run() -> i32 {
                 continue;
             }
             let mut quit = false;
-            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            let mut processed = 0u32;
+            while processed < 16 && PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                processed += 1;
                 if msg.message == WM_QUIT {
                     quit = true;
                     break;

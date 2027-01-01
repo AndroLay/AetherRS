@@ -17,6 +17,7 @@ pub mod recent;
 mod render;
 mod smtc;
 mod steady;
+mod vblank;
 mod win;
 
 pub use meta::{AUDIO, VIDEO};

@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow};
 use windows_numerics::Vector2;
 
 #[derive(Clone)]
@@ -44,6 +44,10 @@ pub struct Gpu {
     pub framed: bool,
     /// The graphics card was reset: nothing of this works any more.
     pub gone: bool,
+    /// Swap chain is occluded (covered by another app / fullscreen transition).
+    pub occluded: bool,
+    /// The last picture was not shown, because the graphics card was still busy.
+    pub missed: bool,
     pub fmts: Option<Fmts>,
     fmt_scale: f32,
     pub brush: Option<ID2D1SolidColorBrush>,
@@ -107,7 +111,7 @@ impl Gpu {
             let dc = d2dev.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             dc.SetDpi(96.0, 96.0);
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            Ok(Gpu { hwnd, dev, chain: None, dc, dw, target: None, size: (0, 0), frame: None, framed: false, gone: false, fmts: None, fmt_scale: 0.0, brush: None })
+            Ok(Gpu { hwnd, dev, chain: None, dc, dw, target: None, size: (0, 0), frame: None, framed: false, gone: false, occluded: false, missed: false, fmts: None, fmt_scale: 0.0, brush: None })
         }
     }
 
@@ -316,18 +320,54 @@ impl Gpu {
 
     pub fn present(&mut self) {
         let Some(chain) = self.chain.as_ref() else { return };
-        // SAFETY: present the frame drawn this pass (vsync).
-        let hr = unsafe { chain.Present(1, DXGI_PRESENT(0)) };
+        // SAFETY: present the frame drawn this pass; avoid blocking the UI thread when another app is in front.
+        let focused = unsafe { GetForegroundWindow() == self.hwnd };
+        let hr = unsafe {
+            if focused {
+                chain.Present(1, DXGI_PRESENT(0))
+            } else {
+                chain.Present(0, DXGI_PRESENT_DO_NOT_WAIT)
+            }
+        };
+        if hr.0 == 0x087A_0001u32 as i32 {
+            // DXGI_STATUS_OCCLUDED: avoid blocking while hidden behind another app.
+            self.occluded = true;
+            return;
+        }
+        if hr.0 == 0x887A_000Au32 as i32 {
+            // DXGI_ERROR_WAS_STILL_DRAWING: GPU queue busy while unfocused; skip this frame without stalling.
+            self.missed = true;
+            return;
+        }
+        self.occluded = false;
+        self.missed = false;
         if hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET {
             self.lost();
         }
     }
 
-    /// Block until the next vertical blank of the monitor showing the window. False when it can't.
-    pub fn wait_vblank(&self) -> bool {
-        let Some(c) = &self.chain else { return false };
-        // SAFETY: plain DXGI calls on objects owned by this struct.
-        unsafe { c.GetContainingOutput().and_then(|o| o.WaitForVBlank()).is_ok() }
+    /// Non-blocking probe to see whether an occluded swap chain became visible again.
+    pub fn check_unoccluded(&mut self) -> bool {
+        if !self.occluded {
+            return true;
+        }
+        let Some(chain) = self.chain.as_ref() else { return false };
+        // SAFETY: DXGI_PRESENT_TEST does not block or alter the back buffer.
+        let hr = unsafe { chain.Present(0, DXGI_PRESENT_TEST) };
+        if hr.0 == 0x087A_0001u32 as i32 {
+            return false;
+        }
+        self.occluded = false;
+        true
+    }
+
+    /// The screen showing the window. None when there is none or nothing can be seen on it.
+    pub fn screen(&self) -> Option<IDXGIOutput> {
+        if self.occluded {
+            return None;
+        }
+        // SAFETY: a plain question to an object owned by this struct.
+        unsafe { self.chain.as_ref()?.GetContainingOutput().ok() }
     }
 
     /// Drop the swap chain and target; the next frame recreates them.
