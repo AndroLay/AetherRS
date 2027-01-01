@@ -18,6 +18,8 @@ pub struct PdfMeta {
     pub path: PathBuf,
     pub page_count: u32,
     pub password: Option<String>,
+    /// Page dimensions in points (at 72 DPI, or 1/96 in DIPs), one entry per page.
+    pub page_sizes: Vec<(f32, f32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -47,16 +49,55 @@ fn open_pdf_doc(path: &Path, password: Option<&str>) -> Result<PdfDocument, Stri
 }
 
 pub fn inspect_pdf(path: &Path, password: Option<&str>) -> Result<PdfMeta, String> {
-    let page_count = open_pdf_doc(path, password)?.PageCount().map_err(|e| e.to_string())?;
+    let doc = open_pdf_doc(path, password)?;
+    let page_count = doc.PageCount().map_err(|e| e.to_string())?;
     if page_count == 0 {
         return Err("This PDF has no pages".into());
     }
-    Ok(PdfMeta { path: path.to_path_buf(), page_count, password: password.map(str::to_string) })
+    let mut page_sizes = Vec::with_capacity(page_count.min(2000) as usize);
+    for idx in 0..page_count {
+        let size = doc
+            .GetPage(idx)
+            .and_then(|p| {
+                let sz = p.Size();
+                let _ = p.Close();
+                sz
+            })
+            .map(|sz| (sz.Width.max(100.0) * 0.75, sz.Height.max(100.0) * 0.75))
+            .unwrap_or((595.0, 842.0));
+        page_sizes.push(size);
+    }
+    Ok(PdfMeta { path: path.to_path_buf(), page_count, password: password.map(str::to_string), page_sizes })
 }
 
 /// Draw one page (the first is 0), `target_width` pixels wide.
 pub fn render_pdf_page(m: &PdfMeta, page_idx: u32, target_width: u32) -> Result<BgraImage, String> {
     render_doc_page(&open_pdf_doc(&m.path, m.password.as_deref())?, page_idx, target_width).map(|p| p.0)
+}
+
+/// Open the PDF once and render several `(page_idx, target_width)` pairs, stopping early if `stop` is set.
+pub fn render_pages_batch(
+    m: &PdfMeta,
+    requests: &[(u32, u32)],
+    stop: &std::sync::atomic::AtomicBool,
+    on_done: impl Fn(u32, u32, Result<BgraImage, String>),
+) {
+    let doc = match open_pdf_doc(&m.path, m.password.as_deref()) {
+        Ok(d) => d,
+        Err(e) => {
+            if let Some(&(pg, tw)) = requests.first() {
+                on_done(pg, tw, Err(e));
+            }
+            return;
+        }
+    };
+    for &(pg, tw) in requests {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        let res = render_doc_page(&doc, pg, tw).map(|p| p.0);
+        on_done(pg, tw, res);
+    }
 }
 
 /// The picture, and the size of the page in points.

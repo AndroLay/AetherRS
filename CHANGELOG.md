@@ -83,6 +83,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Daily Tools has a new look**: one slim bar with the four pages, PDF pages below each other with a list of thumbnails at the side and fit to width or page, and QR codes for text or Wi-Fi made inside the page with a live picture.
 - **Programs started from AetherRS** may come to the front, so Sound Recorder and others no longer open behind a maximized window.
 - **Maximize and restore** in Volume Mixer, Clock, Daily Tools, and the other small apps: the content takes the new size at once. Before, parts of the old picture could stay, with a second title or a cut-off right side.
 - **One look for all apps**: every app stands on the same ground, in the colors of the AetherRS sign: black with its purple in dark mode, white with its blue in light mode. Before, Daily Tools, Volume Mixer, Clock, Notepad, File Explorer and others were gray beside Settings. The small windows that ask for a text, such as the name of a Wi-Fi network, follow dark and light mode and the scale of the screen.
