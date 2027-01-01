@@ -17,7 +17,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
-use super::meta::{is_media, AUDIO, VIDEO};
+use super::meta::{is_excluded_media_dir, is_media};
 
 pub const WM_MEDIA_THUMB: u32 = WM_APP + 19;
 
@@ -366,7 +366,6 @@ pub fn scan_library_with_folders(extra: &[String]) -> (Vec<String>, Vec<(String,
         }
     }
 
-    let exts: Vec<&str> = AUDIO.iter().chain(VIDEO.iter()).copied().collect();
     while let Some((dir, depth)) = stack.pop() {
         if out.len() >= 600 {
             break;
@@ -382,14 +381,15 @@ pub fn scan_library_with_folders(extra: &[String]) -> (Vec<String>, Vec<(String,
             }
             let p = ent.path();
             if ft.is_dir() && depth < 4 {
-                let key = p.to_string_lossy().to_ascii_lowercase();
-                if seen_dirs.insert(key) {
-                    stack.push((p, depth + 1));
+                if !is_excluded_media_dir(&ent.file_name().to_string_lossy()) {
+                    let key = p.to_string_lossy().to_ascii_lowercase();
+                    if seen_dirs.insert(key) {
+                        stack.push((p, depth + 1));
+                    }
                 }
             } else if ft.is_file() {
                 let s = p.to_string_lossy().into_owned();
-                let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
-                if (is_media(&s) || exts.contains(&ext.as_str())) && seen_paths.insert(s.to_ascii_lowercase()) {
+                if is_media(&s) && seen_paths.insert(s.to_ascii_lowercase()) {
                     out.push(s);
                 }
             }
