@@ -546,6 +546,8 @@ impl AppState {
 fn sound_page(u: &mut Ui, area: Rect) {
     let chosen = tones::chosen();
     let own = chosen.contains('\\');
+    // In a wide window the volume would stand far away from its name.
+    let area = Rect { right: area.right.min(area.left + 680.0), ..area };
     let r = Rect { bottom: (area.top + 8.0 * 40.0 + 18.0).min(area.bottom), ..area };
     u.panel(r);
     let step = ((r.bottom - r.top - 16.0) / 8.0).min(40.0);

@@ -226,12 +226,14 @@ pub fn hit_caption(x: f32, y: f32, w: f32) -> Option<CaptionButton> {
 pub fn handle_caption(hwnd: HWND, btn: CaptionButton) {
     unsafe {
         match btn {
+            // Posted, never done at once: the caller holds the state of its window, and WM_SIZE would find it locked. The
+            // picture then kept its old size, with the old one still to be seen around it.
             CaptionButton::Min => {
-                let _ = ShowWindow(hwnd, SW_MINIMIZE);
+                let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
             }
             CaptionButton::Max => {
-                let cmd = if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE };
-                let _ = ShowWindow(hwnd, cmd);
+                let cmd = if IsZoomed(hwnd).as_bool() { SC_RESTORE } else { SC_MAXIMIZE };
+                let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(cmd as usize), LPARAM(0));
             }
             CaptionButton::Close => {
                 let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));

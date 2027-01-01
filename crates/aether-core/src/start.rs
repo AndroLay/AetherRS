@@ -101,7 +101,11 @@ impl Command {
 
     /// Starts it and goes on.
     pub fn spawn(&mut self) -> io::Result<Child> {
-        self.begin(self.io.map(Option::unwrap_or_default))
+        let child = self.begin(self.io.map(Option::unwrap_or_default))?;
+        // Its window may come to the front; otherwise it can open behind a maximized one.
+        // SAFETY: no pointers; an error only means that we are not in front ourselves.
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id()) };
+        Ok(child)
     }
 
     /// Starts it and waits until it ends.

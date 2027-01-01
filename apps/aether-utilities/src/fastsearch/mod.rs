@@ -798,7 +798,8 @@ impl AppState {
                         }
                         let rv = Rect { left: rr.right - 56.0, top: rr.top + 3.0, right: rr.right - 6.0, bottom: rr.bottom - 3.0 };
                         c.fill(rv, 4.0, btn_bg);
-                        c.text("Show", &f_btn, rv, sub);
+                        c.stroke(rv, 4.0, border, 1.0);
+                        c.text("Show", &f_btn, rv, text);
                         hits.push((rr, Hit::Row(mi)));
                         hits.push((rv, Hit::Reveal(mi)));
                     }
