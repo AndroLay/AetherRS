@@ -83,6 +83,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Daily Tools**: letters arrive in the search box of a PDF and in the boxes for a QR code again; each key took the focus away before.
 - **Media Player keeps answering**: waiting for the screen no longer holds up the window, so changing to another app or a full-screen game does not freeze it.
 - **PDF pages no longer stay white**: pages are drawn one after the other, and a page that comes out empty is drawn a second time in another way.
 - **The calculator key and All apps** open the Calculator and Camera of AetherRS when they replace those of Windows, also under their names in other languages.

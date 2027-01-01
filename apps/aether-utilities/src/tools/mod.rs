@@ -2764,7 +2764,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if hit == Hit::PdfOpen {
                 state(|st| st.tab = Tab::Pdf);
             }
-            handle_click(h, hit);
+            // A key without a command is no click beside the boxes: that would take the focus from the box before the
+            // letter (`WM_CHAR`) arrives.
+            if hit != Hit::None {
+                handle_click(h, hit);
+            }
             let _ = InvalidateRect(Some(h), None, false);
         }
         WM_CLOSE => {
