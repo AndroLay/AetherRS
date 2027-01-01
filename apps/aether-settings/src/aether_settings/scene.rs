@@ -11,7 +11,7 @@ use super::gpu::Canvas;
 use crate::sky::{Moment, Scene, Sky, Words};
 
 /// The colour of the window, dark and light, as 0xRRGGBB.
-pub const GROUND: [u32; 2] = [0x0C0B19, 0xF3F4FC];
+pub const GROUND: [u32; 2] = [0x0C0B19, 0xEEF3FD];
 
 fn parts(c: u32) -> [f32; 3] {
     [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32]

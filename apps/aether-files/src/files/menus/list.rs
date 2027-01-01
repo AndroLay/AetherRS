@@ -32,7 +32,7 @@ unsafe fn paint_view_surface_bkgnd(wp: WPARAM) {
         if windows::Win32::Graphics::Gdi::GetClipBox(hdc, &mut rc).0 > 0 {
             let dark = crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
             // Match Windows 11 ItemsView canvas (#191919 dark / #FFFFFF light).
-            let bg = contrast::rgb(if dark { 0x191919 } else { 0xFFFFFF }, |c| c.ground);
+            let bg = contrast::rgb(if dark { 0x110F20 } else { 0xFFFFFF }, |c| c.ground);
             crate::files::chrome::fill(hdc, &rc, bg);
         }
     }

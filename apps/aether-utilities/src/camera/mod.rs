@@ -702,7 +702,7 @@ impl AppState {
 
     fn paint_inner(&mut self, c: &Canvas) {
         // The Windows Camera app is always dark.
-        let bg = rgba(32, 32, 32, 1.0);
+        let bg = crate::canvas::tint(true, 0.0);
         c.clear(bg);
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
         let white = rgba(255, 255, 255, 1.0);

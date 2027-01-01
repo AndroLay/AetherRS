@@ -53,33 +53,33 @@ struct Pal {
 
 /// Neutral surfaces, like the other AetherRS apps.
 const AETHER_DARK: Pal = Pal {
-    title: 0x202023,
-    tab_on: 0x2F2F34,
-    tab_off: 0x252529,
-    bar: 0x28282C,
-    status: 0x202023,
-    text: 0xF5F5F7,
-    muted: 0xA6AAB4,
+    title: 0x0C0B19,
+    tab_on: 0x1E1B35,
+    tab_off: 0x141225,
+    bar: 0x110F20,
+    status: 0x0C0B19,
+    text: 0xF4F2FF,
+    muted: 0xB7B1D3,
     heading: 0x7DB7F0,
     code: 0xE9A36B,
-    code_bg: 0x2A2A2E,
-    find_bg: 0x2B2B2F,
+    code_bg: 0x1A182D,
+    find_bg: 0x1A182D,
     hit: 0x5B4B17,
     hit_cur: 0xA07C1E,
 };
 
 const AETHER_LIGHT: Pal = Pal {
-    title: 0xF1F2F5,
+    title: 0xEEF3FD,
     tab_on: 0xFFFFFF,
-    tab_off: 0xE7E8EC,
-    bar: 0xF8F8FA,
-    status: 0xF1F2F5,
+    tab_off: 0xE0E9F9,
+    bar: 0xF6F9FE,
+    status: 0xEEF3FD,
     text: 0x16181D,
     muted: 0x5C6473,
     heading: 0x1F5FA8,
     code: 0xA5490B,
-    code_bg: 0xF0F1F4,
-    find_bg: 0xF4F5F8,
+    code_bg: 0xEDF2FB,
+    find_bg: 0xF3F7FE,
     hit: 0xFFE8A3,
     hit_cur: 0xF5B93A,
 };
@@ -166,7 +166,7 @@ impl Theme {
             ThemeKind::Custom => (cfg.ed_bg, cfg.ed_fg, cfg.pv_bg, cfg.pv_fg),
             ThemeKind::Auto if dark => (0x1C1C1F, 0xEDEDEF, 0x1C1C1F, 0xEDEDEF),
             ThemeKind::Auto => (0xFFFFFF, 0x1A1C20, 0xFFFFFF, 0x1A1C20),
-            _ if dark => (0x202020, 0xEDEDED, 0x202020, 0xEDEDED),
+            _ if dark => (0x110F20, 0xEDEDED, 0x110F20, 0xEDEDED),
             _ => (0xFBF5E5, 0x1E1E1E, 0xFBF5E5, 0x1E1E1E),
         };
         let auto = cfg.theme == ThemeKind::Auto;

@@ -182,7 +182,7 @@ pub fn choice_swatch(i: usize) -> (u32, u32, u32) {
             let t = crate::notepad::theme::Theme::new(&Config::default());
             (t.editor_bg, t.editor_fg, t.accent)
         }
-        1 => (0x202020, 0xEDEDED, 0x4CA3FF),
+        1 => (0x110F20, 0xEDEDED, 0x4CA3FF),
         2 => (0xFBF5E5, 0x1E1E1E, 0x4CA3FF),
         _ => {
             let p = PRESETS[i - FIXED];

@@ -112,21 +112,20 @@ pub fn accent(dark: bool) -> Color {
     Color { r: f32::from(r) / 255.0, g: f32::from(g) / 255.0, b: f32::from(b) / 255.0, a: 1.0 }
 }
 
-/// A calm surface that belongs to the accent color. `lift` 0 = the ground of a window; more = closer to the eye: cards
+/// A calm surface in the colors of the AetherRS sign: black with its purple, or white with its blue. `lift` 0 = the ground of a window; more = closer to the eye: cards
 /// about 0.05, menus and dialogs 0.09.
 pub fn tint(dark: bool, lift: f32) -> Color {
-    let a = accent(dark);
     let white = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
     if dark {
-        // Obsidian, the ground of Settings, Calendar and File Explorer, with a breath of the accent.
-        lerp(lerp(Color { r: 0.055, g: 0.059, b: 0.090, a: 1.0 }, a, 0.015), white, lift)
+        // #0C0B19, the same as `GROUND` of Settings and the tokens of aether-ui.
+        lerp(rgb(0x0C, 0x0B, 0x19), white, lift)
     } else {
-        lerp(lerp(Color { r: 0.953, g: 0.957, b: 0.988, a: 1.0 }, a, 0.02), white, (lift * 9.0).min(1.0))
+        lerp(rgb(0xEE, 0xF3, 0xFD), white, (lift * 9.0).min(1.0))
     }
 }
 
 fn ground_top(dark: bool) -> Color {
-    lerp(tint(dark, 0.0), accent(dark), if dark { 0.04 } else { 0.05 })
+    lerp(tint(dark, 0.0), if dark { rgb(0x7F, 0x52, 0xF7) } else { rgb(0x3B, 0x7B, 0xFF) }, if dark { 0.07 } else { 0.05 })
 }
 
 /// The second tone of an accent color: its neighbor on the color wheel, equally bright, so text on it stays readable.
@@ -278,7 +277,7 @@ impl Canvas {
         self.mica.set(on);
     }
 
-    /// The ground of an AetherRS window: soft, made from the accent color, a little stronger at the top. The title bar
+    /// The ground of an AetherRS window: soft, a little stronger at the top. The title bar
     /// gets the same color (see `blit`), so window and content are one piece.
     pub fn backdrop(&self, dark: bool) {
         self.step();
@@ -1385,7 +1384,9 @@ mod look_tests {
             let p = partner(a);
             assert!((light(p) - light(a)).abs() < 0.12, "{c:?}: as bright as before");
         }
-        assert!(light(tint(true, 0.0)) > 0.10, "not black");
+        let (dark, bright) = (tint(true, 0.0), tint(false, 0.0));
+        assert!(light(dark) > 0.04 && dark.b > dark.r && dark.r >= dark.g, "black with some purple, not plain black");
+        assert!(light(bright) > 0.90 && bright.b > bright.g && bright.g > bright.r, "white with some blue");
         assert!(light(tint(true, 0.09)) > light(tint(true, 0.0)) && light(tint(false, 0.09)) > light(tint(false, 0.0)));
     }
 }
