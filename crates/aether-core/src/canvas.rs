@@ -118,15 +118,15 @@ pub fn tint(dark: bool, lift: f32) -> Color {
     let a = accent(dark);
     let white = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
     if dark {
-        // Never black: a dark gray with some of the accent.
-        lerp(lerp(Color { r: 0.125, g: 0.129, b: 0.149, a: 1.0 }, a, 0.07), white, lift)
+        // Obsidian, the ground of Settings, Calendar and File Explorer, with a breath of the accent.
+        lerp(lerp(Color { r: 0.055, g: 0.059, b: 0.090, a: 1.0 }, a, 0.015), white, lift)
     } else {
-        lerp(lerp(Color { r: 0.957, g: 0.961, b: 0.973, a: 1.0 }, a, 0.045), white, (lift * 9.0).min(1.0))
+        lerp(lerp(Color { r: 0.953, g: 0.957, b: 0.988, a: 1.0 }, a, 0.02), white, (lift * 9.0).min(1.0))
     }
 }
 
 fn ground_top(dark: bool) -> Color {
-    lerp(tint(dark, 0.0), accent(dark), if dark { 0.13 } else { 0.10 })
+    lerp(tint(dark, 0.0), accent(dark), if dark { 0.04 } else { 0.05 })
 }
 
 /// The second tone of an accent color: its neighbor on the color wheel, equally bright, so text on it stays readable.

@@ -428,7 +428,9 @@ pub fn adaptive_accent(dark: bool) -> (u8, u8, u8) {
 pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Option<String> {
     use std::cell::RefCell;
     use windows::Win32::Foundation::LRESULT;
-    use windows::Win32::Graphics::Gdi::{GetStockObject, COLOR_WINDOW, DEFAULT_GUI_FONT, HBRUSH};
+    use windows::Win32::Graphics::Gdi::{CreateFontW, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, HBRUSH, OUT_TT_PRECIS, SetBkColor};
+    use windows::Win32::UI::Controls::SetWindowTheme;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN};
     use crate::wide::{pcw, to_wide_z};
@@ -447,10 +449,32 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
 
     thread_local! {
         static PROMPT: RefCell<Option<PromptState>> = const { RefCell::new(None) };
+        /// Ground and text box of the dialog: color and brush; then the color of the text.
+        static LOOK: std::cell::Cell<[(COLORREF, HBRUSH); 2]> = const { std::cell::Cell::new([(COLORREF(0), HBRUSH(std::ptr::null_mut())); 2]) };
+        static INK: std::cell::Cell<COLORREF> = const { std::cell::Cell::new(COLORREF(0)) };
     }
 
     unsafe extern "system" fn prompt_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match msg {
+            WM_ERASEBKGND => {
+                let mut r = RECT::default();
+                // SAFETY: the DC comes with the message, the brush lives as long as the dialog.
+                unsafe {
+                    let _ = GetClientRect(h, &mut r);
+                    FillRect(HDC(wp.0 as *mut _), &r, LOOK.get()[0].1);
+                }
+                return LRESULT(1);
+            }
+            WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
+                let (ground, brush) = LOOK.get()[usize::from(msg == WM_CTLCOLOREDIT)];
+                let dc = HDC(wp.0 as *mut _);
+                // SAFETY: as above.
+                unsafe {
+                    SetTextColor(dc, INK.get());
+                    SetBkColor(dc, ground);
+                }
+                return LRESULT(brush.0 as isize);
+            }
             WM_COMMAND => {
                 let id = wp.0 & 0xFFFF;
                 if id == ID_OK || id == ID_CANCEL {
@@ -498,7 +522,6 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
         hInstance: hi.into(),
         // SAFETY: only a question to Windows.
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
-        hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as *mut _),
         lpszClassName: pcw(&cls),
         ..Default::default()
     };
@@ -507,8 +530,28 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
         let _ = RegisterClassExW(&wc);
     }
 
+    let dark = want_dark();
+    let plain = |c: crate::canvas::Color| COLORREF((c.r * 255.0) as u32 | ((c.g * 255.0) as u32) << 8 | ((c.b * 255.0) as u32) << 16);
+    // SAFETY: no pointers; both are given back at the end.
+    let brush = |c: COLORREF| (c, unsafe { CreateSolidBrush(c) });
+    let (ground, field, ink) = match crate::contrast::now() {
+        Some(h) => (plain(h.ground), plain(h.ground), plain(h.ink)),
+        None => {
+            let t = |lift| plain(crate::canvas::tint(dark, lift));
+            (t(0.03), if dark { t(0.09) } else { COLORREF(0x00FF_FFFF) }, if dark { COLORREF(0x00F8_F5F4) } else { COLORREF(0x0026_1816) })
+        }
+    };
+    LOOK.set([brush(ground), brush(field)]);
+    INK.set(ink);
+    // SAFETY: a question about a window; 0 when it is gone.
+    let dpi = match unsafe { GetDpiForWindow(owner) } {
+        0 => 96,
+        d => d as i32,
+    };
+    let s = |v: i32| v * dpi / 96;
+
     let mut orc = RECT::default();
-    let (dw, dh) = (440i32, 168i32);
+    let (dw, dh) = (s(440), s(168));
     // SAFETY: the output is ours and lives for the call.
     let (dx, dy) = if unsafe { GetWindowRect(owner, &mut orc) }.is_ok() {
         (orc.left + (orc.right - orc.left - dw) / 2, orc.top + (orc.bottom - orc.top - dh) / 2)
@@ -536,9 +579,9 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
     }
     .ok()?;
 
-    apply_frame(dlg, want_dark(), false);
-    // SAFETY: only a question to Windows.
-    let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
+    apply_frame(dlg, dark, false);
+    // SAFETY: a constant name; given back below.
+    let font = unsafe { CreateFontW(-s(13), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI Variable Text")) };
 
     let lbl_w = to_wide_z(label);
     let init_w = to_wide_z(initial);
@@ -555,10 +598,10 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
             pcw(&static_cls),
             pcw(&lbl_w),
             WS_CHILD | WS_VISIBLE,
-            16,
-            14,
-            396,
-            22,
+            s(16),
+            s(14),
+            s(396),
+            s(22),
             Some(dlg),
             None,
             Some(hi.into()),
@@ -570,10 +613,10 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
             pcw(&edit_cls),
             pcw(&init_w),
             WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-            16,
-            42,
-            396,
-            26,
+            s(16),
+            s(42),
+            s(396),
+            s(26),
             Some(dlg),
             Some(HMENU(ID_EDIT as *mut _)),
             Some(hi.into()),
@@ -585,10 +628,10 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
             pcw(&btn_cls),
             pcw(&ok_w),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
-            242,
-            84,
-            80,
-            28,
+            s(242),
+            s(84),
+            s(80),
+            s(28),
             Some(dlg),
             Some(HMENU(ID_OK as *mut _)),
             Some(hi.into()),
@@ -600,10 +643,10 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
             pcw(&btn_cls),
             pcw(&cancel_w),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
-            332,
-            84,
-            80,
-            28,
+            s(332),
+            s(84),
+            s(80),
+            s(28),
             Some(dlg),
             Some(HMENU(ID_CANCEL as *mut _)),
             Some(hi.into()),
@@ -612,6 +655,7 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
         .unwrap_or_default();
         for ch in [lbl, ed, ok_b, ca_b] {
             if !ch.0.is_null() {
+                let _ = SetWindowTheme(ch, if dark { w!("DarkMode_Explorer") } else { w!("Explorer") }, None);
                 let _ = SendMessageW(ch, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
             }
         }
@@ -673,6 +717,11 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
     unsafe {
         let _ = EnableWindow(owner, true);
         let _ = SetForegroundWindow(owner);
+        // The dialog is gone, nothing uses them any more.
+        let _ = DeleteObject(font.into());
+        for (_, b) in LOOK.get() {
+            let _ = DeleteObject(b.into());
+        }
     }
 
     PROMPT.with(|c| c.borrow_mut().take().filter(|s| s.accepted).map(|s| s.value))

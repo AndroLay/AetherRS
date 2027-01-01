@@ -83,6 +83,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **One look for all apps**: Daily Tools, Volume Mixer, Fast File Search, Snipping Tool, Clock, Disk Cleanup, Calculator, Sound Recorder, Task Manager, and the copy window have the same deep dark ground as Settings and Calendar instead of a pale gray, and the same light one in light mode. The small windows that ask for a text, such as the name of a Wi-Fi network, follow dark and light mode and the scale of the screen.
 - **Daily Tools and Aether Calendar** are in the list of all apps in Start, are found by their name, can be pinned, and have their own icon in Settings. When they are switched off, Start no longer finds them.
 - **Text boxes** — A new text box shows its text from the beginning. The start and end time of a new event in Aether Calendar showed only their last digit.
 - **Tray icons stay after a restart of AetherRS.** Some programs, many games among them, do not add their icon again when the taskbar restarts, for example after an update. Their icons now come back by themselves while the program is running.

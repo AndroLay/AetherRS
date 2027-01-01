@@ -132,9 +132,9 @@ impl ThemeTokens {
             Self {
                 dark: true,
                 accent_rgb: (ar, ag, ab),
-                bg_top: Color::rgb(24, 24, 38),
-                bg_bottom: Color::rgb(16, 17, 28),
-                sidebar_bg: Color::rgba(20, 21, 34, 0.72),
+                bg_top: Color::rgb(17, 18, 27),
+                bg_bottom: Color::rgb(14, 15, 23),
+                sidebar_bg: Color::rgba(20, 21, 34, 0.94),
                 sidebar_border: Color::rgba(255, 255, 255, 0.07),
                 card_bg: Color::rgba(34, 36, 54, 0.72),
                 card_hover: Color::rgba(44, 47, 70, 0.86),
