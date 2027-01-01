@@ -1,9 +1,10 @@
 //! AetherRS Daily Tools (`aethertools.exe`) — Obsidian / macOS Preview Standard:
 //! (a) Lightweight PDF Reader with continuous vertical scroll, thumbnail sidebar, zero-flicker async cache,
-//!     inline text search, rotation, print, merge & extract pages (`Windows.Data.Pdf`)
+//!     drag-select & copy text layer, live highlighted search, rotation, context menu, draggable scrollbar,
+//!     drag-and-drop, print, merge & extract pages (`Windows.Data.Pdf` + offline `aether-ocr`)
 //! (b) Document Scanner (WIA 2.0) + Offline OCR
 //! (c) Safe Incremental Personal File Backup to External Drives
-//! (d) Pure-Rust QR Code Generator (inline Text / Wi-Fi form) & Decoder (File, Clipboard, Screen)
+//! (d) Pure-Rust QR Code Generator (inline Text / Wi-Fi form) & Decoder (File, Drop, Clipboard, Screen)
 
 pub mod backup;
 use aether_core::few::SortFew;
@@ -19,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -30,11 +32,12 @@ use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_ADD, VK_CONTROL,
-    VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR,
-    VK_RETURN, VK_RIGHT, VK_TAB, VK_SUBTRACT, VK_UP,
+    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    VIRTUAL_KEY, VK_ADD, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_F3, VK_HOME, VK_LEFT,
+    VK_NEXT, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SUBTRACT,
+    VK_TAB, VK_UP,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, ShellExecuteW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use aether_core::text_edit;
@@ -47,6 +50,7 @@ use img::BgraImage;
 
 const CLASS: &str = "AetherRSTools";
 const WM_WORKER: u32 = WM_APP + 1;
+const TIMER_CARET: usize = 1;
 const PDF_GAP: f32 = 16.0;
 const PDF_PAD_V: f32 = 22.0;
 const PDF_PAD_H: f32 = 24.0;
@@ -78,6 +82,8 @@ struct Palette {
     sub: Color,
     muted: Color,
     pill_bg: Color,
+    scroll_thumb: Color,
+    scroll_hot: Color,
 }
 
 impl Palette {
@@ -85,36 +91,40 @@ impl Palette {
         if dark {
             // Deep violet-black matching the AetherRS logo (#0C0B19 ground, #7F52F7 tint) & aether-ui
             Self {
-                well: rgba(8, 7, 18, 1.0),           // #080712 SurfaceWell
-                bar: rgba(19, 16, 37, 0.96),         // #131025 Header/toolbar (matches theme bg_top)
-                sidebar: rgba(18, 16, 34, 1.0),      // #121022 SurfaceSidebar (matches sidebar_bg)
-                card: rgba(26, 23, 46, 1.0),         // #1a172e SurfaceCard (matches glass_bg)
-                sub_card: rgba(15, 13, 30, 1.0),     // #0f0d1e Inner row (matches input_bg)
-                control: rgba(35, 32, 58, 1.0),      // #23203a SurfaceControl
-                control_hov: rgba(46, 42, 76, 1.0),  // #2e2a4c Hover
+                well: rgba(8, 7, 18, 1.0),
+                bar: rgba(19, 16, 37, 0.96),
+                sidebar: rgba(18, 16, 34, 1.0),
+                card: rgba(26, 23, 46, 1.0),
+                sub_card: rgba(15, 13, 30, 1.0),
+                control: rgba(35, 32, 58, 1.0),
+                control_hov: rgba(46, 42, 76, 1.0),
                 border: rgba(255, 255, 255, 0.09),
                 border_soft: rgba(255, 255, 255, 0.06),
-                text: rgba(244, 242, 255, 1.0),      // #f4f2ff
-                sub: rgba(183, 177, 211, 1.0),       // #b7b1d3
-                muted: rgba(131, 125, 163, 1.0),     // #837da3
+                text: rgba(244, 242, 255, 1.0),
+                sub: rgba(183, 177, 211, 1.0),
+                muted: rgba(131, 125, 163, 1.0),
                 pill_bg: rgba(18, 16, 34, 0.94),
+                scroll_thumb: rgba(255, 255, 255, 0.18),
+                scroll_hot: rgba(255, 255, 255, 0.34),
             }
         } else {
             // Soft cool blue matching the AetherRS logo (#EEF3FD ground, #3B7BFF tint) & aether-ui
             Self {
-                well: rgba(220, 230, 250, 1.0),      // #dce6fa SurfaceWell (frames white PDF sheets)
-                bar: rgba(229, 237, 253, 0.97),      // #e5edfd Header/toolbar (matches theme bg_top)
-                sidebar: rgba(232, 239, 252, 1.0),   // #e8effc SurfaceSidebar
-                card: rgba(255, 255, 255, 0.96),     // Crisp elevated card over blue ground
-                sub_card: rgba(242, 246, 254, 1.0),  // #f2f6fe Inner row
-                control: rgba(234, 240, 252, 1.0),   // #eaf0fc SurfaceControl
-                control_hov: rgba(220, 230, 249, 1.0), // #dce6f9 Hover
+                well: rgba(220, 230, 250, 1.0),
+                bar: rgba(229, 237, 253, 0.97),
+                sidebar: rgba(232, 239, 252, 1.0),
+                card: rgba(255, 255, 255, 0.96),
+                sub_card: rgba(242, 246, 254, 1.0),
+                control: rgba(234, 240, 252, 1.0),
+                control_hov: rgba(220, 230, 249, 1.0),
                 border: rgba(20, 34, 68, 0.11),
                 border_soft: rgba(20, 34, 68, 0.07),
-                text: rgba(19, 27, 46, 1.0),         // #131b2e
-                sub: rgba(78, 93, 123, 1.0),         // #4e5d7b
-                muted: rgba(116, 132, 163, 1.0),     // #7484a3
+                text: rgba(19, 27, 46, 1.0),
+                sub: rgba(78, 93, 123, 1.0),
+                muted: rgba(116, 132, 163, 1.0),
                 pill_bg: rgba(244, 248, 255, 0.95),
+                scroll_thumb: rgba(20, 34, 68, 0.20),
+                scroll_hot: rgba(20, 34, 68, 0.38),
             }
         }
     }
@@ -132,7 +142,7 @@ enum Tab {
 enum ZoomMode {
     FitWidth,
     FitPage,
-    Custom(u32), // percentage, e.g. 100
+    Custom(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -164,6 +174,18 @@ enum Focus {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CtxAction {
+    CopySelection,
+    SelectAllPage,
+    CopyPageImage,
+    Rotate,
+    FitWidth,
+    FitPage,
+    Extract,
+    Print,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     None,
     Tab(Tab),
@@ -171,18 +193,24 @@ enum Hit {
     PdfSidebarToggle,
     PdfSideTab(SidebarTab),
     PdfOpen,
+    PdfPrevPage,
+    PdfNextPage,
     PdfZoomOut,
     PdfZoomReset,
     PdfZoomIn,
     PdfRotate,
     PdfSearchBox,
     PdfSearchRun,
+    PdfSearchClear,
+    PdfMatchPrev,
+    PdfMatchNext,
     PdfPrint,
     PdfMoreToggle,
     PdfSplit,
     PdfMerge,
     PdfThumb(u32),
-    PdfSearchJump(u32),
+    PdfSearchJump(usize), // index into pdf_hits
+    PdfCtxItem(CtxAction),
     // Scanner
     ScanRefresh,
     ScanDevice(usize),
@@ -201,6 +229,7 @@ enum Hit {
     BkDrive(usize),
     BkPickDest,
     BkFolderToggle(usize),
+    BkFolderRemove(usize),
     BkAddFolder,
     BkStart,
     BkCancel,
@@ -220,11 +249,25 @@ enum Hit {
     QrOpenLink,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct PdfTextSel {
+    page: u32,
+    anchor: usize,
+    focus: usize,
+}
+
+impl PdfTextSel {
+    fn range(self) -> std::ops::RangeInclusive<usize> {
+        self.anchor.min(self.focus)..=self.anchor.max(self.focus)
+    }
+}
+
 enum Msg {
     PdfOpened(PathBuf, u64, Result<(pdf::PdfMeta, BgraImage), String>),
     PdfPageReady(u64, u32, u32, Result<BgraImage, String>),
     PdfThumbReady(u64, u32, Result<BgraImage, String>),
-    PdfSearched(u64, u32, u32, Option<pdf::PdfSearchHit>),
+    PdfWordsReady(u64, u32, Result<Vec<pdf::NormWord>, String>),
+    PdfSearched(u64, u32, u32, Option<Vec<pdf::NormWord>>, Vec<pdf::PdfSearchHit>),
     PdfSearchDone(u64, Result<(), String>),
     SheetAdded(Result<Arc<img::Sheet>, String>),
     FolderAdded(backup::BackupFolder),
@@ -274,13 +317,28 @@ fn wifi_payload_full(ssid: &str, password: &str, sec: WifiSec) -> String {
     }
 }
 
+fn is_image_ext(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff" | "webp" | "heic"))
+}
+
 struct PdfLayout {
     view: Rect,
     /// `(top_y, height, width)` in canvas coordinates relative to scroll=0.
     pages: Vec<(f32, f32, f32)>,
     total_h: f32,
-    /// Target raster width in physical pixels for crisp rendering.
     render_px: u32,
+}
+
+impl PdfLayout {
+    fn page_rect(&self, idx: u32, scroll: f32) -> Option<Rect> {
+        let &(py, ph, pw) = self.pages.get(idx as usize)?;
+        let vw = (self.view.right - self.view.left).max(1.0);
+        let sx = self.view.left + ((vw - pw) * 0.5).max(PDF_PAD_H);
+        let sy = self.view.top + py - scroll;
+        Some(Rect { left: sx, top: sy, right: sx + pw, bottom: sy + ph })
+    }
 }
 
 struct AppState {
@@ -292,9 +350,11 @@ struct AppState {
     h: f32,
     tab: Tab,
     status: String,
+    status_until: Option<Instant>,
     scroll: f32,
     scroll_most: f32,
     hover: Hit,
+    hover_pos: (f32, f32),
     cap_hot: Option<CaptionButton>,
     hits: Vec<(Rect, Hit)>,
     tabs_rect: Rect,
@@ -302,6 +362,8 @@ struct AppState {
     msg_settings: u32,
     rx_list: Vec<Receiver<Msg>>,
     focus: Focus,
+    caret_on: bool,
+    caret_timer: bool,
 
     // PDF state
     pdf_gen: u64,
@@ -315,19 +377,33 @@ struct AppState {
     pdf_side_scroll_most: f32,
     pdf_side_rect: Rect,
     pdf_more_open: bool,
+    pdf_ctx: Option<(f32, f32)>,
     pdf_pages: HashMap<u32, (u32, BgraImage)>,
     pdf_rot_pages: HashMap<(u32, u8), (u32, BgraImage)>,
     pdf_thumbs: HashMap<u32, BgraImage>,
     pdf_rot_thumbs: HashMap<(u32, u8), BgraImage>,
+    pdf_words: HashMap<u32, Vec<pdf::NormWord>>,
+    pdf_ocr_pending: HashSet<u32>,
+    pdf_ocr_failed: Option<String>,
     pdf_pending: HashSet<u32>,
+    pdf_failed: HashSet<u32>,
     pdf_thumb_pending: HashSet<u32>,
     pdf_stop: Arc<AtomicBool>,
     pdf_search_stop: Arc<AtomicBool>,
     pdf_search_text: String,
+    pdf_search_last: String,
     pdf_hits: Vec<pdf::PdfSearchHit>,
+    pdf_active_hit: Option<usize>,
     pdf_searching: bool,
     pdf_busy: bool,
     pdf_locked: Option<PathBuf>,
+    // PDF text selection & drag scrollbar
+    pdf_sel: Option<PdfTextSel>,
+    pdf_dragging_sel: bool,
+    pdf_sb_track: Rect,
+    pdf_sb_thumb: Rect,
+    pdf_dragging_sb: bool,
+    pdf_sb_drag_off: f32,
 
     // Scanner state
     scanners: Vec<scanner::ScannerInfo>,
@@ -345,6 +421,10 @@ struct AppState {
     bk_drive_idx: Option<usize>,
     bk_custom_dest: Option<PathBuf>,
     bk_folders: Vec<backup::BackupFolder>,
+    bk_custom_folders: HashSet<PathBuf>,
+    bk_scroll: f32,
+    bk_scroll_most: f32,
+    bk_list_rect: Rect,
     bk_running: bool,
     bk_cancel: Arc<AtomicBool>,
     bk_progress: Option<backup::BackupProgress>,
@@ -367,6 +447,36 @@ thread_local! {
 }
 
 impl AppState {
+    fn set_focus(&mut self, next: Focus) {
+        self.focus = next;
+        self.caret_on = true;
+        if next != Focus::None && !self.caret_timer {
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_CARET, 530, None);
+            }
+            self.caret_timer = true;
+        } else if next == Focus::None && self.caret_timer {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_CARET);
+            }
+            self.caret_timer = false;
+        }
+    }
+
+    fn flash_status(&mut self, msg: impl Into<String>) {
+        self.status = msg.into();
+        self.status_until = Some(Instant::now() + Duration::from_secs(3));
+    }
+
+    fn check_status_expiry(&mut self) {
+        if let Some(until) = self.status_until {
+            if Instant::now() >= until {
+                self.status_until = None;
+                self.status.clear();
+            }
+        }
+    }
+
     fn spawn_job(&mut self, f: impl FnOnce() -> Msg + Send + 'static) {
         self.spawn_many(move |tell| tell(f()));
     }
@@ -378,7 +488,7 @@ impl AppState {
         std::thread::spawn(move || {
             f(&|m| {
                 if tx.send(m).is_ok() {
-                    // SAFETY: a message without pointers; ignored if window is gone.
+                    // SAFETY: message without pointers; ignored if window is gone.
                     let _ = unsafe { PostMessageW(Some(HWND(raw as *mut _)), WM_WORKER, WPARAM(0), LPARAM(0)) };
                 }
             });
@@ -396,7 +506,9 @@ impl AppState {
         self.pdf_stop.store(true, Ordering::Relaxed);
         self.pdf_stop = Arc::new(AtomicBool::new(false));
         self.pdf_pending.clear();
+        self.pdf_failed.clear();
         self.pdf_thumb_pending.clear();
+        self.pdf_ocr_pending.clear();
     }
 
     fn zoom_label(&self) -> String {
@@ -431,8 +543,8 @@ impl AppState {
 
     fn compute_pdf_layout(&self) -> PdfLayout {
         let view = self.pdf_view_rect();
-        let vw = (view.right - view.left - PDF_PAD_H * 2.0).max(160.0);
-        let vh = (view.bottom - view.top - PDF_PAD_V * 2.0 - 28.0).max(160.0);
+        let vw = (view.right - view.left - PDF_PAD_H * 2.0 - 10.0).max(160.0);
+        let vh = (view.bottom - view.top - PDF_PAD_V * 2.0 - 32.0).max(160.0);
         let Some(ref meta) = self.pdf_meta else {
             return PdfLayout { view, pages: Vec::new(), total_h: 0.0, render_px: (vw * self.scale) as u32 };
         };
@@ -442,7 +554,7 @@ impl AppState {
         for i in 0..meta.page_count {
             let (pw, ph) = self.page_pt_size(i);
             let dw = match self.pdf_zoom {
-                ZoomMode::FitWidth => vw.min(820.0),
+                ZoomMode::FitWidth => vw.min(840.0),
                 ZoomMode::FitPage => {
                     let s = (vw / pw).min(vh / ph);
                     (pw * s).max(120.0)
@@ -456,8 +568,8 @@ impl AppState {
             pages.push((y, dh, dw));
             y += dh + PDF_GAP;
         }
-        let total_h = (y - PDF_GAP + PDF_PAD_V + 44.0).max(0.0);
-        let render_px = ((max_w * self.scale).round() as u32).clamp(320, 2800);
+        let total_h = (y - PDF_GAP + PDF_PAD_V + 48.0).max(0.0);
+        let render_px = ((max_w * self.scale).round() as u32).clamp(360, 2800);
         PdfLayout { view, pages, total_h, render_px }
     }
 
@@ -468,16 +580,22 @@ impl AppState {
         let gen = self.pdf_gen;
         self.pdf_busy = true;
         self.pdf_more_open = false;
+        self.pdf_ctx = None;
         self.pdf_hits.clear();
+        self.pdf_active_hit = None;
+        self.pdf_search_last.clear();
+        self.pdf_sel = None;
+        self.pdf_ocr_failed = None;
         self.pdf_side_tab = SidebarTab::Pages;
         self.pdf_zoom = ZoomMode::FitWidth;
         self.pdf_rot = 0;
-        self.status = "Opening...".into();
+        self.status_until = None;
+        self.status = "Opening PDF...".into();
         let view = self.pdf_view_rect();
-        let wide = (((view.right - view.left - PDF_PAD_H * 2.0).min(820.0).max(320.0)) * self.scale).round() as u32;
+        let wide = (((view.right - view.left - PDF_PAD_H * 2.0).min(840.0).max(320.0)) * self.scale).round() as u32;
         self.spawn_job(move || {
             let res = pdf::inspect_pdf(&path, password.as_deref()).and_then(|meta| {
-                let first = pdf::render_pdf_page(&meta, 0, wide.clamp(480, 1800))?;
+                let first = pdf::render_pdf_page(&meta, 0, wide.clamp(560, 1800))?;
                 Ok((meta, first))
             });
             Msg::PdfOpened(path, gen, res)
@@ -489,20 +607,14 @@ impl AppState {
         let gen = self.pdf_gen;
         let stop = self.pdf_stop.clone();
         let view_h = (layout.view.bottom - layout.view.top).max(1.0);
-        let req_w = if self.pdf_rot % 2 == 1 {
-            // When rotated, render slightly adjusted width so sharp edges hold
-            layout.render_px.clamp(360, 2200)
-        } else {
-            layout.render_px.clamp(360, 2400)
-        };
+        let req_w = layout.render_px.clamp(360, 2400);
 
-        // Visible pages + 1 neighbor above/below
         let mut wanted = Vec::new();
         let mut first_vis: Option<u32> = None;
         let mut last_vis: Option<u32> = None;
         for (idx, &(py, ph, _)) in layout.pages.iter().enumerate() {
             let p = idx as u32;
-            if py + ph >= self.scroll - 120.0 && py <= self.scroll + view_h + 120.0 {
+            if py + ph >= self.scroll - 140.0 && py <= self.scroll + view_h + 140.0 {
                 if first_vis.is_none() {
                     first_vis = Some(p);
                 }
@@ -516,7 +628,7 @@ impl AppState {
                 Some(&(cw, _)) => cw + 140 < req_w || cw > req_w + 520,
                 None => true,
             };
-            if needs && self.pdf_pending.insert(p) {
+            if needs && !self.pdf_failed.contains(&p) && self.pdf_pending.insert(p) {
                 wanted.push((p, req_w));
             }
         }
@@ -530,7 +642,26 @@ impl AppState {
             });
         }
 
-        // Thumbnails batch (lightweight, rendered once per open PDF)
+        // Automatically OCR-index visible pages (and active page first) so drag-select & search work out of the box!
+        if self.pdf_ocr_failed.is_none() {
+            let ocr_lo = first_vis.unwrap_or(self.pdf_page);
+            let ocr_hi = (last_vis.unwrap_or(self.pdf_page) + 1).min(meta.page_count);
+            for p in ocr_lo..ocr_hi {
+                if !self.pdf_words.contains_key(&p) && self.pdf_ocr_pending.len() < 2 && self.pdf_ocr_pending.insert(p) {
+                    if let Some((_, im)) = self.pdf_pages.get(&p).cloned() {
+                        self.spawn_job(move || Msg::PdfWordsReady(gen, p, pdf::ocr_words(&im)));
+                    } else {
+                        let m = meta.clone();
+                        self.spawn_job(move || {
+                            let res = pdf::render_pdf_page(&m, p, 1250).and_then(|im| pdf::ocr_words(&im));
+                            Msg::PdfWordsReady(gen, p, res)
+                        });
+                    }
+                }
+            }
+        }
+
+        // Thumbnails batch
         let mut thumbs_todo = Vec::new();
         let thumb_px = ((108.0 * self.scale).round() as u32).clamp(240, 320);
         let max_t = meta.page_count.min(PDF_MAX_THUMBS as u32);
@@ -542,7 +673,6 @@ impl AppState {
                 }
             }
         }
-        // Also ensure active page thumbnail exists if doc > 64 pages
         if self.pdf_page >= max_t && !self.pdf_thumbs.contains_key(&self.pdf_page) && self.pdf_thumb_pending.insert(self.pdf_page) {
             thumbs_todo.push((self.pdf_page, thumb_px));
         }
@@ -613,16 +743,48 @@ impl AppState {
             self.scroll_most = max_s;
             self.scroll = (py - PDF_PAD_V).clamp(0.0, max_s);
         }
-        // Keep active thumbnail visible in sidebar
-        let ty = target as f32 * 148.0;
+        let ty = target as f32 * 152.0;
         let side_h = (self.pdf_side_rect.bottom - self.pdf_side_rect.top - 40.0).max(120.0);
         if ty < self.pdf_side_scroll {
             self.pdf_side_scroll = ty.max(0.0);
-        } else if ty + 140.0 > self.pdf_side_scroll + side_h {
-            self.pdf_side_scroll = (ty + 148.0 - side_h).clamp(0.0, self.pdf_side_scroll_most);
+        } else if ty + 144.0 > self.pdf_side_scroll + side_h {
+            self.pdf_side_scroll = (ty + 152.0 - side_h).clamp(0.0, self.pdf_side_scroll_most);
         }
         let layout = self.compute_pdf_layout();
         self.schedule_pdf_renders(&layout);
+    }
+
+    fn jump_to_hit(&mut self, idx: usize) {
+        let Some(hit) = self.pdf_hits.get(idx).cloned() else { return };
+        self.pdf_active_hit = Some(idx);
+        self.pdf_page = hit.page_index;
+        let layout = self.compute_pdf_layout();
+        if let Some(pr) = layout.page_rect(hit.page_index, 0.0) {
+            let mut target_y = pr.top - layout.view.top - PDF_PAD_V;
+            if let Some(words) = self.pdf_words.get(&hit.page_index) {
+                if let Some(w) = words.get(hit.word_start) {
+                    let (_, wy, _, wh) = pdf::map_word_rect(w, self.pdf_rot);
+                    let ph = pr.bottom - pr.top;
+                    let vh = layout.view.bottom - layout.view.top;
+                    target_y = (pr.top - layout.view.top) + (wy + wh * 0.5) * ph - vh * 0.42;
+                }
+            }
+            let max_s = (layout.total_h - (layout.view.bottom - layout.view.top)).max(0.0);
+            self.scroll_most = max_s;
+            self.scroll = target_y.clamp(0.0, max_s);
+        }
+        let layout = self.compute_pdf_layout();
+        self.schedule_pdf_renders(&layout);
+    }
+
+    fn step_match(&mut self, dir: i32) {
+        if self.pdf_hits.is_empty() {
+            return;
+        }
+        let len = self.pdf_hits.len() as i32;
+        let cur = self.pdf_active_hit.map(|i| i as i32).unwrap_or(if dir > 0 { -1 } else { 0 });
+        let next = (cur + dir).rem_euclid(len) as usize;
+        self.jump_to_hit(next);
     }
 
     fn sync_page_from_scroll(&mut self, layout: &PdfLayout) {
@@ -643,34 +805,149 @@ impl AppState {
         self.pdf_page = best;
     }
 
-    fn run_pdf_search(&mut self) {
+    /// Instant live match update from already-indexed pages as the user types.
+    fn update_live_hits(&mut self) {
         let q = self.pdf_search_text.trim().to_string();
         if q.is_empty() {
             self.pdf_hits.clear();
+            self.pdf_active_hit = None;
+            self.pdf_search_last.clear();
+            self.pdf_side_tab = SidebarTab::Pages;
+            return;
+        }
+        let mut pages: Vec<u32> = self.pdf_words.keys().copied().collect();
+        pages.sort_unstable();
+        let mut hits = Vec::new();
+        for p in pages {
+            if let Some(words) = self.pdf_words.get(&p) {
+                hits.extend(pdf::build_page_hits(p, words, &q));
+            }
+        }
+        self.pdf_hits = hits;
+        self.pdf_active_hit = (!self.pdf_hits.is_empty()).then_some(0);
+    }
+
+    fn run_pdf_search(&mut self) {
+        let q = self.pdf_search_text.trim().to_string();
+        if q.is_empty() {
+            self.new_search_stop();
+            self.pdf_hits.clear();
+            self.pdf_active_hit = None;
+            self.pdf_search_last.clear();
             self.pdf_side_tab = SidebarTab::Pages;
             self.status.clear();
+            return;
+        }
+        // Pressing Enter again on the same finished query jumps to the next match!
+        if !self.pdf_searching && q.eq_ignore_ascii_case(&self.pdf_search_last) && !self.pdf_hits.is_empty() {
+            self.step_match(1);
             return;
         }
         let Some(m) = self.pdf_meta.clone() else { return };
         let gen = self.pdf_gen;
         let stop = self.new_search_stop();
+        self.pdf_search_last = q.clone();
         self.pdf_searching = true;
         self.pdf_hits.clear();
+        self.pdf_active_hit = None;
         self.pdf_sidebar = true;
         self.pdf_side_tab = SidebarTab::Matches;
+        self.status_until = None;
         self.status = "Searching...".into();
+        let cached = self.pdf_words.clone();
         self.spawn_many(move |tell| {
-            let r = pdf::search_pdf_pages(&m, &q, |page, hit| {
+            let r = pdf::search_pdf_with_words(&m, &q, &cached, |page, new_words, hits| {
                 if stop.load(Ordering::Relaxed) {
                     return false;
                 }
-                tell(Msg::PdfSearched(gen, page, m.page_count, hit));
+                tell(Msg::PdfSearched(gen, page, m.page_count, new_words, hits));
                 true
             });
             if !stop.load(Ordering::Relaxed) {
                 tell(Msg::PdfSearchDone(gen, r));
             }
         });
+    }
+
+    fn word_rect_on_screen(&self, pr: Rect, w: &pdf::NormWord) -> Rect {
+        let (rx, ry, rw, rh) = pdf::map_word_rect(w, self.pdf_rot);
+        let pw = pr.right - pr.left;
+        let ph = pr.bottom - pr.top;
+        Rect {
+            left: pr.left + rx * pw,
+            top: pr.top + ry * ph,
+            right: pr.left + (rx + rw) * pw,
+            bottom: pr.top + (ry + rh) * ph,
+        }
+    }
+
+    fn pdf_word_hit_at(&self, dx: f32, dy: f32, allow_nearest: bool) -> Option<(u32, usize)> {
+        let layout = self.compute_pdf_layout();
+        if dx < layout.view.left || dx > layout.view.right || dy < layout.view.top || dy > layout.view.bottom {
+            return None;
+        }
+        for i in 0..layout.pages.len() {
+            let p = i as u32;
+            let Some(pr) = layout.page_rect(p, self.scroll) else { continue };
+            if dx < pr.left - 8.0 || dx > pr.right + 8.0 || dy < pr.top - 4.0 || dy > pr.bottom + 4.0 {
+                continue;
+            }
+            let words = self.pdf_words.get(&p)?;
+            if words.is_empty() {
+                return None;
+            }
+            let mut best: Option<(usize, f32)> = None;
+            for (wi, w) in words.iter().enumerate() {
+                let wr = self.word_rect_on_screen(pr, w);
+                let m = (wr.bottom - wr.top).max(4.0) * 0.25;
+                if dx >= wr.left - m && dx <= wr.right + m && dy >= wr.top - m && dy <= wr.bottom + m {
+                    return Some((p, wi));
+                }
+                if allow_nearest {
+                    let fx = (wr.left - dx).max(dx - wr.right).max(0.0);
+                    let fy = (wr.top - dy).max(dy - wr.bottom).max(0.0);
+                    let score = fy * 4.5 + fx;
+                    if best.is_none_or(|(_, bs)| score < bs) {
+                        best = Some((wi, score));
+                    }
+                }
+            }
+            if allow_nearest {
+                return best.map(|(wi, _)| (p, wi));
+            }
+            return None;
+        }
+        None
+    }
+
+    fn selected_pdf_text(&self) -> String {
+        let Some(sel) = self.pdf_sel else { return String::new() };
+        let Some(words) = self.pdf_words.get(&sel.page) else { return String::new() };
+        let r = sel.range();
+        let end = (*r.end() + 1).min(words.len());
+        let start = (*r.start()).min(end);
+        pdf::join_words(&words[start..end])
+    }
+
+    fn copy_selected_pdf_text(&mut self) -> bool {
+        let txt = self.selected_pdf_text();
+        if txt.is_empty() {
+            return false;
+        }
+        aether_core::clipboard::set_text(self.hwnd, &txt);
+        let chars = txt.chars().count();
+        self.flash_status(format!("Copied {chars} chars"));
+        true
+    }
+
+    fn select_all_on_pdf_page(&mut self) {
+        let p = self.pdf_page;
+        if let Some(words) = self.pdf_words.get(&p) {
+            if !words.is_empty() {
+                self.pdf_sel = Some(PdfTextSel { page: p, anchor: 0, focus: words.len() - 1 });
+                self.flash_status(format!("Selected {} words on page {}", words.len(), p + 1));
+            }
+        }
     }
 
     fn load_scanners(&mut self, force: bool) {
@@ -688,7 +965,6 @@ impl AppState {
         }
         self.bk_loaded = true;
         self.bk_scanning = true;
-        // Status shown inside Target Drive card only (no duplicate text)
         self.status.clear();
         self.spawn_job(|| Msg::BackupScanDone(backup::list_external_drives(), backup::default_personal_folders()));
     }
@@ -712,11 +988,46 @@ impl AppState {
         match qr::encode_qr(&self.qr_payload) {
             Ok(m) => {
                 self.qr_preview = Some(m.render_bgra(8));
-                self.status.clear();
+                if self.status_until.is_none() {
+                    self.status.clear();
+                }
             }
             Err(e) => {
                 self.qr_preview = None;
                 self.status = e;
+            }
+        }
+    }
+
+    fn handle_dropped_files(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        if let Some(pdf_path) = paths.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))) {
+            self.tab = Tab::Pdf;
+            self.open_pdf(pdf_path.clone(), None);
+            return;
+        }
+        let images: Vec<PathBuf> = paths.into_iter().filter(|p| is_image_ext(p)).collect();
+        if images.is_empty() {
+            return;
+        }
+        match self.tab {
+            Tab::Qr => {
+                let p = images[0].clone();
+                self.qr_busy = true;
+                self.status = "Scanning image...".into();
+                self.spawn_job(move || Msg::QrDecoded(img::decode_file_bgra(&p).and_then(|im| qr::decode_qr(&im))));
+            }
+            _ => {
+                self.tab = Tab::Scanner;
+                self.load_scanners(false);
+                self.status = "Opening...".into();
+                self.spawn_many(move |tell| {
+                    for p in images {
+                        tell(Msg::SheetAdded(img::decode_file_bgra(&p).and_then(|im| img::Sheet::new(&im)).map(Arc::new)));
+                    }
+                });
             }
         }
     }
@@ -738,6 +1049,7 @@ impl AppState {
             keep
         });
         let mut need_schedule = false;
+        let mut jump_first_hit = false;
         for m in arrived {
             match m {
                 Msg::PdfOpened(_, gen, Ok((meta, bmp))) if gen == self.pdf_gen => {
@@ -746,7 +1058,10 @@ impl AppState {
                     self.pdf_rot_pages.clear();
                     self.pdf_thumbs.clear();
                     self.pdf_rot_thumbs.clear();
+                    self.pdf_words.clear();
+                    self.pdf_ocr_pending.clear();
                     self.pdf_pending.clear();
+                    self.pdf_failed.clear();
                     self.pdf_thumb_pending.clear();
                     let w = bmp.w;
                     self.pdf_pages.insert(0, (w, bmp));
@@ -769,12 +1084,15 @@ impl AppState {
                 Msg::PdfOpened(..) => {}
                 Msg::PdfPageReady(gen, page, tw, Ok(bmp)) if gen == self.pdf_gen => {
                     self.pdf_pending.remove(&page);
+                    self.pdf_failed.remove(&page);
                     self.pdf_pages.insert(page, (tw, bmp));
                     self.pdf_rot_pages.retain(|&(p, _), _| p != page);
                     self.evict_far_pages();
                 }
-                Msg::PdfPageReady(gen, page, _, Err(_)) if gen == self.pdf_gen => {
+                Msg::PdfPageReady(gen, page, _, Err(e)) if gen == self.pdf_gen => {
                     self.pdf_pending.remove(&page);
+                    self.pdf_failed.insert(page);
+                    crate::log::log(&format!("tools/pdf: render page {} failed: {e}", page + 1));
                 }
                 Msg::PdfPageReady(..) => {}
                 Msg::PdfThumbReady(gen, page, Ok(bmp)) if gen == self.pdf_gen => {
@@ -787,19 +1105,44 @@ impl AppState {
                     self.pdf_thumb_pending.remove(&page);
                 }
                 Msg::PdfThumbReady(..) => {}
-                Msg::PdfSearched(gen, page, all, hit) if gen == self.pdf_gen && self.pdf_searching => {
-                    self.pdf_hits.extend(hit);
-                    self.status = format!("Searching page {} of {all}", page + 1);
+                Msg::PdfWordsReady(gen, page, Ok(words)) if gen == self.pdf_gen => {
+                    self.pdf_ocr_pending.remove(&page);
+                    self.pdf_words.insert(page, words);
+                    if !self.pdf_search_text.trim().is_empty() && !self.pdf_searching {
+                        self.update_live_hits();
+                    }
+                }
+                Msg::PdfWordsReady(gen, page, Err(e)) if gen == self.pdf_gen => {
+                    self.pdf_ocr_pending.remove(&page);
+                    self.pdf_ocr_failed = Some(e);
+                }
+                Msg::PdfWordsReady(..) => {}
+                Msg::PdfSearched(gen, page, all, new_words, hits) if gen == self.pdf_gen && self.pdf_searching => {
+                    if let Some(w) = new_words {
+                        self.pdf_words.insert(page, w);
+                    }
+                    let was_empty = self.pdf_hits.is_empty();
+                    self.pdf_hits.extend(hits);
+                    if was_empty && !self.pdf_hits.is_empty() {
+                        jump_first_hit = true;
+                    }
+                    self.status = format!("Searching page {} of {all} ({} found)", page + 1, self.pdf_hits.len());
                 }
                 Msg::PdfSearched(..) => {}
                 Msg::PdfSearchDone(gen, r) if gen == self.pdf_gen => {
                     self.pdf_searching = false;
                     self.status = match (r, self.pdf_hits.len()) {
-                        (Err(e), _) => e,
-                        (_, 0) => "Not found in this PDF".into(),
-                        (_, 1) => "Found on 1 page".into(),
-                        (_, n) => format!("Found on {n} pages"),
+                        (Err(e), _) => {
+                            self.pdf_ocr_failed = Some(e.clone());
+                            e
+                        }
+                        (_, 0) => "No matches found".into(),
+                        (_, 1) => "1 match found".into(),
+                        (_, n) => format!("{n} matches found"),
                     };
+                    if !self.pdf_hits.is_empty() && self.pdf_active_hit.is_none() {
+                        jump_first_hit = true;
+                    }
                 }
                 Msg::PdfSearchDone(..) => {}
                 Msg::SheetAdded(Ok(s)) => {
@@ -810,10 +1153,11 @@ impl AppState {
                 Msg::SheetAdded(Err(e)) => self.status = e,
                 Msg::FolderAdded(f) => {
                     if !self.bk_folders.iter().any(|o| o.path == f.path) {
+                        self.bk_custom_folders.insert(f.path.clone());
                         self.bk_folders.push(f);
                     }
                 }
-                Msg::PdfOpDone(r) => self.status = r.unwrap_or_else(|e| e),
+                Msg::PdfOpDone(r) => self.flash_status(r.unwrap_or_else(|e| e)),
                 Msg::ScannersListed(list) => {
                     self.scanners = list;
                     self.scanner_idx = 0;
@@ -822,11 +1166,11 @@ impl AppState {
                 Msg::OcrDone(Ok(text)) => {
                     self.scan_ocr_busy = false;
                     self.scan_ocr_text = text;
-                    self.status = if self.scan_ocr_text.is_empty() {
-                        "No text was found on this page".into()
+                    self.flash_status(if self.scan_ocr_text.is_empty() {
+                        "No text was found on this page"
                     } else {
-                        "Text extracted".into()
-                    };
+                        "Text extracted"
+                    });
                 }
                 Msg::OcrDone(Err(e)) => {
                     self.scan_ocr_busy = false;
@@ -854,7 +1198,7 @@ impl AppState {
                 Msg::QrDecoded(Ok(text)) => {
                     self.qr_busy = false;
                     self.qr_decoded = text;
-                    self.status = "QR code decoded".into();
+                    self.flash_status("QR code decoded");
                 }
                 Msg::QrDecoded(Err(e)) => {
                     self.qr_busy = false;
@@ -862,7 +1206,9 @@ impl AppState {
                 }
             }
         }
-        if need_schedule {
+        if jump_first_hit {
+            self.jump_to_hit(0);
+        } else if need_schedule {
             let layout = self.compute_pdf_layout();
             self.schedule_pdf_renders(&layout);
         }
@@ -875,18 +1221,27 @@ impl AppState {
         self.bk_drive_idx.and_then(|i| self.bk_drives.get(i)).map(|d| d.root.clone())
     }
 
-    fn active_backup_drive(&self) -> Option<&backup::BackupDrive> {
-        if self.bk_custom_dest.is_some() {
-            return None;
-        }
-        self.bk_drive_idx.and_then(|i| self.bk_drives.get(i))
-    }
-
     fn selected_backup_bytes(&self) -> u64 {
         self.bk_folders.iter().filter(|f| f.checked).map(|f| f.bytes).fold(0u64, u64::saturating_add)
     }
 
+    fn desired_cursor(&self, dx: f32, dy: f32) -> PCWSTR {
+        let hit = self.hit_at(dx, dy);
+        match hit {
+            Hit::PdfSearchBox | Hit::QrFocus(_) => IDC_IBEAM,
+            Hit::None => {
+                if self.tab == Tab::Pdf && self.pdf_meta.is_some() && self.pdf_word_hit_at(dx, dy, false).is_some() {
+                    IDC_IBEAM
+                } else {
+                    IDC_ARROW
+                }
+            }
+            _ => IDC_HAND,
+        }
+    }
+
     fn paint(&mut self, hdc: HDC) {
+        self.check_status_expiry();
         let pw = (self.w * self.scale).round().max(1.0) as i32;
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         Canvas::with_cached(pw, ph, self.scale, |c| {
@@ -931,6 +1286,7 @@ impl AppState {
         self.hits.push((r, hit));
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_text_box(
         &mut self,
         c: &Canvas,
@@ -942,42 +1298,72 @@ impl AppState {
         placeholder: &str,
         focused: bool,
         secret: bool,
+        right_pad: f32,
         hit: Hit,
     ) {
         c.fill(r, 8.0, pal.control);
         c.stroke(r, 8.0, if focused { self.accent } else { pal.border }, if focused { 1.4 } else { 1.0 });
         let pad_x = 10.0;
-        let inner = Rect { left: r.left + pad_x, top: r.top, right: r.right - pad_x, bottom: r.bottom };
+        let inner = Rect { left: r.left + pad_x, top: r.top, right: (r.right - pad_x - right_pad).max(r.left + pad_x + 12.0), bottom: r.bottom };
         let shown: String = if secret { "\u{2022}".repeat(value.chars().count()) } else { value.to_string() };
         c.set_clip(Some(inner));
         if shown.is_empty() {
             c.text(placeholder, f, inner, pal.muted);
-            if focused {
-                c.text_cursor(inner.left + 1.0, r.top + 7.0, r.bottom - 7.0);
+            if focused && self.caret_on {
+                c.text_cursor(inner.left + 1.0, r.top + 6.0, r.bottom - 6.0);
             }
         } else {
-            let (caret_b, _sel) = text_edit::view(id, value);
-            let prefix_chars = if secret {
-                value[..caret_b.min(value.len())].chars().count()
-            } else {
-                0
+            let (caret_b, sel) = text_edit::view(id, value);
+            let slice_disp = |byte_end: usize| -> String {
+                let be = byte_end.min(value.len());
+                if secret {
+                    "\u{2022}".repeat(value[..be].chars().count())
+                } else {
+                    value[..be].to_string()
+                }
             };
-            let prefix = if secret {
-                "\u{2022}".repeat(prefix_chars)
-            } else {
-                value[..caret_b.min(value.len())].to_string()
-            };
-            let cx_off = c.text_w(crate::lang::keep(&prefix), f);
+            let cx_off = c.text_w(crate::lang::keep(&slice_disp(caret_b)), f);
             let avail_w = (inner.right - inner.left).max(20.0);
             let scroll_x = if focused && cx_off > avail_w - 6.0 { cx_off - avail_w + 6.0 } else { 0.0 };
-            let text_r = Rect { left: inner.left - scroll_x, top: inner.top, right: inner.right + scroll_x + 200.0, bottom: inner.bottom };
+
+            // Draw real selection highlight when text is selected (e.g. Ctrl+A / Shift+Arrow)
+            if focused && sel.start < sel.end {
+                let x0 = c.text_w(crate::lang::keep(&slice_disp(sel.start)), f);
+                let x1 = c.text_w(crate::lang::keep(&slice_disp(sel.end)), f);
+                let sr = Rect {
+                    left: inner.left + x0 - scroll_x,
+                    top: r.top + 5.0,
+                    right: inner.left + x1 - scroll_x,
+                    bottom: r.bottom - 5.0,
+                };
+                c.fill(sr, 3.0, Color { a: 0.36, ..self.accent });
+            }
+
+            let text_r = Rect { left: inner.left - scroll_x, top: inner.top, right: inner.right + scroll_x + 300.0, bottom: inner.bottom };
             c.text(crate::lang::keep(&shown), f, text_r, pal.text);
-            if focused {
-                c.text_cursor(inner.left + cx_off - scroll_x + 0.5, r.top + 7.0, r.bottom - 7.0);
+            if focused && self.caret_on {
+                c.text_cursor(inner.left + cx_off - scroll_x + 0.5, r.top + 6.0, r.bottom - 6.0);
             }
         }
         c.set_clip(None);
         self.hits.push((r, hit));
+    }
+
+    fn draw_scrollbar(&self, c: &Canvas, pal: &Palette, track: Rect, content_h: f32, scroll: f32) -> Rect {
+        let view_h = (track.bottom - track.top).max(1.0);
+        if content_h <= view_h + 1.0 {
+            return Rect::default();
+        }
+        let ratio = (view_h / content_h).clamp(0.06, 1.0);
+        let th = (view_h * ratio).max(32.0);
+        let max_s = (content_h - view_h).max(1.0);
+        let frac = (scroll / max_s).clamp(0.0, 1.0);
+        let ty = track.top + (view_h - th) * frac;
+        let thumb = Rect { left: track.left, top: ty, right: track.right, bottom: ty + th };
+        let (hx, hy) = self.hover_pos;
+        let hot = self.pdf_dragging_sb || (hx >= track.left - 4.0 && hx <= track.right + 4.0 && hy >= track.top && hy <= track.bottom);
+        c.fill(thumb, (thumb.right - thumb.left) * 0.5, if hot { pal.scroll_hot } else { pal.scroll_thumb });
+        thumb
     }
 
     fn paint_inner(&mut self, c: &Canvas) {
@@ -995,25 +1381,12 @@ impl AppState {
 
         // Single 38px Header: Icon + Title | Centered Segmented Pill Tabs | Caption Buttons
         chrome::draw_titlebar(
-            c,
-            self.hwnd,
-            self.w,
-            self.scale,
-            self.dark,
-            self.accent,
-            Some("\u{E90F}"),
-            "Daily Tools",
-            self.cap_hot,
+            c, self.hwnd, self.w, self.scale, self.dark, self.accent,
+            Some("\u{E90F}"), "Daily Tools", self.cap_hot,
         );
-        // Header bottom hairline
         c.line(0.0, chrome::TITLE_H - 0.5, self.w, chrome::TITLE_H - 0.5, pal.border_soft, 1.0);
 
-        let tabs = [
-            (Tab::Pdf, "PDF"),
-            (Tab::Scanner, "Scan"),
-            (Tab::Backup, "Backup"),
-            (Tab::Qr, "QR Code"),
-        ];
+        let tabs = [(Tab::Pdf, "PDF"), (Tab::Scanner, "Scan"), (Tab::Backup, "Backup"), (Tab::Qr, "QR Code")];
         let tab_w = 72.0;
         let total_tw = tab_w * tabs.len() as f32 + 6.0;
         let left_min = 148.0;
@@ -1054,18 +1427,16 @@ impl AppState {
         &mut self,
         c: &Canvas,
         pal: &Palette,
-        f_sec: &Font,
+        _f_sec: &Font,
         f_body: &Font,
         f_sub: &Font,
         f_tiny: &Font,
         f_btn: &Font,
         f_ico: &Font,
     ) {
-        // Unified 40px macOS Preview Toolbar
         let tb_top = chrome::TITLE_H;
         let tb_bot = tb_top + 40.0;
-        let tb_r = Rect { left: 0.0, top: tb_top, right: self.w, bottom: tb_bot };
-        c.fill(tb_r, 0.0, pal.bar);
+        c.fill(Rect { left: 0.0, top: tb_top, right: self.w, bottom: tb_bot }, 0.0, pal.bar);
         c.line(0.0, tb_bot - 0.5, self.w, tb_bot - 0.5, pal.border_soft, 1.0);
 
         let by = tb_top + 6.0;
@@ -1074,43 +1445,110 @@ impl AppState {
 
         // Left group: Sidebar toggle + Open
         if has_pdf {
-            self.draw_icon_btn(
-                c, pal, f_ico,
-                Rect { left: 12.0, top: by, right: 42.0, bottom: by + bh },
-                "\u{EA49}",
-                self.pdf_sidebar,
-                Hit::PdfSidebarToggle,
-            );
+            self.draw_icon_btn(c, pal, f_ico, Rect { left: 12.0, top: by, right: 40.0, bottom: by + bh }, "\u{EA49}", self.pdf_sidebar, Hit::PdfSidebarToggle);
         }
-        let open_x = if has_pdf { 48.0 } else { 12.0 };
-        let open_r = Rect { left: open_x, top: by, right: open_x + 76.0, bottom: by + bh };
+        let open_x = if has_pdf { 46.0 } else { 12.0 };
+        let open_w = if self.w >= 760.0 { 72.0 } else { 32.0 };
+        let open_r = Rect { left: open_x, top: by, right: open_x + open_w, bottom: by + bh };
         c.fill(open_r, 7.0, if self.hover == Hit::PdfOpen { pal.control_hov } else { pal.control });
         c.stroke(open_r, 7.0, pal.border, 1.0);
-        c.text("\u{E8E5}", f_ico, Rect { left: open_r.left + 6.0, top: open_r.top, right: open_r.left + 26.0, bottom: open_r.bottom }, self.accent);
-        c.text("Open", f_btn, Rect { left: open_r.left + 22.0, top: open_r.top, right: open_r.right - 4.0, bottom: open_r.bottom }, pal.text);
+        if open_w > 40.0 {
+            c.text("\u{E8E5}", f_ico, Rect { left: open_r.left + 6.0, top: open_r.top, right: open_r.left + 26.0, bottom: open_r.bottom }, self.accent);
+            c.text("Open", f_btn, Rect { left: open_r.left + 22.0, top: open_r.top, right: open_r.right - 4.0, bottom: open_r.bottom }, pal.text);
+        } else {
+            c.text("\u{E8E5}", f_ico, open_r, self.accent);
+        }
         self.hits.push((open_r, Hit::PdfOpen));
 
-        // Center group: [- | Fit Width | +] + [Rotate]
+        // Right group: Search (always visible when PDF open!) + Print + More
+        let more_r = Rect { left: self.w - 40.0, top: by, right: self.w - 12.0, bottom: by + bh };
+        self.draw_icon_btn(c, pal, f_ico, more_r, "\u{E712}", self.pdf_more_open, Hit::PdfMoreToggle);
+        let mut right_edge = more_r.left - 6.0;
         if has_pdf {
-            let z_lbl = self.zoom_label();
-            let grp_w = 28.0 + 74.0 + 28.0;
-            let gx = ((self.w - grp_w - 34.0) * 0.5).max(open_r.right + 12.0);
-            let grp_r = Rect { left: gx, top: by, right: gx + grp_w, bottom: by + bh };
-            if grp_r.right + 36.0 < self.w - 230.0 || self.w < 740.0 {
+            let print_r = Rect { left: right_edge - 28.0, top: by, right: right_edge, bottom: by + bh };
+            self.draw_icon_btn(c, pal, f_ico, print_r, "\u{E749}", false, Hit::PdfPrint);
+            right_edge = print_r.left - 8.0;
+
+            let has_hits = !self.pdf_hits.is_empty();
+            let has_q = !self.pdf_search_text.is_empty();
+            let sw = if self.w >= 960.0 {
+                if has_hits { 228.0 } else { 188.0 }
+            } else if self.w >= 760.0 {
+                if has_hits { 182.0 } else { 150.0 }
+            } else {
+                122.0
+            };
+            let sr = Rect { left: (right_edge - sw).max(open_r.right + 10.0), top: by, right: right_edge, bottom: by + bh };
+            let r_pad = if has_hits { 68.0 } else if has_q { 42.0 } else { 22.0 };
+            let q = self.pdf_search_text.clone();
+            self.draw_text_box(
+                c, pal, f_sub, sr, "pdf_search", &q, "Search PDF...",
+                self.focus == Focus::PdfSearch, false, r_pad, Hit::PdfSearchBox,
+            );
+            let mut rx = sr.right - 24.0;
+            let go_r = Rect { left: rx, top: sr.top, right: sr.right, bottom: sr.bottom };
+            c.text("\u{E721}", f_ico, go_r, if self.hover == Hit::PdfSearchRun || self.pdf_searching { self.accent } else { pal.muted });
+            self.hits.push((go_r, Hit::PdfSearchRun));
+            if has_q {
+                rx -= 20.0;
+                let clr_r = Rect { left: rx, top: sr.top, right: rx + 20.0, bottom: sr.bottom };
+                c.text("\u{E711}", &Font::new("Segoe Fluent Icons", 9.5, 400, true, self.scale), clr_r, if self.hover == Hit::PdfSearchClear { pal.text } else { pal.muted });
+                self.hits.push((clr_r, Hit::PdfSearchClear));
+            }
+            if has_hits && sr.right - sr.left >= 150.0 {
+                let nxt_r = Rect { left: rx - 18.0, top: sr.top, right: rx, bottom: sr.bottom };
+                let prv_r = Rect { left: nxt_r.left - 18.0, top: sr.top, right: nxt_r.left, bottom: sr.bottom };
+                let f_nav = Font::new("Segoe Fluent Icons", 9.0, 400, true, self.scale);
+                c.text("\u{E76B}", &f_nav, prv_r, if self.hover == Hit::PdfMatchPrev { self.accent } else { pal.sub });
+                c.text("\u{E76C}", &f_nav, nxt_r, if self.hover == Hit::PdfMatchNext { self.accent } else { pal.sub });
+                self.hits.push((prv_r, Hit::PdfMatchPrev));
+                self.hits.push((nxt_r, Hit::PdfMatchNext));
+            }
+            right_edge = sr.left - 8.0;
+        }
+
+        // Center group: guaranteed zero overlap with left & right groups!
+        if has_pdf {
+            let avail_l = open_r.right + 10.0;
+            let avail_r = right_edge;
+            let avail = avail_r - avail_l;
+            let page_cnt = self.pdf_meta.as_ref().map_or(1, |m| m.page_count);
+            let show_pager = avail >= 286.0;
+            let pager_w = if show_pager { 108.0 } else { 0.0 };
+            let zoom_w = if avail >= 166.0 { 126.0 } else { 0.0 };
+            let rot_w = if avail >= 32.0 { 28.0 } else { 0.0 };
+            let gaps = (if show_pager { 6.0 } else { 0.0 }) + (if zoom_w > 0.0 && rot_w > 0.0 { 6.0 } else { 0.0 });
+            let total_cw = pager_w + zoom_w + rot_w + gaps;
+            let mut cx = avail_l + ((avail - total_cw) * 0.5).max(0.0);
+
+            if show_pager {
+                let pr = Rect { left: cx, top: by, right: cx + pager_w, bottom: by + bh };
+                c.fill(pr, 7.0, pal.card);
+                c.stroke(pr, 7.0, pal.border, 1.0);
+                let prev_r = Rect { left: cx, top: by, right: cx + 24.0, bottom: by + bh };
+                let num_r = Rect { left: cx + 24.0, top: by, right: cx + pager_w - 24.0, bottom: by + bh };
+                let next_r = Rect { left: cx + pager_w - 24.0, top: by, right: cx + pager_w, bottom: by + bh };
+                if self.hover == Hit::PdfPrevPage { c.fill(prev_r, 6.0, pal.control_hov); }
+                if self.hover == Hit::PdfNextPage { c.fill(next_r, 6.0, pal.control_hov); }
+                let f_nav = Font::new("Segoe Fluent Icons", 9.5, 400, true, self.scale);
+                c.text("\u{E76B}", &f_nav, prev_r, if self.pdf_page > 0 { pal.text } else { pal.muted });
+                c.text(&format!("{} / {}", self.pdf_page + 1, page_cnt), f_btn, num_r, pal.text);
+                c.text("\u{E76C}", &f_nav, next_r, if self.pdf_page + 1 < page_cnt { pal.text } else { pal.muted });
+                self.hits.push((prev_r, Hit::PdfPrevPage));
+                self.hits.push((next_r, Hit::PdfNextPage));
+                cx += pager_w + 6.0;
+            }
+            if zoom_w > 0.0 {
+                let z_lbl = self.zoom_label();
+                let grp_r = Rect { left: cx, top: by, right: cx + zoom_w, bottom: by + bh };
                 c.fill(grp_r, 7.0, pal.card);
                 c.stroke(grp_r, 7.0, pal.border, 1.0);
-                let out_r = Rect { left: gx, top: by, right: gx + 28.0, bottom: by + bh };
-                let mid_r = Rect { left: gx + 28.0, top: by, right: gx + 102.0, bottom: by + bh };
-                let in_r = Rect { left: gx + 102.0, top: by, right: gx + 130.0, bottom: by + bh };
-                if self.hover == Hit::PdfZoomOut {
-                    c.fill(out_r, 6.0, pal.control_hov);
-                }
-                if self.hover == Hit::PdfZoomReset {
-                    c.fill(mid_r, 0.0, pal.control_hov);
-                }
-                if self.hover == Hit::PdfZoomIn {
-                    c.fill(in_r, 6.0, pal.control_hov);
-                }
+                let out_r = Rect { left: cx, top: by, right: cx + 26.0, bottom: by + bh };
+                let mid_r = Rect { left: cx + 26.0, top: by, right: cx + zoom_w - 26.0, bottom: by + bh };
+                let in_r = Rect { left: cx + zoom_w - 26.0, top: by, right: cx + zoom_w, bottom: by + bh };
+                if self.hover == Hit::PdfZoomOut { c.fill(out_r, 6.0, pal.control_hov); }
+                if self.hover == Hit::PdfZoomReset { c.fill(mid_r, 0.0, pal.control_hov); }
+                if self.hover == Hit::PdfZoomIn { c.fill(in_r, 6.0, pal.control_hov); }
                 c.line(mid_r.left, by + 4.0, mid_r.left, by + bh - 4.0, pal.border_soft, 1.0);
                 c.line(in_r.left, by + 4.0, in_r.left, by + bh - 4.0, pal.border_soft, 1.0);
                 c.text("\u{E738}", f_ico, out_r, pal.text);
@@ -1119,43 +1557,21 @@ impl AppState {
                 self.hits.push((out_r, Hit::PdfZoomOut));
                 self.hits.push((mid_r, Hit::PdfZoomReset));
                 self.hits.push((in_r, Hit::PdfZoomIn));
-
-                let rot_r = Rect { left: grp_r.right + 6.0, top: by, right: grp_r.right + 34.0, bottom: by + bh };
-                self.draw_icon_btn(c, pal, f_ico, rot_r, "\u{E7AD}", self.pdf_rot != 0, Hit::PdfRotate);
+                cx += zoom_w + 6.0;
+            }
+            if rot_w > 0.0 {
+                self.draw_icon_btn(c, pal, f_ico, Rect { left: cx, top: by, right: cx + 28.0, bottom: by + bh }, "\u{E7AD}", self.pdf_rot != 0, Hit::PdfRotate);
             }
         }
 
-        // Right group: Inline Search + Print + More
-        let more_r = Rect { left: self.w - 40.0, top: by, right: self.w - 12.0, bottom: by + bh };
-        self.draw_icon_btn(c, pal, f_ico, more_r, "\u{E712}", self.pdf_more_open, Hit::PdfMoreToggle);
-        if has_pdf {
-            let print_r = Rect { left: more_r.left - 34.0, top: by, right: more_r.left - 6.0, bottom: by + bh };
-            self.draw_icon_btn(c, pal, f_ico, print_r, "\u{E749}", false, Hit::PdfPrint);
-
-            if self.w >= 640.0 {
-                let sw = if self.w >= 860.0 { 168.0 } else { 126.0 };
-                let sr = Rect { left: print_r.left - sw - 8.0, top: by, right: print_r.left - 8.0, bottom: by + bh };
-                let q = self.pdf_search_text.clone();
-                self.draw_text_box(
-                    c, pal, f_sub, sr, "pdf_search", &q, "Search PDF...",
-                    self.focus == Focus::PdfSearch, false, Hit::PdfSearchBox,
-                );
-                let go_r = Rect { left: sr.right - 26.0, top: sr.top, right: sr.right, bottom: sr.bottom };
-                c.text("\u{E721}", f_ico, go_r, if self.hover == Hit::PdfSearchRun { self.accent } else { pal.muted });
-                self.hits.push((go_r, Hit::PdfSearchRun));
-            }
-        }
-
-        // Main PDF area
         let view_top = tb_bot;
         let layout = self.compute_pdf_layout();
 
-        // Empty State when no PDF is open
+        // Empty State
         let Some(meta) = self.pdf_meta.clone() else {
-            let well = Rect { left: 0.0, top: view_top, right: self.w, bottom: self.h };
-            c.fill(well, 0.0, pal.well);
-            let cw = 360.0f32.min(self.w - 48.0);
-            let ch = 210.0;
+            c.fill(Rect { left: 0.0, top: view_top, right: self.w, bottom: self.h }, 0.0, pal.well);
+            let cw = 390.0f32.min(self.w - 48.0);
+            let ch = 224.0;
             let card_r = Rect {
                 left: (self.w - cw) * 0.5,
                 top: view_top + ((self.h - view_top) - ch) * 0.44,
@@ -1163,31 +1579,31 @@ impl AppState {
                 bottom: view_top + ((self.h - view_top) + ch) * 0.44,
             };
             chrome::draw_card(c, card_r, 14.0, self.dark, pal.card, pal.border);
-            let icon_box = Rect { left: card_r.left + cw * 0.5 - 24.0, top: card_r.top + 28.0, right: card_r.left + cw * 0.5 + 24.0, bottom: card_r.top + 76.0 };
-            c.fill(icon_box, 12.0, Color { a: if self.dark { 0.20 } else { 0.14 }, ..self.accent });
-            c.text("\u{EA90}", &Font::new("Segoe Fluent Icons", 22.0, 400, true, self.scale), icon_box, self.accent);
+            let icon_box = Rect { left: card_r.left + cw * 0.5 - 26.0, top: card_r.top + 30.0, right: card_r.left + cw * 0.5 + 26.0, bottom: card_r.top + 82.0 };
+            c.fill(icon_box, 13.0, Color { a: if self.dark { 0.22 } else { 0.14 }, ..self.accent });
+            c.text("\u{EA90}", &Font::new("Segoe Fluent Icons", 24.0, 400, true, self.scale), icon_box, self.accent);
             c.text(
-                if self.pdf_busy { "Opening PDF..." } else { "Open a PDF Document" },
+                if self.pdf_busy { "Opening PDF..." } else { "Open or Drop a PDF Document" },
                 &Font::new("Segoe UI Variable Text", 15.0, 600, true, self.scale),
                 Rect { left: card_r.left + 16.0, top: icon_box.bottom + 14.0, right: card_r.right - 16.0, bottom: icon_box.bottom + 36.0 },
                 pal.text,
             );
             c.text(
-                if self.status.is_empty() { "Read, search, rotate, print, extract or merge PDFs" } else { crate::lang::keep(&self.status) },
+                if self.status.is_empty() { "Select text, search with highlights, rotate, print, or merge" } else { crate::lang::keep(&self.status) },
                 &Font::new("Segoe UI Variable Text", 11.5, 400, true, self.scale),
                 Rect { left: card_r.left + 20.0, top: icon_box.bottom + 36.0, right: card_r.right - 20.0, bottom: icon_box.bottom + 58.0 },
                 pal.sub,
             );
-            let bw = 114.0;
+            let bw = 118.0;
             let bx0 = card_r.left + (cw - bw * 2.0 - 10.0) * 0.5;
-            let by0 = card_r.bottom - 52.0;
-            self.draw_button(c, pal, f_btn, Rect { left: bx0, top: by0, right: bx0 + bw, bottom: by0 + 32.0 }, "Open PDF", true, Hit::PdfOpen);
-            self.draw_button(c, pal, f_btn, Rect { left: bx0 + bw + 10.0, top: by0, right: bx0 + bw * 2.0 + 10.0, bottom: by0 + 32.0 }, "Merge PDFs...", false, Hit::PdfMerge);
+            let by0 = card_r.bottom - 54.0;
+            self.draw_button(c, pal, f_btn, Rect { left: bx0, top: by0, right: bx0 + bw, bottom: by0 + 34.0 }, "Open PDF", true, Hit::PdfOpen);
+            self.draw_button(c, pal, f_btn, Rect { left: bx0 + bw + 10.0, top: by0, right: bx0 + bw * 2.0 + 10.0, bottom: by0 + 34.0 }, "Merge PDFs...", false, Hit::PdfMerge);
             self.paint_pdf_more_menu(c, pal, f_body, more_r, false);
             return;
         };
 
-        // Collapsible Left Thumbnail / Matches Sidebar
+        // Collapsible Left Thumbnail / Search Matches Sidebar
         if self.pdf_sidebar {
             let sr = Rect { left: 0.0, top: view_top, right: PDF_SIDEBAR_W, bottom: self.h };
             self.pdf_side_rect = sr;
@@ -1202,41 +1618,39 @@ impl AppState {
                 let hw = (sw_r.right - sw_r.left - 4.0) * 0.5;
                 let p_r = Rect { left: sw_r.left + 2.0, top: sw_r.top + 2.0, right: sw_r.left + 2.0 + hw, bottom: sw_r.bottom - 2.0 };
                 let m_r = Rect { left: p_r.right, top: sw_r.top + 2.0, right: sw_r.right - 2.0, bottom: sw_r.bottom - 2.0 };
-                if self.pdf_side_tab == SidebarTab::Pages {
-                    c.fill(p_r, 5.0, pal.control_hov);
-                } else {
-                    c.fill(m_r, 5.0, pal.control_hov);
-                }
+                if self.pdf_side_tab == SidebarTab::Pages { c.fill(p_r, 5.0, pal.control_hov); } else { c.fill(m_r, 5.0, pal.control_hov); }
                 c.text("Pages", f_tiny, p_r, if self.pdf_side_tab == SidebarTab::Pages { pal.text } else { pal.sub });
                 c.text(&format!("Hits ({})", self.pdf_hits.len()), f_tiny, m_r, if self.pdf_side_tab == SidebarTab::Matches { pal.text } else { pal.sub });
                 self.hits.push((p_r, Hit::PdfSideTab(SidebarTab::Pages)));
                 self.hits.push((m_r, Hit::PdfSideTab(SidebarTab::Matches)));
                 list_top += 34.0;
             } else {
-                let hdr = format!("THUMBNAILS ({})", meta.page_count);
-                c.text(&hdr, f_tiny, Rect { left: 10.0, top: list_top, right: sr.right - 10.0, bottom: list_top + 16.0 }, pal.muted);
+                c.text(&format!("THUMBNAILS ({})", meta.page_count), f_tiny, Rect { left: 10.0, top: list_top, right: sr.right - 10.0, bottom: list_top + 16.0 }, pal.muted);
                 list_top += 22.0;
             }
 
             let clip_r = Rect { left: 0.0, top: list_top, right: sr.right - 1.0, bottom: sr.bottom };
             c.set_clip(Some(clip_r));
-            if self.pdf_side_tab == SidebarTab::Matches && (!self.pdf_hits.is_empty() || self.pdf_searching) {
-                let total_mh = self.pdf_hits.len() as f32 * 56.0 + 12.0;
+            let content_h = if self.pdf_side_tab == SidebarTab::Matches && (!self.pdf_hits.is_empty() || self.pdf_searching) {
+                let total_mh = self.pdf_hits.len() as f32 * 58.0 + 12.0;
                 self.pdf_side_scroll_most = (total_mh - (clip_r.bottom - clip_r.top)).max(0.0);
                 self.pdf_side_scroll = self.pdf_side_scroll.clamp(0.0, self.pdf_side_scroll_most);
                 let mut hy = list_top + 4.0 - self.pdf_side_scroll;
-                for hit in self.pdf_hits.clone() {
-                    let rr = Rect { left: 10.0, top: hy, right: sr.right - 10.0, bottom: hy + 50.0 };
+                let hits_snap = self.pdf_hits.clone();
+                for (hi, hit) in hits_snap.into_iter().enumerate() {
+                    let rr = Rect { left: 10.0, top: hy, right: sr.right - 12.0, bottom: hy + 52.0 };
                     if rr.bottom >= clip_r.top && rr.top <= clip_r.bottom {
-                        let hov = self.hover == Hit::PdfSearchJump(hit.page_index);
-                        c.fill(rr, 7.0, if hov { pal.control_hov } else { pal.card });
-                        c.stroke(rr, 7.0, if hit.page_index == self.pdf_page { self.accent } else { pal.border_soft }, 1.0);
+                        let active = self.pdf_active_hit == Some(hi);
+                        let hov = self.hover == Hit::PdfSearchJump(hi);
+                        c.fill(rr, 7.0, if active { Color { a: if self.dark { 0.24 } else { 0.14 }, ..self.accent } } else if hov { pal.control_hov } else { pal.card });
+                        c.stroke(rr, 7.0, if active { self.accent } else { pal.border_soft }, if active { 1.4 } else { 1.0 });
                         c.text(&format!("Page {}", hit.page_index + 1), f_tiny, Rect { left: rr.left + 8.0, top: rr.top + 5.0, right: rr.right - 8.0, bottom: rr.top + 20.0 }, self.accent);
                         c.text(crate::lang::keep(&hit.snippet), f_sub, Rect { left: rr.left + 8.0, top: rr.top + 22.0, right: rr.right - 8.0, bottom: rr.bottom - 6.0 }, pal.sub);
-                        self.hits.push((rr, Hit::PdfSearchJump(hit.page_index)));
+                        self.hits.push((rr, Hit::PdfSearchJump(hi)));
                     }
-                    hy += 56.0;
+                    hy += 58.0;
                 }
+                total_mh
             } else {
                 let item_h = 152.0;
                 let total_th = meta.page_count as f32 * item_h + 12.0;
@@ -1254,7 +1668,6 @@ impl AppState {
                     let box_r = Rect { left: tx, top: ty, right: tx + tw, bottom: ty + th };
                     let active = i == self.pdf_page;
                     let click_r = Rect { left: 10.0, top: ty - 4.0, right: sr.right - 10.0, bottom: ty + th + 24.0 };
-
                     if let Some(im) = self.rotated_thumb(i) {
                         c.image(&im.px, im.w as i32, im.h as i32, box_r, false, true);
                     } else {
@@ -1268,17 +1681,18 @@ impl AppState {
                         if active { 2.0 } else { 1.0 },
                     );
                     let badge_r = Rect { left: (sr.right - 28.0) * 0.5, top: box_r.bottom + 5.0, right: (sr.right + 28.0) * 0.5, bottom: box_r.bottom + 22.0 };
-                    if active {
-                        c.fill(badge_r, 8.5, self.accent);
-                    }
+                    if active { c.fill(badge_r, 8.5, self.accent); }
                     c.text(&format!("{}", i + 1), f_tiny, badge_r, if active { rgba(255, 255, 255, 1.0) } else { pal.sub });
                     self.hits.push((click_r, Hit::PdfThumb(i)));
                 }
-            }
+                total_th
+            };
             c.set_clip(None);
+            let side_track = Rect { left: sr.right - 6.0, top: list_top + 4.0, right: sr.right - 2.0, bottom: sr.bottom - 4.0 };
+            let _ = self.draw_scrollbar(c, pal, side_track, content_h, self.pdf_side_scroll);
         }
 
-        // Document Well (Continuous Vertical Scroll + Zero-Flicker Cache)
+        // Document Well (Continuous Scroll + Zero-Flicker Cache + Search Highlights + Text Selection!)
         let view = layout.view;
         let view_h = (view.bottom - view.top).max(1.0);
         let view_w = (view.right - view.left).max(1.0);
@@ -1289,41 +1703,82 @@ impl AppState {
 
         c.fill(view, 0.0, pal.well);
         c.set_clip(Some(view));
-        for (idx, &(py, ph, pw)) in layout.pages.iter().enumerate() {
-            let sy = view.top + py - self.scroll;
-            if sy + ph < view.top - 40.0 || sy > view.bottom + 40.0 {
+        for i in 0..layout.pages.len() {
+            let p = i as u32;
+            let Some(page_r) = layout.page_rect(p, self.scroll) else { continue };
+            if page_r.bottom < view.top - 40.0 || page_r.top > view.bottom + 40.0 {
                 continue;
             }
-            let sx = view.left + ((view_w - pw) * 0.5).max(PDF_PAD_H);
-            let page_r = Rect { left: sx, top: sy, right: sx + pw, bottom: sy + ph };
-
-            // Subtle layered drop shadow matching mockup `.pdf-page-sheet`
             let sh_a = if self.dark { 0.42 } else { 0.14 };
             c.fill(Rect { left: page_r.left - 3.0, top: page_r.top + 8.0, right: page_r.right + 3.0, bottom: page_r.bottom + 14.0 }, 7.0, rgba(0, 0, 0, sh_a * 0.45));
             c.fill(Rect { left: page_r.left - 1.0, top: page_r.top + 4.0, right: page_r.right + 1.0, bottom: page_r.bottom + 7.0 }, 5.0, rgba(0, 0, 0, sh_a));
 
-            let p = idx as u32;
-            // Zero-flicker fallback order: full-res cached -> thumbnail cached -> dark placeholder (NEVER blank white flash!)
             if let Some(im) = self.rotated_page(p) {
                 c.image(&im.px, im.w as i32, im.h as i32, page_r, false, true);
             } else if let Some(th) = self.rotated_thumb(p) {
                 c.image(&th.px, th.w as i32, th.h as i32, page_r, false, true);
+            } else if self.pdf_failed.contains(&p) {
+                c.fill(page_r, 4.0, pal.card);
+                c.text(&format!("Page {} could not be drawn", p + 1), f_body, page_r, pal.muted);
             } else {
                 c.fill(page_r, 4.0, pal.card);
                 c.text(&format!("Page {}…", p + 1), f_body, page_r, pal.muted);
             }
             c.stroke(page_r, 3.0, pal.border_soft, 1.0);
+
+            // Overlay search match highlights directly on the page!
+            if let Some(words) = self.pdf_words.get(&p) {
+                for (hi, hit) in self.pdf_hits.iter().enumerate() {
+                    if hit.page_index != p {
+                        continue;
+                    }
+                    let is_active = self.pdf_active_hit == Some(hi);
+                    let fill_c = if is_active { rgba(249, 115, 22, 0.48) } else { rgba(250, 204, 21, 0.34) };
+                    let ring_c = if is_active { rgba(234, 88, 12, 0.90) } else { rgba(217, 119, 6, 0.55) };
+                    let end = hit.word_end.min(words.len());
+                    for wi in hit.word_start..end {
+                        let wr = self.word_rect_on_screen(page_r, &words[wi]);
+                        let hr = Rect { left: wr.left - 1.5, top: wr.top - 1.0, right: wr.right + 1.5, bottom: wr.bottom + 1.0 };
+                        c.fill(hr, 3.0, fill_c);
+                        if is_active { c.stroke(hr, 3.0, ring_c, 1.2); }
+                    }
+                }
+                // Overlay drag-selected text highlights!
+                if let Some(sel) = self.pdf_sel {
+                    if sel.page == p {
+                        let rng = sel.range();
+                        let end = (*rng.end() + 1).min(words.len());
+                        let start = (*rng.start()).min(end);
+                        let sel_c = Color { a: 0.34, ..self.accent };
+                        for w in &words[start..end] {
+                            let wr = self.word_rect_on_screen(page_r, w);
+                            c.fill(Rect { left: wr.left - 1.0, top: wr.top - 1.0, right: wr.right + 1.0, bottom: wr.bottom + 1.0 }, 2.5, sel_c);
+                        }
+                    }
+                }
+            }
         }
         c.set_clip(None);
+
+        // Draggable vertical scrollbar for document canvas
+        let sb_track = Rect { left: view.right - 9.0, top: view.top + 6.0, right: view.right - 2.0, bottom: view.bottom - 6.0 };
+        self.pdf_sb_track = sb_track;
+        self.pdf_sb_thumb = self.draw_scrollbar(c, pal, sb_track, layout.total_h, self.scroll);
 
         // Floating Bottom Status Pill
         let name = meta.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let pill_txt = if !self.status.is_empty() {
             format!("{}  ·  {}", name, self.status)
+        } else if let Some(ref _sel) = self.pdf_sel {
+            format!("{}  ·  Page {} / {}  ·  Ctrl+C to copy", name, self.pdf_page + 1, meta.page_count)
+        } else if let Some(ai) = self.pdf_active_hit {
+            format!("{}  ·  Match {} / {}  ·  Page {} / {}", name, ai + 1, self.pdf_hits.len(), self.pdf_page + 1, meta.page_count)
+        } else if self.pdf_ocr_pending.contains(&self.pdf_page) {
+            format!("{}  ·  Page {} / {}  ·  Indexing text…", name, self.pdf_page + 1, meta.page_count)
         } else {
             format!("{}  ·  Page {} / {}  ·  {}", name, self.pdf_page + 1, meta.page_count, self.zoom_label())
         };
-        let pill_w = (c.text_w(crate::lang::keep(&pill_txt), f_sub) + 28.0).clamp(160.0, (view_w - 32.0).max(160.0));
+        let pill_w = (c.text_w(crate::lang::keep(&pill_txt), f_sub) + 28.0).clamp(160.0, (view_w - 36.0).max(160.0));
         let pill_r = Rect {
             left: view.left + (view_w - pill_w) * 0.5,
             top: view.bottom - 38.0,
@@ -1334,16 +1789,16 @@ impl AppState {
         c.stroke(pill_r, 13.0, pal.border, 1.0);
         c.text(crate::lang::keep(&pill_txt), f_sub, Rect { left: pill_r.left + 12.0, top: pill_r.top, right: pill_r.right - 12.0, bottom: pill_r.bottom }, pal.text);
 
-        // Floating More popover menu (Extract Pages / Merge PDFs)
+        // Floating Menus
         self.paint_pdf_more_menu(c, pal, f_body, more_r, true);
-        let _ = f_sec;
+        self.paint_pdf_ctx_menu(c, pal, f_body);
     }
 
     fn paint_pdf_more_menu(&mut self, c: &Canvas, pal: &Palette, f_body: &Font, anchor: Rect, has_pdf: bool) {
         if !self.pdf_more_open {
             return;
         }
-        let mw = 176.0;
+        let mw = 186.0;
         let rows = if has_pdf { 2.0 } else { 1.0 };
         let mr = Rect {
             left: (anchor.right - mw).max(12.0),
@@ -1357,36 +1812,65 @@ impl AppState {
         let mut my = mr.top + 4.0;
         if has_pdf {
             let r1 = Rect { left: mr.left + 4.0, top: my, right: mr.right - 4.0, bottom: my + 30.0 };
-            if self.hover == Hit::PdfSplit {
-                c.fill(r1, 6.0, pal.control_hov);
-            }
+            if self.hover == Hit::PdfSplit { c.fill(r1, 6.0, pal.control_hov); }
             c.text("Extract Pages...", f_body, Rect { left: r1.left + 10.0, top: r1.top, right: r1.right - 8.0, bottom: r1.bottom }, pal.text);
             self.hits.push((r1, Hit::PdfSplit));
             my += 32.0;
         }
         let r2 = Rect { left: mr.left + 4.0, top: my, right: mr.right - 4.0, bottom: my + 30.0 };
-        if self.hover == Hit::PdfMerge {
-            c.fill(r2, 6.0, pal.control_hov);
-        }
+        if self.hover == Hit::PdfMerge { c.fill(r2, 6.0, pal.control_hov); }
         c.text("Merge PDFs...", f_body, Rect { left: r2.left + 10.0, top: r2.top, right: r2.right - 8.0, bottom: r2.bottom }, pal.text);
         self.hits.push((r2, Hit::PdfMerge));
     }
 
+    fn paint_pdf_ctx_menu(&mut self, c: &Canvas, pal: &Palette, f_body: &Font) {
+        let Some((mx, my)) = self.pdf_ctx else { return };
+        let mut items: Vec<(CtxAction, &str)> = Vec::new();
+        if self.pdf_sel.is_some() {
+            items.push((CtxAction::CopySelection, "Copy Selected Text"));
+        }
+        if self.pdf_words.get(&self.pdf_page).is_some_and(|w| !w.is_empty()) {
+            items.push((CtxAction::SelectAllPage, "Select All on Page"));
+        }
+        items.push((CtxAction::CopyPageImage, "Copy Page as Image"));
+        items.push((CtxAction::Rotate, "Rotate 90°"));
+        items.push((CtxAction::FitWidth, "Fit Width"));
+        items.push((CtxAction::FitPage, "Fit Page"));
+        items.push((CtxAction::Extract, "Extract Pages..."));
+        items.push((CtxAction::Print, "Print..."));
+
+        let mw = 196.0;
+        let mh = items.len() as f32 * 30.0 + 10.0;
+        let left = mx.min(self.w - mw - 8.0).max(8.0);
+        let top = my.min(self.h - mh - 8.0).max(chrome::TITLE_H + 4.0);
+        let mr = Rect { left, top, right: left + mw, bottom: top + mh };
+        c.fill(Rect { left: mr.left - 2.0, top: mr.top + 4.0, right: mr.right + 2.0, bottom: mr.bottom + 8.0 }, 11.0, rgba(0, 0, 0, if self.dark { 0.50 } else { 0.16 }));
+        c.fill(mr, 9.0, pal.card);
+        c.stroke(mr, 9.0, pal.border, 1.0);
+        let mut y = mr.top + 5.0;
+        for (act, lbl) in items {
+            let rr = Rect { left: mr.left + 4.0, top: y, right: mr.right - 4.0, bottom: y + 28.0 };
+            if self.hover == Hit::PdfCtxItem(act) { c.fill(rr, 6.0, pal.control_hov); }
+            c.text(lbl, f_body, Rect { left: rr.left + 10.0, top: rr.top, right: rr.right - 8.0, bottom: rr.bottom }, pal.text);
+            self.hits.push((rr, Hit::PdfCtxItem(act)));
+            y += 30.0;
+        }
+    }
+
     fn paint_scan(&mut self, c: &Canvas, pal: &Palette, f_sec: &Font, f_body: &Font, f_sub: &Font, f_btn: &Font, f_ico: &Font) {
         let pad = 22.0;
-        let max_w = (self.w - pad * 2.0).min(920.0);
+        let max_w = (self.w - pad * 2.0).min(960.0);
         let x0 = (self.w - max_w) * 0.5;
         let y0 = chrome::TITLE_H + 18.0;
         let y1 = self.h - 22.0;
         let gap = 16.0;
-        let lw = (max_w * 0.42).clamp(260.0, 350.0);
+        let lw = (max_w * 0.40).clamp(260.0, 344.0);
 
         let left_r = Rect { left: x0, top: y0, right: x0 + lw, bottom: y1 };
         let right_top_h = ((y1 - y0 - gap) * 0.58).max(160.0);
         let preview_r = Rect { left: left_r.right + gap, top: y0, right: x0 + max_w, bottom: y0 + right_top_h };
         let ocr_r = Rect { left: left_r.right + gap, top: preview_r.bottom + gap, right: x0 + max_w, bottom: y1 };
 
-        // Left Card: Controls & Scanners
         chrome::draw_card(c, left_r, 12.0, self.dark, pal.card, pal.border);
         let lx = left_r.left + 18.0;
         let lr = left_r.right - 18.0;
@@ -1400,11 +1884,11 @@ impl AppState {
         c.text("Device", f_sub, Rect { left: lx, top: sy, right: lr, bottom: sy + 16.0 }, pal.sub);
         sy += 20.0;
         if self.scanners.is_empty() {
-            let empty_d = Rect { left: lx, top: sy, right: lr, bottom: sy + 42.0 };
+            let empty_d = Rect { left: lx, top: sy, right: lr, bottom: sy + 44.0 };
             c.fill(empty_d, 8.0, pal.sub_card);
             c.stroke(empty_d, 8.0, pal.border_soft, 1.0);
-            c.text("No scanner found — open a picture instead", f_sub, Rect { left: empty_d.left + 10.0, top: empty_d.top, right: empty_d.right - 10.0, bottom: empty_d.bottom }, pal.muted);
-            sy += 52.0;
+            c.text("No scanner found — open or drop an image", f_sub, Rect { left: empty_d.left + 10.0, top: empty_d.top, right: empty_d.right - 10.0, bottom: empty_d.bottom }, pal.muted);
+            sy += 54.0;
         } else {
             for (i, sc) in self.scanners.iter().take(3).enumerate() {
                 let rr = Rect { left: lx, top: sy, right: lr, bottom: sy + 36.0 };
@@ -1433,12 +1917,12 @@ impl AppState {
         }
 
         if !self.status.is_empty() {
-            c.text(crate::lang::keep(&self.status), f_sub, Rect { left: lx, top: left_r.bottom - 104.0, right: lr, bottom: left_r.bottom - 86.0 }, pal.sub);
+            c.text(crate::lang::keep(&self.status), f_sub, Rect { left: lx, top: left_r.bottom - 106.0, right: lr, bottom: left_r.bottom - 88.0 }, pal.sub);
         }
         self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 82.0, right: lr, bottom: left_r.bottom - 50.0 }, "Open Picture...", false, Hit::ScanImport);
         self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 44.0, right: lr, bottom: left_r.bottom - 12.0 }, "Start Scan", true, Hit::ScanAcquire);
 
-        // Right Top: SurfaceWell Preview
+        // Preview Well
         c.fill(preview_r, 12.0, pal.well);
         c.stroke(preview_r, 12.0, pal.border_soft, 1.0);
         if let Some(im) = self.scan_pages.get(self.scan_idx).map(|s| &s.view) {
@@ -1451,21 +1935,21 @@ impl AppState {
             c.fill(Rect { left: ix - 2.0, top: iy + 6.0, right: ix + dw + 2.0, bottom: iy + dh + 10.0 }, 4.0, rgba(0, 0, 0, 0.35));
             c.image(&im.px, im.w as i32, im.h as i32, Rect { left: ix, top: iy, right: ix + dw, bottom: iy + dh }, false, true);
         } else {
-            let pw = 180.0;
-            let ph = ((preview_r.bottom - preview_r.top) - 48.0).clamp(110.0, 210.0);
+            let pw = 196.0;
+            let ph = ((preview_r.bottom - preview_r.top) - 48.0).clamp(112.0, 210.0);
             let pr = Rect {
                 left: (preview_r.left + preview_r.right - pw) * 0.5,
                 top: (preview_r.top + preview_r.bottom - ph) * 0.5,
                 right: (preview_r.left + preview_r.right + pw) * 0.5,
                 bottom: (preview_r.top + preview_r.bottom + ph) * 0.5,
             };
-            c.fill(pr, 6.0, pal.card);
-            c.stroke(pr, 6.0, pal.border, 1.0);
-            c.text("\u{E722}", &Font::new("Segoe Fluent Icons", 24.0, 400, true, self.scale), Rect { left: pr.left, top: pr.top + 20.0, right: pr.right, bottom: pr.top + 60.0 }, pal.muted);
-            c.text("Scanned pages appear here", &Font::new("Segoe UI Variable Text", 11.5, 400, true, self.scale), Rect { left: pr.left + 12.0, top: pr.top + 68.0, right: pr.right - 12.0, bottom: pr.top + 92.0 }, pal.sub);
+            c.fill(pr, 8.0, pal.card);
+            c.stroke(pr, 8.0, pal.border, 1.0);
+            c.text("\u{E722}", &Font::new("Segoe Fluent Icons", 24.0, 400, true, self.scale), Rect { left: pr.left, top: pr.top + 22.0, right: pr.right, bottom: pr.top + 60.0 }, pal.muted);
+            c.text("Drop images or scan pages here", &Font::new("Segoe UI Variable Text", 11.5, 400, true, self.scale), Rect { left: pr.left + 12.0, top: pr.top + 68.0, right: pr.right - 12.0, bottom: pr.top + 92.0 }, pal.sub);
         }
 
-        // Right Bottom: OCR Card
+        // Offline OCR Card
         chrome::draw_card(c, ocr_r, 12.0, self.dark, pal.card, pal.border);
         let ox = ocr_r.left + 16.0;
         let or_ = ocr_r.right - 16.0;
@@ -1497,7 +1981,7 @@ impl AppState {
 
     fn paint_backup(&mut self, c: &Canvas, pal: &Palette, f_sec: &Font, f_body: &Font, f_sub: &Font, f_btn: &Font, f_ico: &Font) {
         let pad = 22.0;
-        let max_w = (self.w - pad * 2.0).min(920.0);
+        let max_w = (self.w - pad * 2.0).min(960.0);
         let x0 = (self.w - max_w) * 0.5;
         let y0 = chrome::TITLE_H + 18.0;
         let y1 = self.h - 22.0;
@@ -1505,10 +1989,9 @@ impl AppState {
         let half = (max_w - gap) * 0.5;
         let left_r = Rect { left: x0, top: y0, right: x0 + half, bottom: y1 };
         let right_r = Rect { left: x0 + half + gap, top: y0, right: x0 + max_w, bottom: y1 };
-
         let selected_bytes = self.selected_backup_bytes();
 
-        // Left Card: Source Folders
+        // Left Card: Scrollable Source Folders
         chrome::draw_card(c, left_r, 12.0, self.dark, pal.card, pal.border);
         let lx = left_r.left + 18.0;
         let lr = left_r.right - 18.0;
@@ -1519,40 +2002,56 @@ impl AppState {
         c.fill(badge_r, 11.0, Color { a: if self.dark { 0.22 } else { 0.14 }, ..self.accent });
         c.text(&badge_txt, f_btn, badge_r, if self.dark { rgba(220, 210, 255, 1.0) } else { self.accent });
 
-        let mut fy = left_r.top + 52.0;
+        let list_r = Rect { left: lx, top: left_r.top + 52.0, right: lr, bottom: left_r.bottom - 54.0 };
+        self.bk_list_rect = list_r;
+        let total_fh = self.bk_folders.len() as f32 * 54.0;
+        self.bk_scroll_most = (total_fh - (list_r.bottom - list_r.top)).max(0.0);
+        self.bk_scroll = self.bk_scroll.clamp(0.0, self.bk_scroll_most);
+        c.set_clip(Some(list_r));
+        let mut fy = list_r.top - self.bk_scroll;
         for (i, f) in self.bk_folders.iter().enumerate() {
-            let rr = Rect { left: lx, top: fy, right: lr, bottom: fy + 48.0 };
-            if rr.bottom > left_r.bottom - 56.0 {
-                break;
-            }
-            let hov = self.hover == Hit::BkFolderToggle(i);
-            c.fill(rr, 9.0, if hov { pal.control_hov } else { pal.sub_card });
-            c.stroke(rr, 9.0, if f.checked { Color { a: 0.40, ..self.accent } } else { pal.border_soft }, 1.0);
-            let cb = Rect { left: rr.left + 12.0, top: rr.top + 15.0, right: rr.left + 30.0, bottom: rr.top + 33.0 };
-            if f.checked {
-                c.fill(cb, 5.0, self.accent);
-                c.text("\u{E73E}", f_ico, cb, rgba(255, 255, 255, 1.0));
-            } else {
-                c.stroke(cb, 5.0, pal.muted, 1.3);
-            }
-            c.text(crate::lang::keep(&f.name), f_body, Rect { left: rr.left + 40.0, top: rr.top + 7.0, right: rr.right - 92.0, bottom: rr.top + 25.0 }, pal.text);
-            c.text(crate::lang::keep(&f.path.to_string_lossy()), f_sub, Rect { left: rr.left + 40.0, top: rr.top + 26.0, right: rr.right - 92.0, bottom: rr.top + 43.0 }, pal.muted);
-            let sz = aether_core::fmt::fmt_bytes(f.bytes);
-            let sw = c.text_w(&sz, f_sub) + 4.0;
-            c.text(&sz, f_sub, Rect { left: rr.right - 12.0 - sw, top: rr.top + 8.0, right: rr.right - 12.0, bottom: rr.top + 25.0 }, pal.sub);
-            let fc = format!("{} files", f.files);
-            let fw = c.text_w(&fc, f_sub) + 4.0;
-            c.text(&fc, f_sub, Rect { left: rr.right - 12.0 - fw, top: rr.top + 26.0, right: rr.right - 12.0, bottom: rr.top + 43.0 }, pal.muted);
-            if !self.bk_running {
-                self.hits.push((rr, Hit::BkFolderToggle(i)));
+            let rr = Rect { left: lx, top: fy, right: lr - if self.bk_scroll_most > 0.0 { 10.0 } else { 0.0 }, bottom: fy + 48.0 };
+            if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
+                let is_custom = self.bk_custom_folders.contains(&f.path);
+                let hov = self.hover == Hit::BkFolderToggle(i);
+                c.fill(rr, 9.0, if hov { pal.control_hov } else { pal.sub_card });
+                c.stroke(rr, 9.0, if f.checked { Color { a: 0.42, ..self.accent } } else { pal.border_soft }, 1.0);
+                let cb = Rect { left: rr.left + 12.0, top: rr.top + 15.0, right: rr.left + 30.0, bottom: rr.top + 33.0 };
+                if f.checked {
+                    c.fill(cb, 5.0, self.accent);
+                    c.text("\u{E73E}", f_ico, cb, rgba(255, 255, 255, 1.0));
+                } else {
+                    c.stroke(cb, 5.0, pal.muted, 1.3);
+                }
+                let right_pad = if is_custom && !self.bk_running { 112.0 } else { 90.0 };
+                c.text(crate::lang::keep(&f.name), f_body, Rect { left: rr.left + 40.0, top: rr.top + 7.0, right: rr.right - right_pad, bottom: rr.top + 25.0 }, pal.text);
+                c.text(crate::lang::keep(&f.path.to_string_lossy()), f_sub, Rect { left: rr.left + 40.0, top: rr.top + 26.0, right: rr.right - right_pad, bottom: rr.top + 43.0 }, pal.muted);
+                let sz = aether_core::fmt::fmt_bytes(f.bytes);
+                let sw = c.text_w(&sz, f_sub) + 4.0;
+                let tx_r = if is_custom && !self.bk_running { rr.right - 30.0 } else { rr.right - 12.0 };
+                c.text(&sz, f_sub, Rect { left: tx_r - sw, top: rr.top + 8.0, right: tx_r, bottom: rr.top + 25.0 }, pal.sub);
+                let fc = format!("{} files", f.files);
+                let fw = c.text_w(&fc, f_sub) + 4.0;
+                c.text(&fc, f_sub, Rect { left: tx_r - fw, top: rr.top + 26.0, right: tx_r, bottom: rr.top + 43.0 }, pal.muted);
+                if !self.bk_running {
+                    self.hits.push((rr, Hit::BkFolderToggle(i)));
+                    if is_custom {
+                        let rm_r = Rect { left: rr.right - 26.0, top: rr.top + 12.0, right: rr.right - 6.0, bottom: rr.top + 36.0 };
+                        c.text("\u{E711}", &Font::new("Segoe Fluent Icons", 9.5, 400, true, self.scale), rm_r, if self.hover == Hit::BkFolderRemove(i) { rgba(239, 108, 72, 1.0) } else { pal.muted });
+                        self.hits.push((rm_r, Hit::BkFolderRemove(i)));
+                    }
+                }
             }
             fy += 54.0;
         }
+        c.set_clip(None);
+        let _ = self.draw_scrollbar(c, pal, Rect { left: lr - 6.0, top: list_r.top + 2.0, right: lr - 2.0, bottom: list_r.bottom - 2.0 }, total_fh, self.bk_scroll);
+
         if !self.bk_running {
-            self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 44.0, right: lx + 124.0, bottom: left_r.bottom - 14.0 }, "Add Folder...", false, Hit::BkAddFolder);
+            self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 44.0, right: lx + 128.0, bottom: left_r.bottom - 14.0 }, "Add Folder...", false, Hit::BkAddFolder);
         }
 
-        // Right Card: Target Drive + Capacity Ratio Bar + Progress
+        // Right Card: Target Drive + Live Progress Bar
         chrome::draw_card(c, right_r, 12.0, self.dark, pal.card, pal.border);
         let rx = right_r.left + 18.0;
         let rr_x = right_r.right - 18.0;
@@ -1594,18 +2093,13 @@ impl AppState {
                     let track = Rect { left: dr.left + 14.0, top: dr.top + 38.0, right: dr.right - 14.0, bottom: dr.top + 46.0 };
                     c.fill(track, 4.0, if self.dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) });
                     let fill_w = ((track.right - track.left) * ratio).max(if selected_bytes > 0 { 6.0 } else { 0.0 });
-                    if fill_w > 0.0 {
-                        c.fill(Rect { right: track.left + fill_w, ..track }, 4.0, if enough { self.accent } else { rgba(239, 108, 72, 1.0) });
-                    }
+                    if fill_w > 0.0 { c.fill(Rect { right: track.left + fill_w, ..track }, 4.0, if enough { self.accent } else { rgba(239, 108, 72, 1.0) }); }
                     let cap_s = format!("{} selected / {} available", aether_core::fmt::fmt_bytes(selected_bytes), aether_core::fmt::fmt_bytes(d.free_bytes));
                     c.text(&cap_s, f_sub, Rect { left: dr.left + 14.0, top: dr.top + 54.0, right: dr.right - 14.0, bottom: dr.top + 74.0 }, pal.sub);
                 } else {
-                    let cap_s = format!("{} of {} total", aether_core::fmt::fmt_bytes(d.free_bytes), aether_core::fmt::fmt_bytes(d.total_bytes));
-                    c.text(&cap_s, f_sub, Rect { left: dr.left + 14.0, top: dr.top + 28.0, right: dr.right - 14.0, bottom: dr.top + 46.0 }, pal.muted);
+                    c.text(&format!("{} of {} total", aether_core::fmt::fmt_bytes(d.free_bytes), aether_core::fmt::fmt_bytes(d.total_bytes)), f_sub, Rect { left: dr.left + 14.0, top: dr.top + 28.0, right: dr.right - 14.0, bottom: dr.top + 46.0 }, pal.muted);
                 }
-                if !self.bk_running {
-                    self.hits.push((dr, Hit::BkDrive(i)));
-                }
+                if !self.bk_running { self.hits.push((dr, Hit::BkDrive(i))); }
                 dy += box_h + 10.0;
             }
             if let Some(ref p) = self.bk_custom_dest {
@@ -1618,16 +2112,22 @@ impl AppState {
             }
         }
 
-        let _ = self.active_backup_drive();
-
         if let Some(ref prog) = self.bk_progress {
-            let pr = Rect { left: rx, top: dy, right: rr_x, bottom: (dy + 104.0).min(right_r.bottom - 56.0) };
+            let pr = Rect { left: rx, top: dy, right: rr_x, bottom: (dy + 114.0).min(right_r.bottom - 60.0) };
             c.fill(pr, 9.0, pal.sub_card);
             c.stroke(pr, 9.0, pal.border_soft, 1.0);
             c.text(&format!("Copied: {} ({})", prog.copied_files, aether_core::fmt::fmt_bytes(prog.copied_bytes)), f_body, Rect { left: pr.left + 12.0, top: pr.top + 8.0, right: pr.right - 12.0, bottom: pr.top + 26.0 }, pal.text);
             c.text(&format!("Already up-to-date: {}", prog.skipped_files), f_sub, Rect { left: pr.left + 12.0, top: pr.top + 28.0, right: pr.right - 12.0, bottom: pr.top + 46.0 }, pal.sub);
+            let total_files: u64 = self.bk_folders.iter().filter(|f| f.checked).map(|f| f.files).sum();
+            let done_files = prog.copied_files + prog.skipped_files + prog.failed_files + prog.cloud_files;
+            let bar_frac = if prog.done { 1.0 } else if total_files > 0 { (done_files as f32 / total_files as f32).clamp(0.02, 0.99) } else { 0.0 };
+            let bar = Rect { left: pr.left + 12.0, top: pr.top + 52.0, right: pr.right - 12.0, bottom: pr.top + 58.0 };
+            c.fill(bar, 3.0, if self.dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) });
+            if bar_frac > 0.0 {
+                c.fill(Rect { right: bar.left + (bar.right - bar.left) * bar_frac, ..bar }, 3.0, self.accent);
+            }
             if prog.failed_files > 0 || prog.cloud_files > 0 {
-                c.text(&format!("Skipped: {} unreadable, {} cloud-only", prog.failed_files, prog.cloud_files), f_sub, Rect { left: pr.left + 12.0, top: pr.top + 48.0, right: pr.right - 12.0, bottom: pr.top + 66.0 }, rgba(224, 158, 60, 1.0));
+                c.text(&format!("Skipped: {} unreadable, {} cloud-only", prog.failed_files, prog.cloud_files), f_sub, Rect { left: pr.left + 12.0, top: pr.top + 66.0, right: pr.right - 12.0, bottom: pr.top + 84.0 }, rgba(224, 158, 60, 1.0));
             }
             if !prog.current_file.is_empty() {
                 c.text(crate::lang::keep(&prog.current_file), f_sub, Rect { left: pr.left + 12.0, top: pr.bottom - 24.0, right: pr.right - 12.0, bottom: pr.bottom - 6.0 }, pal.muted);
@@ -1650,7 +2150,7 @@ impl AppState {
 
     fn paint_qr(&mut self, c: &Canvas, pal: &Palette, f_sec: &Font, f_body: &Font, f_sub: &Font, f_btn: &Font, f_ico: &Font) {
         let pad = 22.0;
-        let max_w = (self.w - pad * 2.0).min(920.0);
+        let max_w = (self.w - pad * 2.0).min(960.0);
         let x0 = (self.w - max_w) * 0.5;
         let y0 = chrome::TITLE_H + 18.0;
         let y1 = self.h - 22.0;
@@ -1659,23 +2159,17 @@ impl AppState {
         let left_r = Rect { left: x0, top: y0, right: x0 + half, bottom: y1 };
         let right_r = Rect { left: x0 + half + gap, top: y0, right: x0 + max_w, bottom: y1 };
 
-        // Left Card: Create QR Code (Inline Obsidian Form — Zero White Win32 Popups!)
         chrome::draw_card(c, left_r, 12.0, self.dark, pal.card, pal.border);
         let lx = left_r.left + 18.0;
         let lr = left_r.right - 18.0;
         c.text("Create QR Code", f_sec, Rect { left: lx, top: left_r.top + 16.0, right: lr - 150.0, bottom: left_r.top + 38.0 }, pal.text);
 
-        // Segmented switch: Text / Link | Wi-Fi
         let sw_r = Rect { left: lr - 144.0, top: left_r.top + 14.0, right: lr, bottom: left_r.top + 40.0 };
         c.fill(sw_r, 8.0, pal.sub_card);
         c.stroke(sw_r, 8.0, pal.border_soft, 1.0);
         let sw_t = Rect { left: sw_r.left + 2.0, top: sw_r.top + 2.0, right: sw_r.left + 76.0, bottom: sw_r.bottom - 2.0 };
         let sw_w = Rect { left: sw_t.right, top: sw_r.top + 2.0, right: sw_r.right - 2.0, bottom: sw_r.bottom - 2.0 };
-        if self.qr_mode == QrMode::Text {
-            c.fill(sw_t, 6.0, self.accent);
-        } else {
-            c.fill(sw_w, 6.0, self.accent);
-        }
+        c.fill(if self.qr_mode == QrMode::Text { sw_t } else { sw_w }, 6.0, self.accent);
         c.text("Text / Link", f_btn, sw_t, if self.qr_mode == QrMode::Text { rgba(255, 255, 255, 1.0) } else { pal.sub });
         c.text("Wi-Fi", f_btn, sw_w, if self.qr_mode == QrMode::Wifi { rgba(255, 255, 255, 1.0) } else { pal.sub });
         self.hits.push((sw_t, Hit::QrModeBtn(QrMode::Text)));
@@ -1687,14 +2181,14 @@ impl AppState {
                 c.text("Network Name (SSID)", f_sub, Rect { left: lx, top: qy, right: lr, bottom: qy + 16.0 }, pal.sub);
                 qy += 18.0;
                 let ssid = self.qr_ssid.clone();
-                self.draw_text_box(c, pal, f_body, Rect { left: lx, top: qy, right: lr, bottom: qy + 34.0 }, "qr_ssid", &ssid, "e.g. Home_5G", self.focus == Focus::QrWifiSsid, false, Hit::QrFocus(Focus::QrWifiSsid));
+                self.draw_text_box(c, pal, f_body, Rect { left: lx, top: qy, right: lr, bottom: qy + 34.0 }, "qr_ssid", &ssid, "e.g. Home_5G", self.focus == Focus::QrWifiSsid, false, 0.0, Hit::QrFocus(Focus::QrWifiSsid));
                 qy += 44.0;
 
                 c.text("Password", f_sub, Rect { left: lx, top: qy, right: lr, bottom: qy + 16.0 }, pal.sub);
                 qy += 18.0;
                 let pass = self.qr_pass.clone();
                 let pr = Rect { left: lx, top: qy, right: lr - 36.0, bottom: qy + 34.0 };
-                self.draw_text_box(c, pal, f_body, pr, "qr_pass", &pass, "Leave blank for open network", self.focus == Focus::QrWifiPass, !self.qr_show_pass, Hit::QrFocus(Focus::QrWifiPass));
+                self.draw_text_box(c, pal, f_body, pr, "qr_pass", &pass, "Leave blank for open network", self.focus == Focus::QrWifiPass, !self.qr_show_pass, 0.0, Hit::QrFocus(Focus::QrWifiPass));
                 self.draw_icon_btn(c, pal, f_ico, Rect { left: lr - 30.0, top: qy + 2.0, right: lr, bottom: qy + 32.0 }, if self.qr_show_pass { "\u{ED1A}" } else { "\u{E7B3}" }, self.qr_show_pass, Hit::QrTogglePass);
                 qy += 44.0;
 
@@ -1719,11 +2213,10 @@ impl AppState {
                 c.text("Text or URL", f_sub, Rect { left: lx, top: qy, right: lr, bottom: qy + 16.0 }, pal.sub);
                 qy += 18.0;
                 let txt = self.qr_text.clone();
-                self.draw_text_box(c, pal, f_body, Rect { left: lx, top: qy, right: lr, bottom: qy + 38.0 }, "qr_text", &txt, "https://example.com or any text", self.focus == Focus::QrText, false, Hit::QrFocus(Focus::QrText));
+                self.draw_text_box(c, pal, f_body, Rect { left: lx, top: qy, right: lr, bottom: qy + 38.0 }, "qr_text", &txt, "https://example.com or any text", self.focus == Focus::QrText, false, 0.0, Hit::QrFocus(Focus::QrText));
             }
         }
 
-        // Bottom Live QR Preview Area
         let sep_y = left_r.bottom - 146.0;
         c.line(lx, sep_y, lr, sep_y, pal.border_soft, 1.0);
         let qsize = 110.0;
@@ -1746,7 +2239,7 @@ impl AppState {
             self.draw_button(c, pal, f_btn, Rect { left: px, top: qbox.bottom - 32.0, right: lr, bottom: qbox.bottom - 2.0 }, "Copy Payload", false, Hit::QrCopyPayload);
         }
 
-        // Right Card: Read QR Code (Obsidian Dropzone)
+        // Right Card: Read QR Code (Dropzone)
         chrome::draw_card(c, right_r, 12.0, self.dark, pal.card, pal.border);
         let rx = right_r.left + 18.0;
         let rr_x = right_r.right - 18.0;
@@ -1757,7 +2250,7 @@ impl AppState {
         c.stroke(drop_r, 10.0, pal.border, 1.0);
         let d_mid = (drop_r.top + drop_r.bottom) * 0.5;
         c.text("\u{ED14}", &Font::new("Segoe Fluent Icons", 26.0, 400, true, self.scale), Rect { left: drop_r.left, top: d_mid - 52.0, right: drop_r.right, bottom: d_mid - 16.0 }, pal.muted);
-        c.text(if self.qr_busy { "Scanning image..." } else { "Open image, paste, or scan screen" }, &Font::new("Segoe UI Variable Text", 12.0, 400, true, self.scale), Rect { left: drop_r.left + 14.0, top: d_mid - 12.0, right: drop_r.right - 14.0, bottom: d_mid + 12.0 }, pal.sub);
+        c.text(if self.qr_busy { "Scanning image..." } else { "Drop image, open, paste, or scan screen" }, &Font::new("Segoe UI Variable Text", 12.0, 400, true, self.scale), Rect { left: drop_r.left + 14.0, top: d_mid - 12.0, right: drop_r.right - 14.0, bottom: d_mid + 12.0 }, pal.sub);
 
         let btn_w = ((drop_r.right - drop_r.left - 44.0) / 3.0).clamp(72.0, 110.0);
         let total_bw = btn_w * 3.0 + 16.0;
@@ -1767,7 +2260,6 @@ impl AppState {
         self.draw_button(c, pal, f_btn, Rect { left: bx0 + btn_w + 8.0, top: by0, right: bx0 + btn_w * 2.0 + 8.0, bottom: by0 + 30.0 }, "Paste", false, Hit::QrScanClipboard);
         self.draw_button(c, pal, f_btn, Rect { left: bx0 + btn_w * 2.0 + 16.0, top: by0, right: bx0 + total_bw, bottom: by0 + 30.0 }, "Scan Screen", true, Hit::QrScanScreen);
 
-        // Decoded result bar
         c.text("Decoded Result", f_sub, Rect { left: rx, top: drop_r.bottom + 14.0, right: rr_x, bottom: drop_r.bottom + 32.0 }, pal.sub);
         let res_r = Rect { left: rx, top: drop_r.bottom + 34.0, right: rr_x, bottom: right_r.bottom - 38.0 };
         c.fill(res_r, 9.0, pal.sub_card);
@@ -1821,10 +2313,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if msg == WM_NCHITTEST {
                 let over_tabs = STATE.with(|c| {
                     c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
-                        let mut pt = POINT {
-                            x: (lp.0 & 0xFFFF) as i16 as i32,
-                            y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
-                        };
+                        let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
                         let _ = ScreenToClient(h, &mut pt);
                         let (dx, dy) = (pt.x as f32 / st.scale.max(0.5), pt.y as f32 / st.scale.max(0.5));
                         dx >= st.tabs_rect.left && dx <= st.tabs_rect.right && dy >= st.tabs_rect.top && dy <= st.tabs_rect.bottom
@@ -1837,9 +2326,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut handled = None;
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    handled = chrome::handle_nc_msg(
-                        h, msg, wp, lp, st.scale, st.w, st.h, 0.0, st.w - chrome::STRIP_W, &mut st.cap_hot,
-                    );
+                    handled = chrome::handle_nc_msg(h, msg, wp, lp, st.scale, st.w, st.h, 0.0, st.w - chrome::STRIP_W, &mut st.cap_hot);
                 } else if msg == WM_NCCALCSIZE {
                     handled = Some(chrome::nc_calc_size(h, wp, lp));
                 }
@@ -1847,6 +2334,48 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if let Some(res) = handled {
                 return res;
             }
+        }
+        WM_SETCURSOR => {
+            if (lp.0 & 0xFFFF) as u32 == HTCLIENT {
+                let cursor_id = state(|st| st.desired_cursor(st.hover_pos.0, st.hover_pos.1)).unwrap_or(IDC_ARROW);
+                if let Ok(cur) = LoadCursorW(None, cursor_id) {
+                    SetCursor(Some(cur));
+                    return LRESULT(1);
+                }
+            }
+        }
+        WM_TIMER => {
+            if wp.0 == TIMER_CARET {
+                state(|st| st.caret_on = !st.caret_on);
+                let _ = InvalidateRect(Some(h), None, false);
+                return LRESULT(0);
+            }
+        }
+        WM_KILLFOCUS => {
+            state(|st| {
+                st.set_focus(Focus::None);
+                st.pdf_dragging_sel = false;
+                st.pdf_dragging_sb = false;
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+        WM_DROPFILES => {
+            let hdrop = HDROP(wp.0 as *mut _);
+            let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
+            let mut paths = Vec::new();
+            for i in 0..count {
+                let len = DragQueryFileW(hdrop, i, None);
+                if len > 0 {
+                    let mut buf = vec![0u16; len as usize + 1];
+                    DragQueryFileW(hdrop, i, Some(&mut buf));
+                    let s = String::from_utf16_lossy(&buf[..len as usize]);
+                    paths.push(PathBuf::from(s));
+                }
+            }
+            DragFinish(hdrop);
+            state(|st| st.handle_dropped_files(paths));
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
         }
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
@@ -1856,11 +2385,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
-            STATE.with(|c| {
-                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    st.w = (pw / st.scale).max(1.0);
-                    st.h = (ph / st.scale).max(1.0);
-                }
+            state(|st| {
+                st.w = (pw / st.scale).max(1.0);
+                st.h = (ph / st.scale).max(1.0);
             });
             let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
@@ -1868,11 +2395,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_DPICHANGED => {
             let dpi = (wp.0 & 0xFFFF) as u32;
             let rc = *(lp.0 as *const RECT);
-            STATE.with(|c| {
-                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    st.scale = (dpi.max(96) as f32) / 96.0;
-                }
-            });
+            state(|st| st.scale = (dpi.max(96) as f32) / 96.0);
             let _ = SetWindowPos(h, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
             let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
@@ -1893,11 +2416,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return LRESULT(0);
         }
         WM_WORKER => {
-            STATE.with(|c| {
-                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    st.drain_messages();
-                }
-            });
+            state(|st| st.drain_messages());
             if let Some(path) = state(|st| st.pdf_locked.take()).flatten() {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if let Some(p) = prompt_text(h, &name, &crate::lang::tr("Password of this PDF:"), "").filter(|p| !p.is_empty()) {
@@ -1912,16 +2431,35 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if !st.tracking {
-                        let mut tme = TRACKMOUSEEVENT {
-                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                            dwFlags: TME_LEAVE,
-                            hwndTrack: h,
-                            dwHoverTime: 0,
-                        };
+                        let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                         let _ = TrackMouseEvent(&mut tme);
                         st.tracking = true;
                     }
                     let (dx, dy) = (px / st.scale, py / st.scale);
+                    st.hover_pos = (dx, dy);
+
+                    // Dragging PDF scrollbar thumb
+                    if st.pdf_dragging_sb && st.scroll_most > 0.0 {
+                        let th = (st.pdf_sb_thumb.bottom - st.pdf_sb_thumb.top).max(20.0);
+                        let travel = (st.pdf_sb_track.bottom - st.pdf_sb_track.top - th).max(1.0);
+                        let frac = ((dy - st.pdf_sb_drag_off - st.pdf_sb_track.top) / travel).clamp(0.0, 1.0);
+                        st.scroll = frac * st.scroll_most;
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return;
+                    }
+                    // Dragging PDF text selection
+                    if st.pdf_dragging_sel {
+                        if let Some((pg, wi)) = st.pdf_word_hit_at(dx, dy, true) {
+                            if let Some(ref mut sel) = st.pdf_sel {
+                                if sel.page == pg && sel.focus != wi {
+                                    sel.focus = wi;
+                                    let _ = InvalidateRect(Some(h), None, false);
+                                }
+                            }
+                        }
+                        return;
+                    }
+
                     let cap_changed = chrome::update_client_caption_hover(dx, dy, st.w, &mut st.cap_hot);
                     let hit = st.hit_at(dx, dy);
                     if hit != st.hover || cap_changed {
@@ -1933,89 +2471,175 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return LRESULT(0);
         }
         WM_MOUSELEAVE => {
-            STATE.with(|c| {
-                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    st.tracking = false;
-                    st.hover = Hit::None;
-                    st.cap_hot = None;
-                    let _ = InvalidateRect(Some(h), None, false);
-                }
+            state(|st| {
+                st.tracking = false;
+                st.hover = Hit::None;
+                st.cap_hot = None;
             });
+            let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
             let delta = f32::from((wp.0 >> 16) as u16 as i16) / 120.0;
-            let mut pt = POINT {
-                x: (lp.0 & 0xFFFF) as i16 as i32,
-                y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
-            };
+            let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
             let _ = ScreenToClient(h, &mut pt);
             if wp.0 & 8 != 0 {
                 handle_click(h, if delta > 0.0 { Hit::PdfZoomIn } else { Hit::PdfZoomOut });
             } else {
                 state(|st| {
                     let (dx, dy) = (pt.x as f32 / st.scale.max(0.5), pt.y as f32 / st.scale.max(0.5));
-                    let in_side = st.tab == Tab::Pdf
-                        && st.pdf_meta.is_some()
-                        && st.pdf_sidebar
-                        && dx >= st.pdf_side_rect.left
-                        && dx <= st.pdf_side_rect.right
-                        && dy >= st.pdf_side_rect.top;
-                    if in_side {
+                    if st.tab == Tab::Pdf && st.pdf_meta.is_some() && st.pdf_sidebar
+                        && dx >= st.pdf_side_rect.left && dx <= st.pdf_side_rect.right && dy >= st.pdf_side_rect.top
+                    {
                         st.pdf_side_scroll = (st.pdf_side_scroll - delta * 68.0).clamp(0.0, st.pdf_side_scroll_most);
+                    } else if st.tab == Tab::Backup
+                        && dx >= st.bk_list_rect.left && dx <= st.bk_list_rect.right
+                        && dy >= st.bk_list_rect.top && dy <= st.bk_list_rect.bottom
+                    {
+                        st.bk_scroll = (st.bk_scroll - delta * 54.0).clamp(0.0, st.bk_scroll_most);
                     } else {
-                        st.scroll = (st.scroll - delta * 84.0).clamp(0.0, st.scroll_most);
+                        st.scroll = (st.scroll - delta * 88.0).clamp(0.0, st.scroll_most);
                     }
                 });
             }
             let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
         }
+        WM_LBUTTONDBLCLK => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            state(|st| {
+                let (dx, dy) = (px / st.scale, py / st.scale);
+                let hit = st.hit_at(dx, dy);
+                match hit {
+                    Hit::PdfSearchBox => {
+                        st.set_focus(Focus::PdfSearch);
+                        text_edit::key("pdf_search", &mut st.pdf_search_text, 0x41, 128);
+                    }
+                    Hit::None if st.tab == Tab::Pdf && st.pdf_meta.is_some() => {
+                        if let Some((pg, wi)) = st.pdf_word_hit_at(dx, dy, false) {
+                            st.pdf_sel = Some(PdfTextSel { page: pg, anchor: wi, focus: wi });
+                        }
+                    }
+                    _ => {}
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
-            let cap_consumed = STATE.with(|c| {
-                c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
-                    chrome::handle_client_caption_click(h, px / st.scale, py / st.scale, st.w)
-                })
-            });
+            let (dx, dy) = state(|st| (px / st.scale, py / st.scale)).unwrap_or((px, py));
+            let cap_consumed = state(|st| chrome::handle_client_caption_click(h, dx, dy, st.w)).unwrap_or(false);
             if cap_consumed {
                 return LRESULT(0);
             }
-            let hit = STATE.with(|c| {
-                c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(Hit::None, |st| st.hit_at(px / st.scale, py / st.scale))
-            });
+
+            // Close context menu on any outside click
+            let hit = state(|st| st.hit_at(dx, dy)).unwrap_or(Hit::None);
+            if !matches!(hit, Hit::PdfCtxItem(_)) {
+                state(|st| st.pdf_ctx = None);
+            }
+
+            // Check PDF draggable scrollbar click/drag first
+            let sb_started = state(|st| {
+                if st.tab == Tab::Pdf && st.pdf_meta.is_some() && st.scroll_most > 0.0
+                    && dx >= st.pdf_sb_track.left - 5.0 && dx <= st.pdf_sb_track.right + 4.0
+                    && dy >= st.pdf_sb_track.top && dy <= st.pdf_sb_track.bottom
+                {
+                    if dy >= st.pdf_sb_thumb.top && dy <= st.pdf_sb_thumb.bottom {
+                        st.pdf_sb_drag_off = dy - st.pdf_sb_thumb.top;
+                    } else {
+                        let th = (st.pdf_sb_thumb.bottom - st.pdf_sb_thumb.top).max(20.0);
+                        st.pdf_sb_drag_off = th * 0.5;
+                        let travel = (st.pdf_sb_track.bottom - st.pdf_sb_track.top - th).max(1.0);
+                        st.scroll = (((dy - st.pdf_sb_drag_off - st.pdf_sb_track.top) / travel).clamp(0.0, 1.0)) * st.scroll_most;
+                    }
+                    st.pdf_dragging_sb = true;
+                    SetCapture(h);
+                    true
+                } else {
+                    false
+                }
+            }).unwrap_or(false);
+            if sb_started {
+                let _ = InvalidateRect(Some(h), None, false);
+                return LRESULT(0);
+            }
+
+            // Check PDF drag text selection when clicking directly on PDF canvas
+            if hit == Hit::None && state(|st| st.tab == Tab::Pdf && st.pdf_meta.is_some()) == Some(true) {
+                state(|st| {
+                    st.set_focus(Focus::None);
+                    st.pdf_more_open = false;
+                    if let Some((pg, wi)) = st.pdf_word_hit_at(dx, dy, false) {
+                        st.pdf_sel = Some(PdfTextSel { page: pg, anchor: wi, focus: wi });
+                        st.pdf_dragging_sel = true;
+                        SetCapture(h);
+                    } else {
+                        st.pdf_sel = None;
+                    }
+                });
+                let _ = InvalidateRect(Some(h), None, false);
+                return LRESULT(0);
+            }
+
             handle_click(h, hit);
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let was = state(|st| {
+                let w = st.pdf_dragging_sel || st.pdf_dragging_sb;
+                st.pdf_dragging_sel = false;
+                st.pdf_dragging_sb = false;
+                w
+            }).unwrap_or(false);
+            if was {
+                let _ = ReleaseCapture();
+                let _ = InvalidateRect(Some(h), None, false);
+                return LRESULT(0);
+            }
+        }
+        WM_RBUTTONDOWN => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            state(|st| {
+                let (dx, dy) = (px / st.scale, py / st.scale);
+                if st.tab == Tab::Pdf && st.pdf_meta.is_some() && dy > chrome::TITLE_H + 40.0 {
+                    st.pdf_more_open = false;
+                    st.pdf_ctx = Some((dx, dy));
+                }
+            });
             let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
         }
         WM_CHAR => {
             let unit = wp.0 as u16;
             let changed = state(|st| match st.focus {
-                Focus::PdfSearch => text_edit::typed("pdf_search", &mut st.pdf_search_text, unit, 128),
+                Focus::PdfSearch => {
+                    let ch = text_edit::typed("pdf_search", &mut st.pdf_search_text, unit, 128);
+                    if ch {
+                        st.caret_on = true;
+                        st.update_live_hits();
+                    }
+                    ch
+                }
                 Focus::QrText => {
                     let ch = text_edit::typed("qr_text", &mut st.qr_text, unit, 400);
-                    if ch {
-                        st.rebuild_qr();
-                    }
+                    if ch { st.caret_on = true; st.rebuild_qr(); }
                     ch
                 }
                 Focus::QrWifiSsid => {
                     let ch = text_edit::typed("qr_ssid", &mut st.qr_ssid, unit, 64);
-                    if ch {
-                        st.rebuild_qr();
-                    }
+                    if ch { st.caret_on = true; st.rebuild_qr(); }
                     ch
                 }
                 Focus::QrWifiPass => {
                     let ch = text_edit::typed_secret("qr_pass", &mut st.qr_pass, unit, 128);
-                    if ch {
-                        st.rebuild_qr();
-                    }
+                    if ch { st.caret_on = true; st.rebuild_qr(); }
                     ch
                 }
                 Focus::None => false,
-            })
-            .unwrap_or(false);
+            }).unwrap_or(false);
             if changed {
                 let _ = InvalidateRect(Some(h), None, false);
             }
@@ -2023,62 +2647,88 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_KEYDOWN => {
             let vk = VIRTUAL_KEY(wp.0 as u16);
+            // SAFETY: reads this thread's keyboard state.
+            let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(i32::from(k.0)) } < 0;
+            let ctrl = held(VK_CONTROL);
+            let shift = held(VK_SHIFT);
             let focus = state(|st| st.focus).unwrap_or(Focus::None);
+
             if focus != Focus::None {
                 if vk == VK_ESCAPE {
-                    state(|st| st.focus = Focus::None);
+                    state(|st| st.set_focus(Focus::None));
                     let _ = InvalidateRect(Some(h), None, false);
                     return LRESULT(0);
                 }
-                if vk == VK_RETURN && focus == Focus::PdfSearch {
-                    state(|st| st.run_pdf_search());
+                if vk == VK_RETURN {
+                    if focus == Focus::PdfSearch {
+                        state(|st| st.run_pdf_search());
+                    } else {
+                        state(|st| st.rebuild_qr());
+                    }
+                    let _ = InvalidateRect(Some(h), None, false);
+                    return LRESULT(0);
+                }
+                if vk == VK_F3 && focus == Focus::PdfSearch {
+                    state(|st| st.step_match(if shift { -1 } else { 1 }));
                     let _ = InvalidateRect(Some(h), None, false);
                     return LRESULT(0);
                 }
                 if vk == VK_TAB && matches!(focus, Focus::QrWifiSsid | Focus::QrWifiPass) {
-                    state(|st| st.focus = if focus == Focus::QrWifiSsid { Focus::QrWifiPass } else { Focus::QrWifiSsid });
+                    state(|st| st.set_focus(if focus == Focus::QrWifiSsid { Focus::QrWifiPass } else { Focus::QrWifiSsid }));
                     let _ = InvalidateRect(Some(h), None, false);
                     return LRESULT(0);
                 }
                 let handled = state(|st| match st.focus {
-                    Focus::PdfSearch => text_edit::key("pdf_search", &mut st.pdf_search_text, vk.0, 128),
+                    Focus::PdfSearch => {
+                        let ch = text_edit::key("pdf_search", &mut st.pdf_search_text, vk.0, 128);
+                        if ch { st.caret_on = true; st.update_live_hits(); }
+                        ch
+                    }
                     Focus::QrText => {
                         let ch = text_edit::key("qr_text", &mut st.qr_text, vk.0, 400);
-                        if ch {
-                            st.rebuild_qr();
-                        }
+                        if ch { st.caret_on = true; st.rebuild_qr(); }
                         ch
                     }
                     Focus::QrWifiSsid => {
                         let ch = text_edit::key("qr_ssid", &mut st.qr_ssid, vk.0, 64);
-                        if ch {
-                            st.rebuild_qr();
-                        }
+                        if ch { st.caret_on = true; st.rebuild_qr(); }
                         ch
                     }
                     Focus::QrWifiPass => {
                         let ch = text_edit::key_secret("qr_pass", &mut st.qr_pass, vk.0, 128);
-                        if ch {
-                            st.rebuild_qr();
-                        }
+                        if ch { st.caret_on = true; st.rebuild_qr(); }
                         ch
                     }
                     Focus::None => false,
-                })
-                .unwrap_or(false);
+                }).unwrap_or(false);
                 if handled {
                     let _ = InvalidateRect(Some(h), None, false);
                     return LRESULT(0);
                 }
             }
 
-            // SAFETY: reads this thread's keyboard state.
-            let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(i32::from(k.0)) } < 0;
-            let ctrl = held(VK_CONTROL);
-            let pdf = state(|st| st.tab == Tab::Pdf).unwrap_or(false);
+            let cur_tab = state(|st| st.tab).unwrap_or(Tab::Pdf);
+            let pdf = cur_tab == Tab::Pdf;
             let hit = match vk {
                 VK_ESCAPE => {
-                    state(|st| st.pdf_more_open = false);
+                    state(|st| {
+                        st.pdf_more_open = false;
+                        st.pdf_ctx = None;
+                        st.pdf_sel = None;
+                    });
+                    Hit::None
+                }
+                VIRTUAL_KEY(0x43) if ctrl && pdf => {
+                    state(|st| st.copy_selected_pdf_text());
+                    Hit::None
+                }
+                VIRTUAL_KEY(0x41) if ctrl && pdf => {
+                    state(|st| st.select_all_on_pdf_page());
+                    Hit::None
+                }
+                VIRTUAL_KEY(0x43) if ctrl && cur_tab == Tab::Scanner => Hit::ScanCopyOcr,
+                VK_F3 if pdf => {
+                    state(|st| st.step_match(if shift { -1 } else { 1 }));
                     Hit::None
                 }
                 VK_LEFT | VK_PRIOR if pdf => {
@@ -2089,8 +2739,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     state(|st| st.jump_to_page(st.pdf_page + 1));
                     Hit::None
                 }
-                VK_LEFT if state(|st| st.tab == Tab::Scanner) == Some(true) => Hit::ScanPrev,
-                VK_RIGHT if state(|st| st.tab == Tab::Scanner) == Some(true) => Hit::ScanNext,
+                VK_LEFT if cur_tab == Tab::Scanner => Hit::ScanPrev,
+                VK_RIGHT if cur_tab == Tab::Scanner => Hit::ScanNext,
                 VK_UP | VK_DOWN => {
                     let by = if vk == VK_UP { -72.0 } else { 72.0 };
                     state(|st| st.scroll = (st.scroll + by).clamp(0.0, st.scroll_most));
@@ -2118,6 +2768,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let _ = InvalidateRect(Some(h), None, false);
         }
         WM_CLOSE => {
+            state(|st| st.set_focus(Focus::None));
             save_window(h, "ToolsWindow", None);
             let _ = DestroyWindow(h);
             return LRESULT(0);
@@ -2172,13 +2823,11 @@ fn written((pages, pictures): pdf::Written) -> String {
 }
 
 fn handle_click(h: HWND, hit: Hit) {
-    // Dismiss PDF More menu on any click outside it
     if !matches!(hit, Hit::PdfMoreToggle | Hit::PdfSplit | Hit::PdfMerge) {
         state(|st| st.pdf_more_open = false);
     }
-    // Clear text focus when clicking outside text boxes
-    if !matches!(hit, Hit::PdfSearchBox | Hit::PdfSearchRun | Hit::QrFocus(_)) {
-        state(|st| st.focus = Focus::None);
+    if !matches!(hit, Hit::PdfSearchBox | Hit::PdfSearchRun | Hit::PdfSearchClear | Hit::PdfMatchPrev | Hit::PdfMatchNext | Hit::QrFocus(_)) {
+        state(|st| st.set_focus(Focus::None));
     }
 
     match hit {
@@ -2189,6 +2838,8 @@ fn handle_click(h: HWND, hit: Hit) {
                 st.scroll = 0.0;
                 st.scroll_most = 0.0;
                 st.status.clear();
+                st.status_until = None;
+                st.pdf_ctx = None;
                 match t {
                     Tab::Scanner => st.load_scanners(false),
                     Tab::Backup => st.load_backup(false),
@@ -2197,9 +2848,7 @@ fn handle_click(h: HWND, hit: Hit) {
                 }
             });
         }
-        Hit::PdfSidebarToggle => {
-            state(|st| st.pdf_sidebar = !st.pdf_sidebar);
-        }
+        Hit::PdfSidebarToggle => { state(|st| st.pdf_sidebar = !st.pdf_sidebar); }
         Hit::PdfSideTab(t) => {
             state(|st| {
                 st.pdf_side_tab = t;
@@ -2211,6 +2860,8 @@ fn handle_click(h: HWND, hit: Hit) {
                 state(|st| st.open_pdf(p, None));
             }
         }
+        Hit::PdfPrevPage => { state(|st| st.jump_to_page(st.pdf_page.saturating_sub(1))); }
+        Hit::PdfNextPage => { state(|st| st.jump_to_page(st.pdf_page + 1)); }
         Hit::PdfZoomOut => {
             state(|st| {
                 let p = st.effective_zoom_pct().saturating_sub(25).clamp(50, 300);
@@ -2232,15 +2883,22 @@ fn handle_click(h: HWND, hit: Hit) {
                 };
             });
         }
-        Hit::PdfRotate => {
-            state(|st| st.pdf_rot = (st.pdf_rot + 1) % 4);
+        Hit::PdfRotate => { state(|st| st.pdf_rot = (st.pdf_rot + 1) % 4); }
+        Hit::PdfSearchBox => { state(|st| st.set_focus(Focus::PdfSearch)); }
+        Hit::PdfSearchRun => { state(|st| st.run_pdf_search()); }
+        Hit::PdfSearchClear => {
+            state(|st| {
+                st.new_search_stop();
+                st.pdf_search_text.clear();
+                st.pdf_search_last.clear();
+                st.pdf_hits.clear();
+                st.pdf_active_hit = None;
+                st.pdf_side_tab = SidebarTab::Pages;
+                st.status.clear();
+            });
         }
-        Hit::PdfSearchBox => {
-            state(|st| st.focus = Focus::PdfSearch);
-        }
-        Hit::PdfSearchRun => {
-            state(|st| st.run_pdf_search());
-        }
+        Hit::PdfMatchPrev => { state(|st| st.step_match(-1)); }
+        Hit::PdfMatchNext => { state(|st| st.step_match(1)); }
         Hit::PdfPrint => {
             let Some(m) = state(|st| st.pdf_meta.clone()).flatten() else { return };
             if let Some(job) = img::ask_printer(h, m.page_count) {
@@ -2253,14 +2911,12 @@ fn handle_click(h: HWND, hit: Hit) {
                 });
             }
         }
-        Hit::PdfMoreToggle => {
-            state(|st| st.pdf_more_open = !st.pdf_more_open);
-        }
+        Hit::PdfMoreToggle => { state(|st| st.pdf_more_open = !st.pdf_more_open); }
         Hit::PdfMerge => {
             state(|st| st.pdf_more_open = false);
             let mut inputs = img::open_multi_files_dialog(h, "PDF files (*.pdf)", "*.pdf");
             if inputs.len() == 1 {
-                state(|st| st.status = "Choose two or more PDF files: hold Ctrl and click them".into());
+                state(|st| st.flash_status("Choose two or more PDF files: hold Ctrl and click them"));
             }
             if inputs.len() < 2 {
                 return;
@@ -2279,7 +2935,7 @@ fn handle_click(h: HWND, hit: Hit) {
             let page = state(|st| st.pdf_page).unwrap_or(0) + 1;
             let Some(spec) = prompt_text(h, &crate::lang::tr("Extract Pages"), &crate::lang::tr("Pages for the new file (e.g. 1-3, 5):"), &page.to_string()) else { return };
             if let Err(e) = pdf::parse_page_range(&spec, m.page_count) {
-                state(|st| st.status = e);
+                state(|st| st.flash_status(e));
                 return;
             }
             let stem = m.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -2290,18 +2946,30 @@ fn handle_click(h: HWND, hit: Hit) {
                 });
             }
         }
-        Hit::PdfThumb(pg) | Hit::PdfSearchJump(pg) => {
-            state(|st| st.jump_to_page(pg));
-        }
-        Hit::ScanRefresh => {
-            state(|st| st.load_scanners(true));
-        }
-        Hit::ScanDevice(i) => {
-            state(|st| {
-                if i < st.scanners.len() {
-                    st.scanner_idx = i;
+        Hit::PdfThumb(pg) => { state(|st| st.jump_to_page(pg)); }
+        Hit::PdfSearchJump(idx) => { state(|st| st.jump_to_hit(idx)); }
+        Hit::PdfCtxItem(act) => {
+            state(|st| st.pdf_ctx = None);
+            match act {
+                CtxAction::CopySelection => { state(|st| { st.copy_selected_pdf_text(); }); }
+                CtxAction::SelectAllPage => { state(|st| st.select_all_on_pdf_page()); }
+                CtxAction::CopyPageImage => {
+                    let im = state(|st| st.rotated_page(st.pdf_page)).flatten();
+                    if let Some(im) = im {
+                        let ok = img::copy_bgra_to_clipboard(h, &im);
+                        state(|st| st.flash_status(if ok { "Page copied as image" } else { "The picture could not be copied" }));
+                    }
                 }
-            });
+                CtxAction::Rotate => handle_click(h, Hit::PdfRotate),
+                CtxAction::FitWidth => { state(|st| st.pdf_zoom = ZoomMode::FitWidth); }
+                CtxAction::FitPage => { state(|st| st.pdf_zoom = ZoomMode::FitPage); }
+                CtxAction::Extract => handle_click(h, Hit::PdfSplit),
+                CtxAction::Print => handle_click(h, Hit::PdfPrint),
+            }
+        }
+        Hit::ScanRefresh => { state(|st| st.load_scanners(true)); }
+        Hit::ScanDevice(i) => {
+            state(|st| { if i < st.scanners.len() { st.scanner_idx = i; } });
         }
         Hit::ScanAcquire => {
             let dev_id = state(|s| s.scanners.get(s.scanner_idx).map(|d| d.device_id.clone())).flatten();
@@ -2314,9 +2982,7 @@ fn handle_click(h: HWND, hit: Hit) {
                     });
                 }
                 Ok(_) => {}
-                Err(e) => {
-                    state(|st| st.status = e);
-                }
+                Err(e) => { state(|st| st.status = e); }
             }
         }
         Hit::ScanImport => {
@@ -2332,31 +2998,19 @@ fn handle_click(h: HWND, hit: Hit) {
                 });
             }
         }
-        Hit::ScanPrev => {
-            state(|st| st.scan_idx = st.scan_idx.saturating_sub(1));
-        }
-        Hit::ScanNext => {
-            state(|st| {
-                if st.scan_idx + 1 < st.scan_pages.len() {
-                    st.scan_idx += 1;
-                }
-            });
-        }
+        Hit::ScanPrev => { state(|st| st.scan_idx = st.scan_idx.saturating_sub(1)); }
+        Hit::ScanNext => { state(|st| { if st.scan_idx + 1 < st.scan_pages.len() { st.scan_idx += 1; } }); }
         Hit::ScanDeletePage => {
             state(|st| {
                 if st.scan_idx < st.scan_pages.len() {
                     st.scan_pages.remove(st.scan_idx);
-                    if st.scan_idx >= st.scan_pages.len() && st.scan_idx > 0 {
-                        st.scan_idx -= 1;
-                    }
+                    if st.scan_idx >= st.scan_pages.len() && st.scan_idx > 0 { st.scan_idx -= 1; }
                 }
             });
         }
         Hit::ScanSavePdf => {
             let pages = state(|st| st.scan_pages.clone()).unwrap_or_default();
-            if pages.is_empty() {
-                return;
-            }
+            if pages.is_empty() { return; }
             if let Some(out) = img::save_file_dialog(h, &format!("{}.pdf", crate::lang::tr("Scan")), "PDF files (*.pdf)", "*.pdf") {
                 state(|st| st.spawn_job(move || Msg::PdfOpDone(pdf::write_sheets_as_pdf(&pages, &out).map(|()| "Saved".into()))));
             }
@@ -2380,7 +3034,7 @@ fn handle_click(h: HWND, hit: Hit) {
             let txt = state(|s| s.scan_ocr_text.clone()).unwrap_or_default();
             if !txt.is_empty() {
                 aether_core::clipboard::set_text(h, &txt);
-                state(|st| st.status = "Copied".into());
+                state(|st| st.flash_status("Copied"));
             }
         }
         Hit::ScanSaveOcr => {
@@ -2388,13 +3042,11 @@ fn handle_click(h: HWND, hit: Hit) {
             if !txt.is_empty() {
                 if let Some(out) = img::save_file_dialog(h, &format!("{}.txt", crate::lang::tr("Scan")), "Text (*.txt)", "*.txt") {
                     let ok = std::fs::write(&out, txt).is_ok();
-                    state(|st| st.status = if ok { "Saved".into() } else { "The file could not be saved there".into() });
+                    state(|st| st.flash_status(if ok { "Saved" } else { "The file could not be saved there" }));
                 }
             }
         }
-        Hit::BkRefresh => {
-            state(|st| st.load_backup(true));
-        }
+        Hit::BkRefresh => { state(|st| st.load_backup(true)); }
         Hit::BkDrive(i) => {
             state(|st| {
                 st.bk_drive_idx = Some(i);
@@ -2407,9 +3059,13 @@ fn handle_click(h: HWND, hit: Hit) {
             }
         }
         Hit::BkFolderToggle(i) => {
+            state(|st| { if let Some(f) = st.bk_folders.get_mut(i) { f.checked = !f.checked; } });
+        }
+        Hit::BkFolderRemove(i) => {
             state(|st| {
-                if let Some(f) = st.bk_folders.get_mut(i) {
-                    f.checked = !f.checked;
+                if i < st.bk_folders.len() {
+                    let removed = st.bk_folders.remove(i);
+                    st.bk_custom_folders.remove(&removed.path);
                 }
             });
         }
@@ -2421,11 +3077,11 @@ fn handle_click(h: HWND, hit: Hit) {
         Hit::BkStart => {
             state(|st| {
                 let Some(dest) = st.active_backup_dest() else {
-                    st.status = "Choose a target drive or folder first".into();
+                    st.flash_status("Choose a target drive or folder first");
                     return;
                 };
                 if !st.bk_folders.iter().any(|f| f.checked) {
-                    st.status = "Select at least one folder".into();
+                    st.flash_status("Select at least one folder");
                     return;
                 }
                 st.bk_running = true;
@@ -2439,19 +3095,11 @@ fn handle_click(h: HWND, hit: Hit) {
                 let raw = st.hwnd.0 as usize;
                 std::thread::spawn(move || {
                     backup::run_backup(folders, dest, cancel, ptx, || {
-                        while let Ok(p) = prx.try_recv() {
-                            let _ = tx.send(Msg::BackupTick(p));
-                        }
-                        unsafe {
-                            let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_WORKER, WPARAM(0), LPARAM(0));
-                        }
+                        while let Ok(p) = prx.try_recv() { let _ = tx.send(Msg::BackupTick(p)); }
+                        unsafe { let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_WORKER, WPARAM(0), LPARAM(0)); }
                     });
-                    while let Ok(p) = prx.try_recv() {
-                        let _ = tx.send(Msg::BackupTick(p));
-                    }
-                    unsafe {
-                        let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_WORKER, WPARAM(0), LPARAM(0));
-                    }
+                    while let Ok(p) = prx.try_recv() { let _ = tx.send(Msg::BackupTick(p)); }
+                    unsafe { let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_WORKER, WPARAM(0), LPARAM(0)); }
                 });
             });
         }
@@ -2470,37 +3118,25 @@ fn handle_click(h: HWND, hit: Hit) {
         Hit::QrModeBtn(m) => {
             state(|st| {
                 st.qr_mode = m;
-                st.focus = match m {
-                    QrMode::Wifi => Focus::QrWifiSsid,
-                    QrMode::Text => Focus::QrText,
-                };
+                st.set_focus(match m { QrMode::Wifi => Focus::QrWifiSsid, QrMode::Text => Focus::QrText });
                 st.rebuild_qr();
             });
         }
-        Hit::QrSecBtn(s) => {
-            state(|st| {
-                st.qr_sec = s;
-                st.rebuild_qr();
-            });
-        }
-        Hit::QrFocus(f) => {
-            state(|st| st.focus = f);
-        }
-        Hit::QrTogglePass => {
-            state(|st| st.qr_show_pass = !st.qr_show_pass);
-        }
+        Hit::QrSecBtn(s) => { state(|st| { st.qr_sec = s; st.rebuild_qr(); }); }
+        Hit::QrFocus(f) => { state(|st| st.set_focus(f)); }
+        Hit::QrTogglePass => { state(|st| st.qr_show_pass = !st.qr_show_pass); }
         Hit::QrCopyPayload => {
             let p = state(|s| s.qr_payload.clone()).unwrap_or_default();
             if !p.is_empty() {
                 aether_core::clipboard::set_text(h, &p);
-                state(|st| st.status = "Payload copied".into());
+                state(|st| st.flash_status("Payload copied"));
             }
         }
         Hit::QrCopyImage => {
             let im = state(|s| s.qr_preview.clone()).flatten();
             if let Some(im) = im {
                 let ok = img::copy_bgra_to_clipboard(h, &im);
-                state(|st| st.status = if ok { "Image copied".into() } else { "The picture could not be copied".into() });
+                state(|st| st.flash_status(if ok { "Image copied" } else { "The picture could not be copied" }));
             }
         }
         Hit::QrSavePng => {
@@ -2508,7 +3144,7 @@ fn handle_click(h: HWND, hit: Hit) {
             if let Some(im) = im {
                 if let Some(out) = img::save_file_dialog(h, "QR.png", "PNG picture (*.png)", "*.png") {
                     let r = img::encode_png_file(&out, &im);
-                    state(|st| st.status = r.map_or_else(|e| e, |()| "Saved PNG".into()));
+                    state(|st| st.flash_status(r.map_or_else(|e| e, |()| "Saved PNG".into())));
                 }
             }
         }
@@ -2530,16 +3166,12 @@ fn handle_click(h: HWND, hit: Hit) {
                         st.spawn_job(move || Msg::QrDecoded(qr::decode_qr(&im)));
                     });
                 }
-                None => {
-                    state(|st| st.status = "No image on clipboard".into());
-                }
+                None => { state(|st| st.flash_status("No image on clipboard")); }
             }
         }
         Hit::QrScanScreen => {
-            unsafe {
-                let _ = ShowWindow(h, SW_MINIMIZE);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(220));
+            unsafe { let _ = ShowWindow(h, SW_MINIMIZE); }
+            std::thread::sleep(Duration::from_millis(220));
             let shot = img::capture_screen_bgra();
             unsafe {
                 let _ = ShowWindow(h, SW_RESTORE);
@@ -2553,16 +3185,14 @@ fn handle_click(h: HWND, hit: Hit) {
                         st.spawn_job(move || Msg::QrDecoded(qr::decode_qr(&im)));
                     });
                 }
-                None => {
-                    state(|st| st.status = "The screen could not be read".into());
-                }
+                None => { state(|st| st.flash_status("The screen could not be read")); }
             }
         }
         Hit::QrCopyDecoded => {
             let txt = state(|s| s.qr_decoded.clone()).unwrap_or_default();
             if !txt.is_empty() {
                 aether_core::clipboard::set_text(h, &txt);
-                state(|st| st.status = "Copied".into());
+                state(|st| st.flash_status("Copied"));
             }
         }
         Hit::QrOpenLink => {
@@ -2608,7 +3238,7 @@ pub fn run() -> i32 {
 
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-        style: CS_HREDRAW | CS_VREDRAW,
+        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
         lpfnWndProc: Some(wnd_proc),
         hInstance: inst.into(),
         hIcon: big,
@@ -2630,8 +3260,8 @@ pub fn run() -> i32 {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            (1020.0 * scale).round() as i32,
-            (690.0 * scale).round() as i32,
+            (1040.0 * scale).round() as i32,
+            (700.0 * scale).round() as i32,
             None,
             None,
             Some(inst.into()),
@@ -2647,12 +3277,11 @@ pub fn run() -> i32 {
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
         chrome::apply_borderless_frame(hwnd);
+        DragAcceptFiles(hwnd, true);
     }
 
     let mut cr = RECT::default();
-    unsafe {
-        let _ = GetClientRect(hwnd, &mut cr);
-    }
+    unsafe { let _ = GetClientRect(hwnd, &mut cr); }
     let wdpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
 
     let mut st = Box::new(AppState {
@@ -2664,9 +3293,11 @@ pub fn run() -> i32 {
         h: (cr.bottom as f32 / wdpi).max(1.0),
         tab: start_tab,
         status: String::new(),
+        status_until: None,
         scroll: 0.0,
         scroll_most: 0.0,
         hover: Hit::None,
+        hover_pos: (0.0, 0.0),
         cap_hot: None,
         hits: Vec::new(),
         tabs_rect: Rect::default(),
@@ -2674,6 +3305,8 @@ pub fn run() -> i32 {
         msg_settings: settings_msg(),
         rx_list: Vec::new(),
         focus: Focus::None,
+        caret_on: true,
+        caret_timer: false,
         pdf_gen: 0,
         pdf_meta: None,
         pdf_page: 0,
@@ -2685,19 +3318,32 @@ pub fn run() -> i32 {
         pdf_side_scroll_most: 0.0,
         pdf_side_rect: Rect::default(),
         pdf_more_open: false,
+        pdf_ctx: None,
         pdf_pages: HashMap::new(),
         pdf_rot_pages: HashMap::new(),
         pdf_thumbs: HashMap::new(),
         pdf_rot_thumbs: HashMap::new(),
+        pdf_words: HashMap::new(),
+        pdf_ocr_pending: HashSet::new(),
+        pdf_ocr_failed: None,
         pdf_pending: HashSet::new(),
+        pdf_failed: HashSet::new(),
         pdf_thumb_pending: HashSet::new(),
         pdf_stop: Arc::new(AtomicBool::new(false)),
         pdf_search_stop: Arc::new(AtomicBool::new(false)),
         pdf_search_text: String::new(),
+        pdf_search_last: String::new(),
         pdf_hits: Vec::new(),
+        pdf_active_hit: None,
         pdf_searching: false,
         pdf_busy: false,
         pdf_locked: None,
+        pdf_sel: None,
+        pdf_dragging_sel: false,
+        pdf_sb_track: Rect::default(),
+        pdf_sb_thumb: Rect::default(),
+        pdf_dragging_sb: false,
+        pdf_sb_drag_off: 0.0,
         scanners: Vec::new(),
         scanner_idx: 0,
         scanners_loaded: false,
@@ -2711,6 +3357,10 @@ pub fn run() -> i32 {
         bk_drive_idx: None,
         bk_custom_dest: None,
         bk_folders: Vec::new(),
+        bk_custom_folders: HashSet::new(),
+        bk_scroll: 0.0,
+        bk_scroll_most: 0.0,
+        bk_list_rect: Rect::default(),
         bk_running: false,
         bk_cancel: Arc::new(AtomicBool::new(false)),
         bk_progress: None,
