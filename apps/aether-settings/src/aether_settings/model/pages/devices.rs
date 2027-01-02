@@ -21,6 +21,11 @@ pub(crate) fn page_devices_usb() -> Page {
 }
 
 pub(crate) fn page_input() -> Page {
+    input_page(crate::aether_settings::model::touchpad::there())
+}
+
+/// The page on a PC with or without a touchpad.
+pub(super) fn input_page(touchpad: bool) -> Page {
     Page {
         id: "input",
         icon: '\u{E962}',
@@ -28,7 +33,7 @@ pub(crate) fn page_input() -> Page {
         section: 3,
         title: "Mouse & keyboard",
         subtitle: "Pointer, wheel, keys, and clipboard",
-        items: with_touchpad(vec![
+        items: with_touchpad(touchpad, vec![
             win("mousespeed", "Pointer speed", "", Kind::Slider { def: 10, min: 1, max: 20, unit: "" }).i('\u{E962}').g("Mouse"),
             win_t("precision", "Pointer precision", "Fast movements go farther than slow ones", true).i('\u{E962}').g("Mouse"),
             win_t("swapbuttons", "Swap the mouse buttons", "For the left hand", false).i('\u{E962}').g("Mouse"),
@@ -61,9 +66,9 @@ pub(crate) fn page_input() -> Page {
 }
 
 /// The rows of the touchpad go before the last group, on a PC that has one.
-fn with_touchpad(mut items: Vec<Item>) -> Vec<Item> {
+fn with_touchpad(there: bool, mut items: Vec<Item>) -> Vec<Item> {
     const TOUCH: &[(&str, &str)] = &[("0", "Most sensitive"), ("1", "High"), ("2", "Medium"), ("3", "Low"), ("4", "Least sensitive")];
-    if !crate::aether_settings::model::touchpad::there() {
+    if !there {
         return items;
     }
     let rows = [

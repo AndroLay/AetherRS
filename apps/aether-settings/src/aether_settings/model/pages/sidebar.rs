@@ -192,9 +192,11 @@ fn all_pages() -> Vec<Page> {
 #[cfg(test)]
 mod tests {
     use super::pages;
+    use crate::aether_settings::model::pages::devices::input_page;
     use crate::aether_settings::model::windows;
 
-    /// Every row of the pages exists in the table of `windows`, and the other way round.
+    /// Every row of the pages exists in the table of `windows`, and the other way round. Also on a PC without a
+    /// touchpad, where the page leaves those rows out.
     #[test]
     fn pages_and_table_agree() {
         let pages = pages();
