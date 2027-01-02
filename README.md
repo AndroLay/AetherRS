@@ -134,7 +134,7 @@ A compact, unobtrusive hub at the top edge of your display for **Media & Lyrics*
 <td width="60%">
   <picture>
     <source srcset="docs/media/notch.webp" type="image/webp">
-    <img src="docs/media/notch.jpg" alt="Expanded AetherRS Notch showing Calendar, Notes, and live controls" width="100%" />
+    <img src="docs/media/notch.jpg" alt="Expanded AetherRS Notch Home: clock, media player, focus timer and system stats" width="100%" />
   </picture>
 </td>
 </tr>
@@ -281,6 +281,22 @@ Clean, fast process & performance monitor with live CPU, RAM, Disk, Network, and
   <picture>
     <source srcset="docs/media/taskmgr.webp" type="image/webp">
     <img src="docs/media/taskmgr.jpg" alt="AetherRS Task Manager: processes, performance charts, startup apps and search" width="100%" />
+  </picture>
+</td>
+</tr>
+
+<tr>
+<td width="40%" valign="middle">
+
+### Daily Tools (`aethertools.exe`)
+
+Small jobs without a website: open, search, print, merge and split PDF files, scan paper, copy text out of a scan, back up folders, and make or read QR codes. Everything happens on this PC.
+
+</td>
+<td width="60%">
+  <picture>
+    <source srcset="docs/media/tools.webp" type="image/webp">
+    <img src="docs/media/tools.jpg" alt="Daily Tools: a PDF with pages at the side, a search that marks every hit, and a QR code made while typing" width="100%" />
   </picture>
 </td>
 </tr>
