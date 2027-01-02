@@ -412,6 +412,7 @@ impl DrawCtx {
     }
 
     /// Fill or stroke a closed cubic Bezier contour `(c1, c2, end)` using Direct2D path geometry.
+    #[allow(clippy::type_complexity)]
     pub fn draw_cubic_closed(
         &self,
         start: (f32, f32),
