@@ -78,9 +78,16 @@ enum Tab {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AppSort {
+    ActualDesc,
+    NameAsc,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     None,
     Drive(usize),
+    DriveAll,
     Tab(Tab),
     Row(usize),
     DevRow(usize),
@@ -90,6 +97,8 @@ enum Hit {
     DevSelectNone,
     AppOpen(usize),
     AppUninstall(usize),
+    AppSortToggle,
+    AppFilterClear,
     OpenBucket(usize),
     /// A box of the disk map; one folder up; show the folder in File Explorer.
     MapBox(usize),
@@ -155,11 +164,15 @@ struct AppState {
     clean_out: Arc<Mutex<Option<CleanReport>>>,
     dev_targets: Vec<devclean::DevTarget>,
     dev_root: Option<PathBuf>,
+    /// True = show developer projects across all drives; false = filter to active drive.
+    dev_all_drives: bool,
     dev_loaded: bool,
     dev_scanning: bool,
     dev_gen: u64,
     dev_out: Arc<Mutex<Option<(u64, Vec<devclean::DevTarget>)>>>,
     apps: Vec<apps_size::InstalledAppSize>,
+    app_filter: String,
+    app_sort: AppSort,
     apps_loaded: bool,
     apps_scanning: bool,
     apps_gen: u64,
@@ -204,11 +217,55 @@ impl AppState {
         (bytes, files, count)
     }
 
+    fn dev_visible_indices(&self) -> Vec<usize> {
+        if self.dev_all_drives || self.dev_root.is_some() {
+            return (0..self.dev_targets.len()).collect();
+        }
+        let Some(dr) = self.drives.get(self.drive_idx) else {
+            return (0..self.dev_targets.len()).collect();
+        };
+        let pfx = dr.root.to_ascii_lowercase();
+        self.dev_targets
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.path.to_string_lossy().to_ascii_lowercase().starts_with(&pfx))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn apps_visible_indices(&self) -> Vec<usize> {
+        let q = self.app_filter.trim().to_ascii_lowercase();
+        let mut out: Vec<usize> = self
+            .apps
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| {
+                q.is_empty()
+                    || a.name.to_ascii_lowercase().contains(&q)
+                    || a.publisher.to_ascii_lowercase().contains(&q)
+                    || a.install_type.to_ascii_lowercase().contains(&q)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        match self.app_sort {
+            AppSort::ActualDesc => out.sort_by(|&a, &b| {
+                let ka = self.apps[a].actual_bytes.or(self.apps[a].reported_bytes).unwrap_or(0);
+                let kb = self.apps[b].actual_bytes.or(self.apps[b].reported_bytes).unwrap_or(0);
+                kb.cmp(&ka).then_with(|| self.apps[a].name.to_ascii_lowercase().cmp(&self.apps[b].name.to_ascii_lowercase()))
+            }),
+            AppSort::NameAsc => out.sort_by(|&a, &b| {
+                self.apps[a].name.to_ascii_lowercase().cmp(&self.apps[b].name.to_ascii_lowercase())
+            }),
+        }
+        out
+    }
+
     fn selected_dev_totals(&self) -> (u64, u64, usize) {
         let mut bytes = 0u64;
         let mut files = 0u64;
         let mut count = 0usize;
-        for t in &self.dev_targets {
+        for i in self.dev_visible_indices() {
+            let t = &self.dev_targets[i];
             if t.checked {
                 bytes = bytes.saturating_add(t.bytes);
                 files = files.saturating_add(t.files);
@@ -222,9 +279,9 @@ impl AppState {
         let list_h = (self.h - 280.0).max(120.0);
         let content_h = match self.tab {
             Tab::Cleanup => self.cats.len() as f32 * 60.0 + 48.0,
-            Tab::Developer => self.dev_targets.len() as f32 * 62.0 + 54.0,
-            Tab::Apps => self.apps.len() as f32 * 58.0 + 50.0,
-            Tab::Storage => self.buckets.len() as f32 * 56.0 + 80.0,
+            Tab::Developer => self.dev_visible_indices().len() as f32 * 62.0 + 54.0,
+            Tab::Apps => self.apps_visible_indices().len() as f32 * 58.0 + 54.0,
+            Tab::Storage => self.buckets.len() as f32 * 56.0 + 64.0,
             Tab::Map => 0.0,
         };
         (content_h - list_h).max(0.0)
@@ -414,10 +471,35 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             act::click(h, px, py);
             return LRESULT(0);
         }
+        WM_LBUTTONDBLCLK => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            act::dblclick(h, px, py);
+            return LRESULT(0);
+        }
+        WM_RBUTTONUP => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            act::right_click(h, px, py);
+            return LRESULT(0);
+        }
         WM_CHAR => {
             with(|st| {
-                if char::from_u32(wp.0 as u32).is_some_and(|k| st.disk_type(k)) {
-                    let _ = InvalidateRect(Some(h), None, false);
+                if let Some(k) = char::from_u32(wp.0 as u32) {
+                    let changed = if st.tab == Tab::Apps && !st.confirm_open {
+                        match k {
+                            '\u{8}' => st.app_filter.pop().is_some(),
+                            c if c.is_control() || st.app_filter.chars().count() >= 50 || (c == ' ' && st.app_filter.is_empty()) => false,
+                            c => {
+                                st.app_filter.push(c);
+                                true
+                            }
+                        }
+                    } else {
+                        st.disk_type(k)
+                    };
+                    if changed {
+                        st.scroll = 0.0;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
                 }
             });
             return LRESULT(0);
@@ -428,6 +510,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 with(|st| {
                     if st.confirm_open {
                         st.confirm_open = false;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    } else if st.tab == Tab::Apps && !st.app_filter.is_empty() {
+                        st.app_filter.clear();
+                        st.scroll = 0.0;
                         let _ = InvalidateRect(Some(h), None, false);
                     }
                 });
@@ -508,7 +594,7 @@ pub fn run() -> i32 {
 
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-        style: CS_HREDRAW | CS_VREDRAW,
+        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
         lpfnWndProc: Some(wnd_proc),
         hInstance: inst.into(),
         hIcon: big,
@@ -591,11 +677,14 @@ pub fn run() -> i32 {
         clean_out: Arc::new(Mutex::new(None)),
         dev_targets: Vec::new(),
         dev_root: None,
+        dev_all_drives: true,
         dev_loaded: false,
         dev_scanning: false,
         dev_gen: 0,
         dev_out: Arc::new(Mutex::new(None)),
         apps: Vec::new(),
+        app_filter: String::new(),
+        app_sort: AppSort::ActualDesc,
         apps_loaded: false,
         apps_scanning: false,
         apps_gen: 0,

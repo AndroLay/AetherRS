@@ -176,13 +176,15 @@ impl AppState {
         let payload = self.cats_out.lock().ok().and_then(|mut g| g.take());
         if let Some(p) = payload {
             if p.gen == self.scan_gen {
-                // What was chosen stays chosen; at first it is what the window was opened with.
+                // What was chosen stays chosen; on initial scan keep Recycle Bin unchecked for safety.
                 let before = std::mem::replace(&mut self.cats, p.cats);
                 for c in &mut self.cats {
                     if let Some(b) = before.iter().find(|b| b.id == c.id) {
                         c.checked = b.checked;
                     } else if let Some(all) = &self.select {
                         c.checked = all.iter().any(|s| s == c.id);
+                    } else if c.id.to_ascii_lowercase().contains("recycle") || c.name.to_ascii_lowercase().contains("recycle") {
+                        c.checked = false;
                     }
                 }
                 self.scanning = false;
@@ -264,8 +266,8 @@ impl AppState {
         let rep = self.clean_out.lock().ok().and_then(|mut g| g.take());
         if let Some(r) = rep {
             let prefix = if r.dry_run { "Dry run complete: would free" } else { "Freed" };
-            let skip = if r.skipped_files > 0 { format!(" ({} in-use skipped)", r.skipped_files) } else { String::new() };
-            self.status = format!("{prefix} {} ({} items){skip}", scan::fmt_bytes(r.freed_bytes), r.deleted_files);
+            let skip = if r.skipped_files > 0 { format!(" ({} in-use skipped)", view::fmt_count(r.skipped_files)) } else { String::new() };
+            self.status = format!("{prefix} {} ({} items){skip}", scan::fmt_bytes(r.freed_bytes), view::fmt_count(r.deleted_files));
         }
         self.drives = scan::list_drives();
         if self.drive_idx >= self.drives.len() {
@@ -285,8 +287,8 @@ impl AppState {
         let rep = self.clean_out.lock().ok().and_then(|mut g| g.take());
         if let Some(r) = rep {
             let prefix = if r.dry_run { "Dry run complete: would free" } else { "Freed" };
-            let skip = if r.skipped_files > 0 { format!(" ({} in-use skipped)", r.skipped_files) } else { String::new() };
-            self.status = format!("{prefix} {} ({} items){skip}", scan::fmt_bytes(r.freed_bytes), r.deleted_files);
+            let skip = if r.skipped_files > 0 { format!(" ({} in-use skipped)", view::fmt_count(r.skipped_files)) } else { String::new() };
+            self.status = format!("{prefix} {} ({} items){skip}", scan::fmt_bytes(r.freed_bytes), view::fmt_count(r.deleted_files));
             if let Some((_, now)) = r.free {
                 self.status += &format!(" \u{b7} {} free now", scan::fmt_bytes(now));
             }

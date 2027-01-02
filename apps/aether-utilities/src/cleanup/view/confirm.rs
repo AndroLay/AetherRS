@@ -43,7 +43,7 @@ impl AppState {
             text,
         );
         c.text(
-            &format!("Total to free: {} ({} items). This cannot be undone.", scan::fmt_bytes(sel_bytes), sel_files),
+            &format!("Total to free: {} ({} items). This cannot be undone.", scan::fmt_bytes(sel_bytes), view::fmt_count(sel_files)),
             f_sub,
             Rect { left: mx + 20.0, top: my + 48.0, right: mx + mw - 20.0, bottom: my + 68.0 },
             sub,
@@ -76,8 +76,9 @@ impl AppState {
         self.hits.push((cancel_r, Hit::ConfirmCancel));
 
         let del_bg = if self.dry_run { self.accent } else { rgba(196, 43, 28, 1.0) };
+        let del_fg = if self.dry_run { view::on_accent(self.accent) } else { rgba(255, 255, 255, 1.0) };
         c.fill(del_r, 6.0, del_bg);
-        c.text(if self.dry_run { "Run dry-run" } else { "Delete files" }, f_btn, del_r, rgba(255, 255, 255, 1.0));
+        c.text(if self.dry_run { "Run dry-run" } else { "Delete files" }, f_btn, del_r, del_fg);
         self.hits.push((del_r, Hit::ConfirmDelete));
     }
 }

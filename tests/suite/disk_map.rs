@@ -77,7 +77,7 @@ fn the_largest_files_and_kinds_are_known() {
     open.insert(vec![0]);
     assert_eq!(lines(&f.root, &open, "").len(), 5);
     assert_eq!(lines(&f.root, &open, "two").len(), 1);
-    assert_eq!(count(1_234_567), "1 234 567");
+    assert_eq!(count(1_234_567), "1,234,567");
     std::fs::remove_dir_all(&d).unwrap();
 }
 

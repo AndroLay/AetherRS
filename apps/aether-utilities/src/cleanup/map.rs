@@ -245,28 +245,72 @@ pub fn boxes(sizes: &[u64], r: Area) -> Vec<Area> {
     out
 }
 
-/// The color of an entry: a folder has the one of what is largest inside, so videos look like videos from outside, too.
+/// Soft Obsidian categorical palette for treemap entries: differentiates well-known top-level folders
+/// (Users, Windows, Program Files, Temp, System/Pagefile, Games/Media, Dev) harmoniously without harsh gray monotony.
 pub fn tone(n: &Node) -> (u8, u8, u8) {
-    let mut at = n;
-    while let Some(k) = at.kids.first().filter(|_| at.folder) {
-        at = k;
+    let low = n.name.to_ascii_lowercase();
+    if n.folder {
+        if low == "users" || low == "home" || low == "documents" || low == "desktop" || low == "downloads" {
+            return (78, 128, 224); // Soft Obsidian Blue
+        }
+        if low == "windows" || low == "winsxs" || low == "system32" || low == "syswow64" {
+            return (104, 114, 198); // Cool Slate Indigo
+        }
+        if low.starts_with("program files") || low == "programdata" || low == "applications" || low == "apps" {
+            return (54, 156, 168); // Deep Teal Cyan
+        }
+        if low.contains("temp") || low.contains("cache") || low == "tmp" || low == "logs" {
+            return (206, 142, 62); // Warm Amber
+        }
+        if low.contains("appdata") || low.contains("system volume") || low.contains("recovery") || low.starts_with('$') {
+            return (148, 96, 196); // Soft Violet
+        }
+        if low.contains("dev") || low.contains("code") || low.contains("project") || low.contains("repo") || low.contains("rust") || low == "target" || low == "node_modules" {
+            return (64, 168, 122); // Muted Emerald
+        }
+        if low.contains("game") || low.contains("steam") || low.contains("video") || low.contains("media") || low.contains("picture") {
+            return (198, 86, 126); // Soft Rose
+        }
+        // Fallback: deterministic soft categorical tone based on folder name hash (or dominant media file inside)
+        let mut at = n;
+        while let Some(k) = at.kids.first().filter(|_| at.folder) {
+            at = k;
+        }
+        let h = hue(&at.name, at.folder);
+        if h != (128, 136, 152) && h != (112, 124, 148) {
+            return h;
+        }
+        const SOFT_CATS: [(u8, u8, u8); 6] = [
+            (78, 126, 206),
+            (62, 154, 156),
+            (132, 102, 196),
+            (84, 158, 114),
+            (194, 132, 74),
+            (178, 96, 134),
+        ];
+        let hash = low.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+        return SOFT_CATS[hash % SOFT_CATS.len()];
     }
-    hue(&at.name, at.folder)
+    if low == "pagefile.sys" || low == "hiberfil.sys" || low == "swapfile.sys" {
+        return (162, 92, 144); // Muted System Plum
+    }
+    hue(&n.name, false)
 }
 
 /// Kinds of files, so that the map says something at a glance: a hue for each.
 pub fn hue(name: &str, folder: bool) -> (u8, u8, u8) {
     if folder {
-        return (74, 118, 214);
+        return (78, 128, 224);
     }
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
-        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" => (214, 84, 120),
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "bmp" | "psd" | "raw" => (222, 150, 58),
-        "mp3" | "flac" | "wav" | "ogg" | "m4a" => (156, 98, 220),
-        "zip" | "7z" | "rar" | "iso" | "vdi" | "vhdx" | "cab" | "msi" => (52, 160, 140),
-        "exe" | "dll" | "sys" | "pak" | "bin" | "dat" => (112, 124, 148),
-        "pdf" | "docx" | "xlsx" | "pptx" | "txt" | "md" => (86, 170, 84),
-        _ => (128, 136, 152),
+        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" => (202, 84, 124),
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "bmp" | "psd" | "raw" => (210, 144, 62),
+        "mp3" | "flac" | "wav" | "ogg" | "m4a" => (148, 98, 210),
+        "zip" | "7z" | "rar" | "iso" | "vdi" | "vhdx" | "cab" | "msi" => (54, 158, 144),
+        "exe" | "dll" | "sys" | "pak" | "bin" | "dat" => (96, 118, 168),
+        "pdf" | "docx" | "xlsx" | "pptx" | "txt" | "md" => (76, 164, 108),
+        "rs" | "ts" | "js" | "py" | "cpp" | "c" | "go" | "json" | "toml" => (72, 144, 198),
+        _ => (114, 124, 152),
     }
 }

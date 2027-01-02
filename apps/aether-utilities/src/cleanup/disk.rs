@@ -87,15 +87,7 @@ fn how_many(n: u64) -> String {
 }
 
 pub fn count(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(' ');
-        }
-        out.push(c);
-    }
-    out
+    view::fmt_count(n)
 }
 
 struct Look {
@@ -131,17 +123,26 @@ impl AppState {
             } else {
                 c.fill(q, 6.0, if self.hover == Hit::DiskView(v) { look.hot } else { look.quiet });
             }
-            let on_accent = if self.accent.r * 0.3 + self.accent.g * 0.59 + self.accent.b * 0.11 > 0.6 { rgba(20, 20, 24, 1.0) } else { rgba(255, 255, 255, 1.0) };
+            let on_accent = view::on_accent(self.accent);
             c.text(label, &look.btn, q, if on { on_accent } else { text });
             self.hits.push((q, Hit::DiskView(v)));
             x = q.right + 6.0;
         }
-        let pick = Rect { left: r.right - 12.0 - 130.0, top: t, right: r.right - 12.0, bottom: b };
+        let pick_w = c.text_w("Choose a folder", &look.btn) + 22.0;
+        let pick = Rect { left: r.right - 12.0 - pick_w, top: t, right: r.right - 12.0, bottom: b };
         c.fill(pick, 6.0, if self.hover == Hit::DiskPick { look.hot } else { look.quiet });
         c.text("Choose a folder", &look.btn, pick, text);
         self.hits.push((pick, Hit::DiskPick));
         let mut edge = pick.left;
-        if self.map.is_some() && !matches!(self.disk.view, View::Boxes | View::Twins) {
+        // P1 #5: Align `Open folder` on the exact same toolbar row as `Choose a folder` in Map view.
+        if self.map.is_some() && self.disk.view == View::Boxes {
+            let ow = c.text_w("Open folder", &look.btn) + 22.0;
+            let show = Rect { left: pick.left - 6.0 - ow, right: pick.left - 6.0, ..pick };
+            c.fill(show, 6.0, if self.hover == Hit::MapShow { look.hot } else { look.quiet });
+            c.text("Open folder", &look.btn, show, text);
+            self.hits.push((show, Hit::MapShow));
+            edge = show.left;
+        } else if self.map.is_some() && !matches!(self.disk.view, View::Boxes | View::Twins) {
             let w = c.text_w("Save the list", &look.btn) + 24.0;
             let save = Rect { left: pick.left - 6.0 - w, right: pick.left - 6.0, ..pick };
             c.fill(save, 6.0, if self.hover == Hit::DiskSave { look.hot } else { look.quiet });
@@ -178,11 +179,13 @@ impl AppState {
         }
     }
 
-    /// The rows of a list that can be seen: (number, top). Also keeps the scroll position within the list.
+    /// The rows of a list that can be seen: (number, top). Also keeps the scroll position within the list and draws a thin scrollbar.
     fn seen(&mut self, c: &Canvas, r: Rect, n: usize) -> Vec<(usize, f32)> {
         let room = r.bottom - r.top - 14.0;
-        self.disk.top = self.disk.top.clamp(0.0, (n as f32 * ROW - room).max(0.0));
+        let max_s = (n as f32 * ROW - room).max(0.0);
+        self.disk.top = self.disk.top.clamp(0.0, max_s);
         let at = c.glide(2, self.disk.top);
+        view::paint_scrollbar(c, r, at, max_s, self.dark);
         let first = (at / ROW) as usize;
         (first..n).map(|i| (i, r.top + 8.0 + i as f32 * ROW - at)).take_while(|(_, y)| *y < r.bottom).collect()
     }
@@ -288,7 +291,7 @@ impl AppState {
             let w = c.text_w(label, &look.btn) + 24.0;
             let q = Rect { left: x - w, top: foot.top, right: x, bottom: foot.bottom };
             let hot = s.hover == h;
-            let on_accent = if s.accent.r * 0.3 + s.accent.g * 0.59 + s.accent.b * 0.11 > 0.6 { rgba(20, 20, 24, 1.0) } else { rgba(255, 255, 255, 1.0) };
+            let on_accent = view::on_accent(s.accent);
             c.fill(q, 6.0, if strong { s.accent } else if hot { look.hot } else { look.quiet });
             c.text(label, &look.btn, q, if strong { on_accent } else { look.text });
             s.hits.push((q, h));
@@ -330,7 +333,7 @@ impl AppState {
             let tick = Rect { left: q.left + 18.0, top: q.top + 7.0, right: q.left + 36.0, bottom: q.top + 25.0 };
             if f.marked {
                 c.fill(tick, 4.0, self.accent);
-                c.text("\u{E73E}", &icon, tick, rgba(255, 255, 255, 1.0));
+                c.text("\u{E73E}", &icon, tick, view::on_accent(self.accent));
             } else {
                 c.stroke(tick, 4.0, if self.hover == Hit::TwinMark(i) { look.text } else { look.sub }, 1.0);
             }

@@ -9,6 +9,49 @@ mod developer;
 mod list;
 mod storage;
 
+/// High-contrast ink color (`#0b0d14` on bright cyan/light accents, white on deep indigo/dark accents).
+pub(in crate::cleanup) fn on_accent(c: Color) -> Color {
+    let lum = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+    if lum > 0.55 {
+        rgba(11, 13, 20, 1.0)
+    } else {
+        rgba(255, 255, 255, 1.0)
+    }
+}
+
+/// Format an integer with comma thousand separators (e.g. `157,493`).
+pub(in crate::cleanup) fn fmt_count(n: u64) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
+/// Paint a crisp thin vertical scrollbar thumb along the right edge of `viewport` when content overflows.
+pub(in crate::cleanup) fn paint_scrollbar(c: &Canvas, viewport: Rect, scroll: f32, max_scroll: f32, dark: bool) {
+    if max_scroll <= 0.5 {
+        return;
+    }
+    let view_h = (viewport.bottom - viewport.top).max(1.0);
+    let total_h = view_h + max_scroll;
+    let track_h = (view_h - 10.0).max(1.0);
+    let thumb_h = (track_h * (view_h / total_h)).clamp(26.0, track_h);
+    let frac = (scroll / max_scroll).clamp(0.0, 1.0);
+    let ty = viewport.top + 5.0 + (track_h - thumb_h) * frac;
+    let col = if dark { rgba(255, 255, 255, 0.24) } else { rgba(0, 0, 0, 0.24) };
+    c.fill(
+        Rect { left: viewport.right - 6.5, top: ty, right: viewport.right - 2.5, bottom: ty + thumb_h },
+        2.0,
+        col,
+    );
+}
+
 /// Colors and fonts of one picture of the window.
 struct Style {
     dark: bool,
@@ -70,6 +113,7 @@ impl AppState {
         let dark = self.dark;
         let look = &Style::new(dark, self.scale);
         let Style { text, sub, card, row_hov, border, btn_bg, btn_hov, ref f_h1, ref f_sub, ref f_btn, .. } = *look;
+        let accent_ink = on_accent(self.accent);
 
         let pad = 20.0f32;
         let title_str = if self.sandbox.is_some() {
@@ -95,11 +139,12 @@ impl AppState {
         let hdr_y = 44.0f32;
         c.text("Drives & Storage", f_h1, Rect { left: pad, top: hdr_y, right: 240.0, bottom: hdr_y + 28.0 }, text);
         let mut dx = self.w - pad;
+        let dev_all = self.tab == Tab::Developer && self.dev_all_drives && self.dev_root.is_none();
         for (i, d) in self.drives.iter().enumerate().rev() {
             let lbl = format!("{} {}", d.root.trim_end_matches('\\'), d.label);
             let tw = c.text_w(&lbl, f_sub).min(130.0) + 26.0;
             let r = Rect { left: dx - tw, top: hdr_y + 1.0, right: dx, bottom: hdr_y + 28.0 };
-            let active = i == self.drive_idx;
+            let active = i == self.drive_idx && !dev_all;
             let bg = if active {
                 self.accent
             } else if self.hover == Hit::Drive(i) {
@@ -111,14 +156,33 @@ impl AppState {
             if !active {
                 c.stroke(r, 13.5, border, 1.0);
             }
-            c.text(&lbl, f_btn, r, if active { rgba(255, 255, 255, 1.0) } else { text });
+            c.text(&lbl, f_btn, r, if active { accent_ink } else { text });
             self.hits.push((r, Hit::Drive(i)));
             dx -= tw + 8.0;
+        }
+        // P0 #3: Show synchronized "All drives" scope pill when on the Developer tab.
+        if self.tab == Tab::Developer && self.drives.len() > 1 {
+            let lbl = "All drives";
+            let tw = look.wide(c, lbl, 84.0);
+            let r = Rect { left: dx - tw, top: hdr_y + 1.0, right: dx, bottom: hdr_y + 28.0 };
+            let bg = if dev_all {
+                self.accent
+            } else if self.hover == Hit::DriveAll {
+                btn_hov
+            } else {
+                btn_bg
+            };
+            c.fill(r, 13.5, bg);
+            if !dev_all {
+                c.stroke(r, 13.5, border, 1.0);
+            }
+            c.text(lbl, f_btn, r, if dev_all { accent_ink } else { text });
+            self.hits.push((r, Hit::DriveAll));
         }
 
         self.paint_capacity(c, look, pad);
 
-        // Tabs: Disk Cleanup | Developer | Applications | Storage Usage | Disk map inside a subtle pill strip.
+        // P0 #2: Identical active bottom underline across all 5 tabs inside the pill strip.
         let tab_y = 158.0f32;
         let tabs = [
             (Tab::Cleanup, "Disk Cleanup"),
@@ -127,13 +191,23 @@ impl AppState {
             (Tab::Storage, "Storage Usage"),
             (Tab::Map, "Disk map"),
         ];
-        let tabs_total_w: f32 = tabs.iter().map(|(_, l)| look.wide(c, l, 78.0) + 4.0).sum::<f32>() + 4.0;
-        let strip_r = Rect { left: pad, top: tab_y - 2.0, right: (pad + tabs_total_w).min(self.w - pad - 108.0), bottom: tab_y + 34.0 };
+        let tab_busy = match self.tab {
+            Tab::Developer => self.dev_scanning,
+            Tab::Apps => self.apps_scanning,
+            _ => self.scanning,
+        };
+        let rescan = if tab_busy { "Scanning..." } else { "Re-scan" };
+        let rescan_w = look.wide(c, rescan, 86.0);
+        let rescan_r = Rect { left: self.w - pad - rescan_w, top: tab_y, right: self.w - pad, bottom: tab_y + 32.0 };
+
+        let tab_widths: Vec<f32> = tabs.iter().map(|(_, l)| look.wide(c, l, 76.0)).collect();
+        let tabs_total_w: f32 = tab_widths.iter().sum::<f32>() + (tabs.len() as f32) * 4.0 + 4.0;
+        let strip_r = Rect { left: pad, top: tab_y - 2.0, right: (pad + tabs_total_w).min(rescan_r.left - 10.0), bottom: tab_y + 34.0 };
         c.fill(strip_r, 10.0, if dark { rgba(255, 255, 255, 0.04) } else { rgba(0, 0, 0, 0.04) });
         c.stroke(strip_r, 10.0, border, 1.0);
         let mut left = pad + 4.0;
-        for (t, label) in tabs {
-            let r = Rect { left, top: tab_y + 1.0, right: left + look.wide(c, label, 78.0), bottom: tab_y + 31.0 };
+        for ((t, label), tw) in tabs.into_iter().zip(tab_widths) {
+            let r = Rect { left, top: tab_y + 1.0, right: left + tw, bottom: tab_y + 31.0 };
             left = r.right + 4.0;
             let active = self.tab == t;
             if active || self.hover == Hit::Tab(t) {
@@ -141,26 +215,27 @@ impl AppState {
             }
             c.text(label, f_btn, r, if active { text } else { sub });
             if active {
-                c.fill(Rect { left: r.left + 16.0, top: r.bottom - 2.5, right: r.right - 16.0, bottom: r.bottom }, 1.25, self.accent);
+                let inset = (tw * 0.16).clamp(8.0, 16.0);
+                c.fill(
+                    Rect { left: r.left + inset, top: r.bottom - 3.0, right: r.right - inset, bottom: r.bottom },
+                    1.5,
+                    self.accent,
+                );
             }
             self.hits.push((r, Hit::Tab(t)));
         }
 
         // Right-aligned toolbar action on tab row.
-        let tab_busy = match self.tab {
-            Tab::Developer => self.dev_scanning,
-            Tab::Apps => self.apps_scanning,
-            _ => self.scanning,
-        };
-        let rescan = if tab_busy { "Scanning..." } else { "Re-scan" };
-        let rescan_r = Rect { left: self.w - pad - look.wide(c, rescan, 86.0), top: tab_y, right: self.w - pad, bottom: tab_y + 32.0 };
         c.fill(rescan_r, 8.0, if self.hover == Hit::Rescan { btn_hov } else { btn_bg });
         c.stroke(rescan_r, 8.0, border, 1.0);
         c.text(rescan, f_btn, rescan_r, text);
         self.hits.push((rescan_r, Hit::Rescan));
 
-        // Main scrollable content card.
-        let list_r = Rect { left: pad, top: 202.0, right: self.w - pad, bottom: self.h - 70.0 };
+        // P0 #1: Tabs with deletion selection (Disk Cleanup & Developer) reserve 70 DIP footer;
+        // read-only summary tabs (Storage Usage, Applications, Disk map) use a compact 42 DIP bottom area.
+        let has_clean_footer = matches!(self.tab, Tab::Cleanup | Tab::Developer);
+        let list_bottom = if has_clean_footer { self.h - 70.0 } else { self.h - 42.0 };
+        let list_r = Rect { left: pad, top: 202.0, right: self.w - pad, bottom: list_bottom };
         chrome::draw_card(c, list_r, 12.0, dark, card, border);
         c.set_clip(Some(list_r));
 
@@ -174,23 +249,26 @@ impl AppState {
         c.set_clip(None);
 
         if self.tab == Tab::Map {
-            return; // nothing can be deleted there
+            return;
         }
-        let (sel_bytes, sel_files, sel_count) = if self.tab == Tab::Developer {
-            self.selected_dev_totals()
+        if has_clean_footer {
+            let (sel_bytes, sel_files, sel_count) = if self.tab == Tab::Developer {
+                self.selected_dev_totals()
+            } else {
+                self.selected_totals()
+            };
+            self.paint_footer(c, look, pad, (sel_bytes, sel_files, sel_count));
+            if self.confirm_open {
+                self.paint_confirm(c, look, (sel_bytes, sel_files));
+            }
         } else {
-            self.selected_totals()
-        };
-        self.paint_footer(c, look, pad, (sel_bytes, sel_files, sel_count));
-        if self.confirm_open {
-            self.paint_confirm(c, look, (sel_bytes, sel_files));
+            self.paint_summary_bar(c, look, pad);
         }
     }
 
     /// How full the chosen drive is.
     fn paint_capacity(&mut self, c: &Canvas, look: &Style, pad: f32) {
         let Style { dark, text, sub, card, border, ref f_sec, ref f_sub, ref f_ico, .. } = *look;
-        // Drive capacity summary card (modern rounded glass card with specular rim & percentage pill).
         let cap_r = Rect { left: pad, top: 82.0, right: self.w - pad, bottom: 148.0 };
         chrome::draw_card(c, cap_r, 12.0, dark, card, border);
         if let Some(d) = self.drives.get(self.drive_idx) {
@@ -234,18 +312,58 @@ impl AppState {
         }
     }
 
-    /// What was done or chosen, and the button that cleans up.
+    /// Compact read-only status bar for `Storage Usage` and `Applications` (no `Clean up` button leak).
+    fn paint_summary_bar(&self, c: &Canvas, look: &Style, pad: f32) {
+        let Style { sub, ref f_sub, .. } = *look;
+        let msg = if !self.status.is_empty() {
+            self.status.clone()
+        } else if self.tab == Tab::Apps {
+            let vis = self.apps_visible_indices();
+            let total_actual: u64 = vis.iter().filter_map(|&i| self.apps[i].actual_bytes).sum();
+            if self.app_filter.trim().is_empty() {
+                format!(
+                    "{} installed apps \u{b7} Measured folder total: {} \u{b7} Type to filter",
+                    fmt_count(self.apps.len() as u64),
+                    scan::fmt_bytes(total_actual)
+                )
+            } else {
+                format!(
+                    "Showing {} of {} apps \u{b7} Measured total: {} \u{b7} Esc to clear filter",
+                    fmt_count(vis.len() as u64),
+                    fmt_count(self.apps.len() as u64),
+                    scan::fmt_bytes(total_actual)
+                )
+            }
+        } else {
+            let total_b: u64 = self.buckets.iter().map(|b| b.bytes).sum();
+            format!(
+                "{} storage categories \u{b7} Accounted total: {}",
+                fmt_count(self.buckets.len() as u64),
+                scan::fmt_bytes(total_b)
+            )
+        };
+        c.text(&msg, f_sub, Rect { left: pad, top: self.h - 32.0, right: self.w - pad, bottom: self.h - 10.0 }, sub);
+    }
+
+    /// Footer with selection totals and `Clean up` button (only for `Disk Cleanup` and `Developer`).
     fn paint_footer(&mut self, c: &Canvas, look: &Style, pad: f32, (sel_bytes, sel_files, sel_count): (u64, u64, usize)) {
         let Style { dark, sub, border, ref f_sub, ref f_btn, .. } = *look;
         let footer_msg = if !self.status.is_empty() {
             self.status.clone()
         } else if self.tab == Tab::Developer {
-            format!("Selected: {} ({} items across {} build folders)", scan::fmt_bytes(sel_bytes), sel_files, sel_count)
-        } else if self.tab == Tab::Apps {
-            let total_actual: u64 = self.apps.iter().filter_map(|a| a.actual_bytes).sum();
-            format!("{} apps detected \u{b7} Measured folder total: {}", self.apps.len(), scan::fmt_bytes(total_actual))
+            format!(
+                "Selected: {} ({} items across {} build folders)",
+                scan::fmt_bytes(sel_bytes),
+                fmt_count(sel_files),
+                fmt_count(sel_count as u64)
+            )
         } else {
-            format!("Selected: {} ({} items across {} categories)", scan::fmt_bytes(sel_bytes), sel_files, sel_count)
+            format!(
+                "Selected: {} ({} items across {} categories)",
+                scan::fmt_bytes(sel_bytes),
+                fmt_count(sel_files),
+                fmt_count(sel_count as u64)
+            )
         };
         c.text(&footer_msg, f_sub, Rect { left: pad, top: self.h - 48.0, right: self.w - 250.0, bottom: self.h - 20.0 }, sub);
 
@@ -271,7 +389,7 @@ impl AppState {
         if !can_clean {
             c.stroke(clean_r, 8.0, border, 1.0);
         }
-        c.text(&clean_lbl, f_btn, clean_r, if can_clean { rgba(255, 255, 255, 1.0) } else { sub });
+        c.text(&clean_lbl, f_btn, clean_r, if can_clean { on_accent(self.accent) } else { sub });
         if can_clean && !self.confirm_open {
             self.hits.push((clean_r, Hit::CleanBtn));
         }

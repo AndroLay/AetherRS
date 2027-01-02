@@ -38,11 +38,88 @@ pub(super) fn click(h: HWND, px: f32, py: f32) {
     }
 }
 
+/// Double-click zooms into a folder box on the Disk map.
+pub(super) fn dblclick(h: HWND, px: f32, py: f32) {
+    let todo = with(|st| {
+        let hit = st.hit_at(px / st.scale, py / st.scale);
+        let todo = if let Hit::MapBox(i) = hit {
+            st.map_click(Hit::MapBox(i));
+            Todo::default()
+        } else {
+            Todo::default()
+        };
+        st.redraw();
+        todo
+    });
+    if let Some(todo) = todo {
+        finish(h, todo);
+    }
+}
+
+/// Right-click context menu on a Disk map treemap box (Zoom in / Open in Explorer / Copy path).
+pub(super) fn right_click(h: HWND, px: f32, py: f32) {
+    let target = with(|st| {
+        if st.tab != Tab::Map || st.disk.view != disk::View::Boxes {
+            return None;
+        }
+        let Hit::MapBox(i) = st.hit_at(px / st.scale, py / st.scale) else { return None };
+        let root = st.map.as_ref()?;
+        let cur = map::at(root, &st.map_way)?;
+        let kid = cur.kids.get(i)?;
+        let mut way = st.map_way.clone();
+        way.push(i);
+        let p = map::path(root, &way);
+        Some((i, kid.folder && !kid.kids.is_empty(), p))
+    })
+    .flatten();
+    let Some((idx, can_zoom, path)) = target else { return };
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        if can_zoom {
+            let m_zoom = to_wide_z("Zoom in");
+            let _ = crate::lang::AppendMenuW(menu, MF_STRING, 1, pcw(&m_zoom));
+        }
+        let m_open = to_wide_z("Open in Explorer");
+        let m_copy = to_wide_z("Copy path");
+        let _ = crate::lang::AppendMenuW(menu, MF_STRING, 2, pcw(&m_open));
+        let _ = crate::lang::AppendMenuW(menu, MF_STRING, 3, pcw(&m_copy));
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let cmd = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), h, None);
+        let _ = DestroyMenu(menu);
+        match cmd.0 {
+            1 => {
+                with(|st| {
+                    st.map_click(Hit::MapBox(idx));
+                    st.redraw();
+                });
+            }
+            2 => {
+                let _ = aether_shell_core::files::file_ops::reveal_path(&path);
+            }
+            3 => {
+                aether_core::clipboard::set_text(h, &path.to_string_lossy());
+            }
+            _ => {}
+        }
+    }
+}
+
 impl AppState {
     fn choose(&mut self, hit: Hit) -> Todo {
         let mut todo = Todo::default();
         match hit {
+            Hit::DriveAll => {
+                self.dev_all_drives = true;
+                self.dev_root = None;
+                self.scroll = 0.0;
+            }
             Hit::Drive(i) => {
+                if self.tab == Tab::Developer {
+                    self.dev_all_drives = false;
+                    self.dev_root = None;
+                    self.scroll = 0.0;
+                }
                 if (i != self.drive_idx || self.disk.folder.is_some()) && i < self.drives.len() {
                     self.drive_idx = i;
                     self.disk.folder = None;
@@ -80,7 +157,12 @@ impl AppState {
             }
             Hit::DevPickRoot => todo.pick_dev = true,
             Hit::DevSelectStale => {
+                let vis = self.dev_visible_indices();
                 for t in &mut self.dev_targets {
+                    t.checked = false;
+                }
+                for i in vis {
+                    let t = &mut self.dev_targets[i];
                     t.checked = !t.active_project && t.age_days >= 14;
                 }
                 self.status.clear();
@@ -98,6 +180,17 @@ impl AppState {
                 if let Some(app) = self.apps.get(i) {
                     todo.uninstall_req = Some((app.name.clone(), app.uninstall_cmd.clone()));
                 }
+            }
+            Hit::AppSortToggle => {
+                self.app_sort = match self.app_sort {
+                    AppSort::ActualDesc => AppSort::NameAsc,
+                    AppSort::NameAsc => AppSort::ActualDesc,
+                };
+                self.scroll = 0.0;
+            }
+            Hit::AppFilterClear => {
+                self.app_filter.clear();
+                self.scroll = 0.0;
             }
             Hit::OpenBucket(i) => {
                 todo.open_path = self.buckets.get(i).and_then(|b| b.path.clone());
