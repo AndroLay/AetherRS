@@ -1,5 +1,7 @@
 //! AetherRS Fast File Search (`aethersearch.exe`).
-//! Searches the names of all files as you type, from the index in `aether_index::pcindex`.
+//! Searches all indexed files as you type from `aether_index::pcindex`, with Obsidian Standard visuals:
+//! category vector icons, hover/selected quick actions, sortable Modified & right-aligned Size columns,
+//! query highlighting, two-tone paths, relative dates, and an optional Quick Details / Preview Pane.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -24,25 +26,37 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_DOWN,
-    VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_UP,
+    VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
-use aether_core::fmt::fmt_bytes;
+use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::pcindex::{self, Index, Item, Sort};
-use aether_core::background::Background;
-use finder::{Answer, Question};
 use crate::wide::{pcw, to_wide_z};
+use aether_core::background::Background;
+use aether_core::fmt::fmt_bytes;
+use aether_index::rules::Rules;
+use aether_index::search::CatFilter;
+use finder::{Answer, Question};
+use icons::{FileKind, UiIcon};
+use preview::{fmt_modified_mins, fmt_num, PreviewCache, Today};
 
 mod finder;
+mod icons;
+mod preview;
 
 const CLASS: &str = "AetherRSSearch";
 const ID_QUERY: usize = 301;
 const WM_INDEX_UPDATE: u32 = WM_APP + 1;
 const WM_FOUND: u32 = WM_APP + 2;
+const EM_GETSEL: u32 = 0x00B0;
+
+const ROW_H: f32 = 34.0;
+const ROW_STEP: f32 = 35.0;
+const PREVIEW_W: f32 = 304.0;
+const PREVIEW_MIN_WIN_W: f32 = 760.0;
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
@@ -53,8 +67,6 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
-use aether_index::rules::Rules;
-use aether_index::search::{CatFilter, has_ext};
 const CAT_PRIMARY: [CatFilter; 5] = [CatFilter::All, CatFilter::Folders, CatFilter::Apps, CatFilter::Docs, CatFilter::Media];
 const CAT_EXTRA: [CatFilter; 5] = [CatFilter::Pictures, CatFilter::Videos, CatFilter::Audio, CatFilter::Archives, CatFilter::Code];
 
@@ -125,17 +137,22 @@ enum SortCol {
     None,
     Name,
     Path,
+    Modified,
     Size,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     Row(usize),
+    OpenRow(usize),
     Reveal(usize),
+    CopyPath(usize),
+    ClearQuery,
     ScopeUser,
     ScopeDrive,
     Reindex,
     ToggleAdv,
+    TogglePreview,
     ClearFilters,
     Cat(CatFilter),
     Date(DateFilter),
@@ -144,6 +161,9 @@ enum Hit {
     ToggleContent,
     ToggleHidden,
     Sort(SortCol),
+    PreviewOpen,
+    PreviewReveal,
+    PreviewCopy,
 }
 
 /// The index as the background thread has it so far.
@@ -175,6 +195,9 @@ struct AppState {
     search_content: bool,
     only_hidden: bool,
     adv_open: bool,
+    preview_open: bool,
+    preview_cache: Option<PreviewCache>,
+    copied_until: Option<Instant>,
     sort_col: SortCol,
     sort_asc: bool,
     shared: Arc<Mutex<SharedIndex>>,
@@ -195,7 +218,6 @@ struct AppState {
     /// The time ran out before every file was looked at.
     late: bool,
     /// Nothing has the words; the names in the list only come close.
-    /// In the language of AetherRS.
     how: Option<String>,
     total_indexed: usize,
     index_done: bool,
@@ -227,12 +249,30 @@ thread_local! {
     static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
 }
 
+/// Top-bar search box geometry so `WM_SIZE` and `paint_inner` share the exact same coordinates.
+fn search_box_rect(w: f32) -> Rect {
+    let pad = 14.0;
+    let top_off = 36.0;
+    // Right controls: segmented pill (118) + gap (10) + Re-index (98) + pad (14) = 240, plus gap (10) = 250.
+    Rect { left: pad, top: 12.0 + top_off, right: (w - 252.0).max(pad + 140.0), bottom: 46.0 + top_off }
+}
+
+fn edit_child_rect(w: f32, scale: f32) -> (i32, i32, i32, i32) {
+    let sb = search_box_rect(w);
+    // Reserve 34 DIP on the left for the vector magnifying glass and 30 DIP on the right for the `×` clear icon.
+    let x = ((sb.left + 34.0) * scale).round() as i32;
+    let y = ((sb.top + 6.0) * scale).round() as i32;
+    let ew = (((sb.right - sb.left) - 64.0).max(60.0) * scale).round() as i32;
+    let eh = (22.0 * scale).round() as i32;
+    (x, y, ew, eh)
+}
+
 unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let prev = GetWindowLongPtrW(h, GWLP_USERDATA);
     let orig = std::mem::transmute::<isize, WNDPROC>(prev);
     if msg == WM_PAINT {
         let dark = STATE.with(|c| c.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.dark)).unwrap_or(true));
-        let fill_bg = if dark { 0xFF20_2024u32 } else { 0xFFFF_FFFFu32 };
+        let fill_bg = if dark { 0xFF1A_1C24u32 } else { 0xFFFF_FFFFu32 };
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(h, &mut ps);
         let mut rc = RECT::default();
@@ -289,8 +329,6 @@ unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LP
         return LRESULT(0);
     }
     let r = CallWindowProcW(orig, h, msg, wp, lp);
-    // EDIT paints selection/caret directly via GetDC with alpha=0, turning black over DWM Mica.
-    // Force an immediate opaque WM_PAINT pass after selection/input changes.
     if matches!(
         msg,
         WM_LBUTTONDOWN
@@ -316,7 +354,6 @@ unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LP
 pub const SHOW_LIMIT: usize = 1500;
 
 /// Bring the index up to date in the background and send it to the window; the last known one is shown at once.
-/// `only`: folders outside the index, read just for this window. `again`: read everything anew.
 fn spawn_indexer(only: Option<Vec<PathBuf>>, again: bool, shared: Arc<Mutex<SharedIndex>>, hwnd_raw: usize) {
     std::thread::spawn(move || {
         let t0 = Instant::now();
@@ -324,7 +361,6 @@ fn spawn_indexer(only: Option<Vec<PathBuf>>, again: bool, shared: Arc<Mutex<Shar
             if let Ok(mut g) = shared.lock() {
                 *g = SharedIndex { index, done, elapsed_ms: t0.elapsed().as_millis() as u64, note };
             }
-            // SAFETY: posting to a window that may be gone only fails.
             let _ = unsafe { PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_INDEX_UPDATE, WPARAM(0), LPARAM(0)) };
         };
         if let Some(roots) = only {
@@ -348,13 +384,11 @@ fn default_roots() -> Vec<PathBuf> {
     use aether_core::folders as f;
     let mut r: Vec<PathBuf> = Vec::new();
     let mut add = |p: PathBuf| {
-        // not twice, and not inside one that is there already
         if p.is_dir() && !r.iter().any(|x| p.starts_with(x)) {
             r.retain(|x| !x.starts_with(&p));
             r.push(p);
         }
     };
-    // where Windows really keeps them: OneDrive moves Desktop, Documents and Pictures
     for p in [f::desktop(), f::documents(), f::downloads(), f::pictures(), f::videos(), f::music()].into_iter().flatten() {
         add(p);
     }
@@ -369,11 +403,153 @@ fn default_roots() -> Vec<PathBuf> {
     r
 }
 
+/// Extract plain highlight terms from the user's query (ignoring `key:value` filter tokens and wildcards).
+fn query_terms(q: &str) -> Vec<String> {
+    q.split_whitespace()
+        .filter(|t| !t.contains(':') && !t.starts_with('-'))
+        .map(|t| t.trim_matches(|c| c == '"' || c == '*' || c == '?').to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// Find the earliest case-insensitive byte range in `text` matching any query term.
+fn find_highlight_span(text: &str, terms: &[String]) -> Option<(usize, usize)> {
+    if terms.is_empty() || text.is_empty() {
+        return None;
+    }
+    // Map lowercase chars back to original UTF-8 byte offsets safely.
+    let mut low = String::with_capacity(text.len());
+    let mut map: Vec<usize> = Vec::with_capacity(text.len() + 1);
+    for (bi, ch) in text.char_indices() {
+        for lc in ch.to_lowercase() {
+            let mut b = [0u8; 4];
+            let s = lc.encode_utf8(&mut b);
+            for _ in s.as_bytes() {
+                map.push(bi);
+            }
+            low.push_str(s);
+        }
+    }
+    map.push(text.len());
+    let mut best: Option<(usize, usize)> = None;
+    for t in terms {
+        if let Some(pos) = low.find(t.as_str()) {
+            let end = pos + t.len();
+            if pos < map.len() && end < map.len() {
+                let s = map[pos];
+                let e = map[end];
+                if e > s && text.is_char_boundary(s) && text.is_char_boundary(e) {
+                    if best.is_none_or(|(bs, be)| s < bs || (s == bs && e > be)) {
+                        best = Some((s, e));
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Draw `text` with optional accent highlight on matched query substring.
+fn draw_highlighted_text(c: &Canvas, text: &str, terms: &[String], f: &Font, f_hi: &Font, r: Rect, base_col: Color, hi_col: Color) {
+    let Some((s, e)) = find_highlight_span(text, terms) else {
+        c.text(crate::lang::keep(text), f, r, base_col);
+        return;
+    };
+    let mut x = r.left;
+    if s > 0 {
+        let pre = &text[..s];
+        let w = c.text_w(crate::lang::keep(pre), f);
+        c.text(crate::lang::keep(pre), f, Rect { left: x, top: r.top, right: r.right, bottom: r.bottom }, base_col);
+        x += w;
+    }
+    if x < r.right {
+        let mid = &text[s..e];
+        let w = c.text_w(crate::lang::keep(mid), f_hi);
+        c.text(crate::lang::keep(mid), f_hi, Rect { left: x, top: r.top, right: r.right, bottom: r.bottom }, hi_col);
+        x += w;
+    }
+    if x < r.right && e < text.len() {
+        let post = &text[e..];
+        c.text(crate::lang::keep(post), f, Rect { left: x, top: r.top, right: r.right, bottom: r.bottom }, base_col);
+    }
+}
+
+/// Compact long paths from the left (`…\crates\aether-theme\src`) so the final parent folder stays legible,
+/// then draw the dimmed prefix and brighter last folder segment (with optional query highlight).
+fn draw_two_tone_path(
+    c: &Canvas,
+    dir_str: &str,
+    terms: &[String],
+    f: &Font,
+    f_hi: &Font,
+    r: Rect,
+    dim_col: Color,
+    bright_col: Color,
+    hi_col: Color,
+) {
+    if dir_str.is_empty() || r.right <= r.left {
+        return;
+    }
+    let avail = r.right - r.left;
+    let display: String = if c.text_w(crate::lang::keep(dir_str), f) <= avail {
+        dir_str.to_string()
+    } else {
+        // Keep trailing path segments prefixed with `…\` so the immediate parent folders stay readable.
+        let segs: Vec<&str> = dir_str.split('\\').filter(|s| !s.is_empty()).collect();
+        let mut built = String::new();
+        for seg in segs.iter().rev() {
+            let cand = if built.is_empty() {
+                format!("\u{2026}\\{seg}")
+            } else {
+                format!("\u{2026}\\{seg}\\{built}")
+            };
+            if c.text_w(crate::lang::keep(&cand), f) <= avail || built.is_empty() {
+                built = if built.is_empty() { (*seg).to_string() } else { format!("{seg}\\{built}") };
+            } else {
+                break;
+            }
+        }
+        format!("\u{2026}\\{built}")
+    };
+
+    if let Some(sep) = display.rfind('\\') {
+        let pre = &display[..=sep];
+        let leaf = &display[sep + 1..];
+        let pre_w = c.text_w(crate::lang::keep(pre), f);
+        draw_highlighted_text(c, pre, terms, f, f_hi, Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, dim_col, hi_col);
+        if r.left + pre_w < r.right && !leaf.is_empty() {
+            draw_highlighted_text(
+                c,
+                leaf,
+                terms,
+                f,
+                f_hi,
+                Rect { left: r.left + pre_w, top: r.top, right: r.right, bottom: r.bottom },
+                bright_col,
+                hi_col,
+            );
+        }
+    } else {
+        draw_highlighted_text(c, &display, terms, f, f_hi, r, bright_col, hi_col);
+    }
+}
+
+/// Draw right-aligned text cleanly inside `r`.
+fn draw_right_text(c: &Canvas, s: &str, f: &Font, r: Rect, col: Color) {
+    let tw = c.text_w(crate::lang::keep(s), f);
+    let left = (r.right - tw).max(r.left);
+    c.text(crate::lang::keep(s), f, Rect { left, top: r.top, right: r.right, bottom: r.bottom }, col);
+}
+
 impl AppState {
     fn start_index(&mut self, again: bool) {
         self.looked = Instant::now();
         let only = self.custom.then(|| self.roots.clone());
         spawn_indexer(only, again, Arc::clone(&self.shared), self.hwnd.0 as usize);
+    }
+
+    fn preview_visible(&self) -> bool {
+        self.preview_open && self.w >= PREVIEW_MIN_WIN_W
     }
 
     fn active_filter_count(&self) -> usize {
@@ -412,25 +588,46 @@ impl AppState {
         parts.join(" ")
     }
 
-    /// Search for what the window asks for now. The rows stay as they are until `found` has the answer.
+    /// Active sort column shown in header (when query is empty and user hasn't picked a manual sort,
+    /// empty-state defaults to Date Modified newest-first).
+    fn effective_sort_visual(&self) -> (SortCol, bool) {
+        if self.sort_col != SortCol::None {
+            (self.sort_col, self.sort_asc)
+        } else if self.query.trim().is_empty() {
+            (SortCol::Modified, false)
+        } else {
+            (SortCol::None, false)
+        }
+    }
+
+    /// Search for what the window asks for now.
     fn refilter(&mut self) {
         let Ok(list) = self.shared.lock().map(|g| g.clone()) else { return };
         self.round = self.round.wrapping_add(1);
+        let sort = match self.sort_col {
+            SortCol::None => {
+                // P1 #1: Useful empty state — newest modified items first instead of shortest names.
+                if self.query.trim().is_empty() {
+                    Sort::Modified(false)
+                } else {
+                    Sort::Best
+                }
+            }
+            SortCol::Name => Sort::Name(self.sort_asc),
+            SortCol::Path => Sort::Path(self.sort_asc),
+            SortCol::Modified => Sort::Modified(self.sort_asc),
+            SortCol::Size => Sort::Size(self.sort_asc),
+        };
         let question = Question {
             round: self.round,
             list,
             roots: (!self.scope_drive).then(|| self.roots.clone()),
             text: self.effective_query(),
             cat: self.cat,
-            sort: match self.sort_col {
-                SortCol::None => Sort::Best,
-                SortCol::Name => Sort::Name(self.sort_asc),
-                SortCol::Path => Sort::Path(self.sort_asc),
-                SortCol::Size => Sort::Size(self.sort_asc),
-            },
+            sort,
             budget: Duration::from_millis(if self.search_content { 2500 } else { 1500 }),
         };
-        self.search = finder::start(self.hwnd, question); // the one before stops here
+        self.search = finder::start(self.hwnd, question);
     }
 
     fn found(&mut self, answer: Answer) {
@@ -443,7 +640,6 @@ impl AppState {
         self.index_ms = answer.list.elapsed_ms;
         self.index_note = answer.list.note;
         self.total_indexed = self.index.len();
-        // Best ones first, then cut; report how many were left out.
         self.hidden_hits = answer.hits.total - answer.hits.items.len();
         self.late = !answer.hits.complete;
         self.how = answer.hits.how.note();
@@ -451,22 +647,86 @@ impl AppState {
         if self.selected >= self.matched.len() {
             self.selected = 0;
         }
+        self.sync_preview(Today::now());
         if std::mem::take(&mut self.open_when_found) {
             self.open_selected(false);
         }
     }
 
-    fn selected_path(&self) -> Option<PathBuf> {
-        self.matched.get(self.selected).map(|&it| self.index.path(it))
+    fn path_of(&self, idx: usize) -> Option<PathBuf> {
+        self.matched.get(idx).map(|&it| self.index.path(it))
     }
 
-    fn show_row_menu(&self) {
+    fn selected_path(&self) -> Option<PathBuf> {
+        self.path_of(self.selected)
+    }
+
+    fn sync_preview(&mut self, today: Today) {
+        if !self.preview_visible() {
+            return;
+        }
+        let Some(&it) = self.matched.get(self.selected) else {
+            self.preview_cache = None;
+            return;
+        };
+        let path = self.index.path(it);
+        if self.preview_cache.as_ref().is_some_and(|c| c.path == path) {
+            return;
+        }
+        let is_dir = it.file == pcindex::NONE;
+        let sz = if is_dir { 0 } else { self.index.size(it) };
+        let mins = self.index.modified_minutes(it);
+        self.preview_cache = Some(PreviewCache::load(&path, is_dir, sz, mins, today));
+    }
+
+    fn copy_path(&mut self, idx: usize) {
+        if let Some(p) = self.path_of(idx) {
+            aether_core::clipboard::set_text(self.hwnd, &p.to_string_lossy());
+            self.copied_until = Some(Instant::now() + Duration::from_millis(1800));
+        }
+    }
+
+    fn clear_query(&mut self) {
+        if !self.query.is_empty() {
+            self.query.clear();
+            if !self.edit.0.is_null() {
+                let empty = to_wide_z("");
+                unsafe {
+                    let _ = SetWindowTextW(self.edit, pcw(&empty));
+                    let _ = SetFocus(Some(self.edit));
+                }
+            }
+            self.scroll = 0.0;
+            self.refilter();
+        }
+    }
+
+    fn list_viewport_h(&self) -> f32 {
+        let top_off = 36.0;
+        let list_top = if self.adv_open { 194.0 + top_off } else { 88.0 + top_off };
+        ((self.h - 32.0) - (list_top + 29.0)).max(ROW_STEP)
+    }
+
+    fn ensure_selected_visible(&mut self) {
+        let view_h = self.list_viewport_h();
+        let row_top = self.selected as f32 * ROW_STEP;
+        let row_bot = row_top + ROW_H + 6.0;
+        if row_top < self.scroll {
+            self.scroll = row_top;
+        } else if row_bot > self.scroll + view_h {
+            self.scroll = (row_bot - view_h).max(0.0);
+        }
+        let max_s = (self.matched.len() as f32 * ROW_STEP - view_h + 8.0).max(0.0);
+        self.scroll = self.scroll.clamp(0.0, max_s);
+    }
+
+    fn show_row_menu(&mut self) {
         let Some(p) = self.selected_path() else { return };
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
-            let m_open = to_wide_z("Open");
-            let m_rev = to_wide_z("Open containing folder");
-            let m_cp = to_wide_z("Copy full path\tCtrl+Shift+C");
+            let m_open = to_wide_z("Open\tEnter");
+            let m_rev = to_wide_z("Show in Folder\tCtrl+Enter");
+            let m_cp = to_wide_z("Copy full path\tCtrl+C");
             let m_cn = to_wide_z("Copy file name");
             let m_prop = to_wide_z("Properties");
             let _ = crate::lang::AppendMenuW(menu, MF_STRING, 1, pcw(&m_open));
@@ -491,9 +751,7 @@ impl AppState {
             match cmd.0 {
                 1 => self.open_selected(false),
                 2 => self.open_selected(true),
-                3 => {
-                    aether_core::clipboard::set_text(self.hwnd, &p.to_string_lossy());
-                }
+                3 => self.copy_path(self.selected),
                 4 => {
                     if let Some(n) = p.file_name() {
                         aether_core::clipboard::set_text(self.hwnd, &n.to_string_lossy());
@@ -509,8 +767,8 @@ impl AppState {
         }
     }
 
-    fn open_selected(&self, reveal: bool) {
-        let Some(p) = self.selected_path() else { return };
+    fn open_item(&self, idx: usize, reveal: bool) {
+        let Some(p) = self.path_of(idx) else { return };
         if reveal {
             let dir = p.parent().unwrap_or(&p);
             let files_exe = aether_core::ini::install_dir().join("aetherfiles.exe");
@@ -518,11 +776,20 @@ impl AppState {
                 aether_core::proc::run(Some(self.hwnd), &files_exe, &[dir]);
                 return;
             }
+            let arg = format!("/select,\"{}\"", p.to_string_lossy());
+            let exp = to_wide_z("explorer.exe");
+            let argw = to_wide_z(&arg);
+            let _ = unsafe { ShellExecuteW(None, PCWSTR::null(), pcw(&exp), pcw(&argw), PCWSTR::null(), SW_SHOWNORMAL) };
+            return;
         } else if p.is_file() && aether_shell_core::files::file_ops::activate_file_smart(self.hwnd, &p) {
             return;
         }
         let pw = to_wide_z(&p.to_string_lossy());
         let _ = unsafe { ShellExecuteW(None, PCWSTR::null(), pcw(&pw), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    }
+
+    fn open_selected(&self, reveal: bool) {
+        self.open_item(self.selected, reveal);
     }
 
     fn paint(&mut self, hdc: HDC) {
@@ -535,25 +802,43 @@ impl AppState {
     }
 
     fn paint_inner(&mut self, c: &Canvas) {
+        let today = Today::now();
+        self.sync_preview(today);
+
+        // Remember which row (or its quick action buttons) was hovered before rebuilding hits.
+        let prev_hov_row = self.hover.and_then(|hi| self.hits.get(hi)).and_then(|(_, h)| match *h {
+            Hit::Row(i) | Hit::OpenRow(i) | Hit::Reveal(i) | Hit::CopyPath(i) => Some(i),
+            _ => None,
+        });
+
         c.set_mica(true);
         c.backdrop(self.dark);
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
 
         let dark = self.dark;
-        let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
-        let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
-        let card = if dark { rgba(255, 255, 255, 0.055) } else { rgba(255, 255, 255, 0.86) };
-        let border = if dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.09) };
-        let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
-        let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(238, 238, 244, 0.98) };
-        let sel_bg = if dark { rgba(255, 255, 255, 0.11) } else { rgba(0, 0, 0, 0.07) };
-        let edit_bg = if dark { crate::canvas::tint(true, 0.09) } else { rgba(255, 255, 255, 1.0) };
+        let text = if dark { rgba(242, 244, 250, 1.0) } else { rgba(22, 24, 30, 1.0) };
+        let sub = if dark { rgba(154, 160, 176, 1.0) } else { rgba(96, 102, 116, 1.0) };
+        let sub_dim = if dark { rgba(114, 120, 138, 0.92) } else { rgba(126, 132, 148, 0.92) };
+        let sub_hi = if dark { rgba(196, 204, 222, 1.0) } else { rgba(54, 60, 76, 1.0) };
+        let hi_col = if dark { rgba(112, 176, 255, 1.0) } else { self.accent };
+        let card = if dark { rgba(255, 255, 255, 0.042) } else { rgba(255, 255, 255, 0.88) };
+        let border = if dark { rgba(255, 255, 255, 0.085) } else { rgba(0, 0, 0, 0.09) };
+        let row_div = if dark { rgba(255, 255, 255, 0.05) } else { rgba(0, 0, 0, 0.055) };
+        let btn_bg = if dark { rgba(255, 255, 255, 0.065) } else { rgba(255, 255, 255, 0.92) };
+        let btn_hov = if dark { rgba(255, 255, 255, 0.13) } else { rgba(236, 238, 246, 0.98) };
+        let sel_bg = if dark { rgba(96, 132, 220, 0.14) } else { rgba(48, 106, 224, 0.10) };
+        let row_hov_bg = if dark { rgba(255, 255, 255, 0.055) } else { rgba(0, 0, 0, 0.04) };
+        let edit_bg = if dark { rgba(26, 28, 36, 0.96) } else { rgba(255, 255, 255, 1.0) };
 
         let f_body = Font::new("Segoe UI Variable Text", 12.5, 500, false, self.scale);
-        let f_sub = Font::new("Segoe UI Variable Text", 11.0, 400, false, self.scale);
+        let f_body_hi = Font::new("Segoe UI Variable Text", 12.5, 600, false, self.scale);
+        let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let f_sub_hi = Font::new("Segoe UI Variable Text", 11.5, 600, false, self.scale);
+        let f_hdr = Font::new("Segoe UI Variable Text", 11.0, 500, false, self.scale);
         let f_btn = Font::new("Segoe UI Variable Text", 11.5, 600, true, self.scale);
+        let f_btn_l = Font::new("Segoe UI Variable Text", 11.5, 500, false, self.scale);
+        let f_foot = Font::new("Segoe UI Variable Text", 10.5, 400, false, self.scale);
 
-        // Search input box frame (top y: 12..46)
         let pad = 14.0;
         crate::chrome::draw_titlebar(
             c,
@@ -568,48 +853,93 @@ impl AppState {
         );
 
         let top_off = 36.0f32;
-        let sbox = Rect { left: pad, top: 12.0 + top_off, right: self.w - 232.0, bottom: 46.0 + top_off };
-        c.fill(sbox, 8.0, edit_bg);
-        c.stroke(sbox, 8.0, border, 1.0);
-        c.fill(Rect { left: sbox.left + 6.0, top: sbox.bottom - 2.0, right: sbox.right - 6.0, bottom: sbox.bottom }, 1.0, self.accent);
 
-        let u_r = Rect { left: self.w - 222.0, top: 12.0 + top_off, right: self.w - 164.0, bottom: 46.0 + top_off };
+        // P0 #4: Search input box with left magnifying glass icon + right clear `×` button
+        let sbox = search_box_rect(self.w);
+        c.fill(sbox, 8.0, edit_bg);
+        c.stroke(sbox, 8.0, if dark { rgba(98, 152, 245, 0.55) } else { self.accent }, 1.2);
+        icons::draw_ui_icon(
+            c,
+            UiIcon::Search,
+            Rect { left: sbox.left + 10.0, top: sbox.top + 9.0, right: sbox.left + 26.0, bottom: sbox.top + 25.0 },
+            sub,
+        );
+        if !self.query.is_empty() {
+            let clr_r = Rect { left: sbox.right - 28.0, top: sbox.top + 5.0, right: sbox.right - 4.0, bottom: sbox.bottom - 5.0 };
+            let ci = hits.len();
+            if self.hover == Some(ci) {
+                c.fill(clr_r, 6.0, btn_hov);
+            }
+            icons::draw_ui_icon(
+                c,
+                UiIcon::Clear,
+                Rect { left: clr_r.left + 6.0, top: clr_r.top + 6.0, right: clr_r.right - 6.0, bottom: clr_r.bottom - 6.0 },
+                if self.hover == Some(ci) { text } else { sub },
+            );
+            hits.push((clr_r, Hit::ClearQuery));
+        }
+
+        // P0 #4: Unified segmented pill for `User | All PC`
+        let seg_r = Rect { left: sbox.right + 10.0, top: sbox.top, right: sbox.right + 128.0, bottom: sbox.bottom };
+        c.fill(seg_r, 8.0, if dark { rgba(255, 255, 255, 0.045) } else { rgba(0, 0, 0, 0.05) });
+        c.stroke(seg_r, 8.0, border, 1.0);
+        let seg_mid = seg_r.left + (seg_r.right - seg_r.left) * 0.48;
+        let u_r = Rect { left: seg_r.left + 2.0, top: seg_r.top + 2.0, right: seg_mid, bottom: seg_r.bottom - 2.0 };
+        let d_r = Rect { left: seg_mid, top: seg_r.top + 2.0, right: seg_r.right - 2.0, bottom: seg_r.bottom - 2.0 };
+        let seg_active_bg = if dark { rgba(255, 255, 255, 0.12) } else { rgba(255, 255, 255, 0.98) };
+
         let ui = hits.len();
-        c.fill(u_r, 8.0, if !self.scope_drive { self.accent } else if self.hover == Some(ui) { btn_hov } else { btn_bg });
-        if self.scope_drive { c.stroke(u_r, 8.0, border, 1.0); }
-        c.text("User", &f_btn, u_r, if !self.scope_drive { rgba(255, 255, 255, 1.0) } else { text });
+        if !self.scope_drive {
+            c.fill(u_r, 6.0, seg_active_bg);
+            c.stroke(u_r, 6.0, border, 0.8);
+        } else if self.hover == Some(ui) {
+            c.fill(u_r, 6.0, btn_hov);
+        }
+        c.text("User", &f_btn, u_r, if !self.scope_drive { text } else { sub });
         hits.push((u_r, Hit::ScopeUser));
 
-        let d_r = Rect { left: self.w - 158.0, top: 12.0 + top_off, right: self.w - 104.0, bottom: 46.0 + top_off };
         let di = hits.len();
-        c.fill(d_r, 8.0, if self.scope_drive { self.accent } else if self.hover == Some(di) { btn_hov } else { btn_bg });
-        if !self.scope_drive { c.stroke(d_r, 8.0, border, 1.0); }
-        c.text("All PC", &f_btn, d_r, if self.scope_drive { rgba(255, 255, 255, 1.0) } else { text });
+        if self.scope_drive {
+            c.fill(d_r, 6.0, seg_active_bg);
+            c.stroke(d_r, 6.0, border, 0.8);
+        } else if self.hover == Some(di) {
+            c.fill(d_r, 6.0, btn_hov);
+        }
+        c.text("All PC", &f_btn, d_r, if self.scope_drive { text } else { sub });
         hits.push((d_r, Hit::ScopeDrive));
 
-        let re_r = Rect { left: self.w - 98.0, top: 12.0 + top_off, right: self.w - pad, bottom: 46.0 + top_off };
+        // P0 #4: Separate `Re-index` button with refresh vector icon
+        let re_r = Rect { left: seg_r.right + 10.0, top: sbox.top, right: self.w - pad, bottom: sbox.bottom };
         let ri = hits.len();
         c.fill(re_r, 8.0, if self.hover == Some(ri) { btn_hov } else { btn_bg });
         c.stroke(re_r, 8.0, border, 1.0);
-        c.text("Re-index", &f_btn, re_r, text);
+        icons::draw_ui_icon(
+            c,
+            UiIcon::Refresh,
+            Rect { left: re_r.left + 10.0, top: re_r.top + 9.0, right: re_r.left + 25.0, bottom: re_r.top + 24.0 },
+            text,
+        );
+        c.text("Re-index", &f_btn_l, Rect { left: re_r.left + 28.0, top: re_r.top, right: re_r.right - 6.0, bottom: re_r.bottom }, text);
         hits.push((re_r, Hit::Reindex));
 
-        // Primary category filter pills + collapsible Advanced Filters toggle
+        // Filter bar (y: 54..80 + top_off): left = category chips, right = Filters + Preview Pane
+        let chip_t = 54.0 + top_off;
+        let chip_b = 80.0 + top_off;
         let mut px_cat = pad;
         for cat in CAT_PRIMARY {
             let pw_cat = match cat {
-                CatFilter::All => 46.0,
+                CatFilter::All => 44.0,
                 CatFilter::Folders => 68.0,
                 CatFilter::Apps => 54.0,
                 CatFilter::Docs => 54.0,
                 _ => 60.0,
             };
-            let cr = Rect { left: px_cat, top: 54.0 + top_off, right: px_cat + pw_cat, bottom: 78.0 + top_off };
+            let cr = Rect { left: px_cat, top: chip_t, right: px_cat + pw_cat, bottom: chip_b };
             let ci = hits.len();
             let active = self.cat == cat;
-            c.fill(cr, 12.0, if active { self.accent } else if self.hover == Some(ci) { btn_hov } else { btn_bg });
+            c.fill(cr, 13.0, if active { self.accent } else if self.hover == Some(ci) { btn_hov } else { btn_bg });
             if !active {
-                c.stroke(cr, 12.0, border, 1.0);
+                c.stroke(cr, 13.0, border, 1.0);
             }
             c.text(cat.label(), &f_btn, cr, if active { rgba(255, 255, 255, 1.0) } else { sub });
             hits.push((cr, Hit::Cat(cat)));
@@ -617,41 +947,88 @@ impl AppState {
         }
 
         let active_n = self.active_filter_count();
+        if active_n > 0 {
+            let clr_r = Rect { left: px_cat + 2.0, top: chip_t, right: px_cat + 78.0, bottom: chip_b };
+            let cli = hits.len();
+            c.fill(clr_r, 13.0, if self.hover == Some(cli) { btn_hov } else { btn_bg });
+            c.stroke(clr_r, 13.0, border, 1.0);
+            c.text("Clear all", &f_btn, clr_r, sub);
+            hits.push((clr_r, Hit::ClearFilters));
+        }
+
+        // Right-aligned controls on filter bar: `Preview Pane` toggle (far right) + `Filters ▾`
+        let pv_btn_w = 114.0;
+        let pv_r = Rect { left: self.w - pad - pv_btn_w, top: chip_t, right: self.w - pad, bottom: chip_b };
+        let pvi = hits.len();
+        let pv_on = self.preview_open;
+        let pv_fill = if self.hover == Some(pvi) {
+            btn_hov
+        } else if pv_on {
+            if dark { rgba(255, 255, 255, 0.11) } else { rgba(0, 0, 0, 0.07) }
+        } else {
+            btn_bg
+        };
+        c.fill(pv_r, 7.0, pv_fill);
+        c.stroke(pv_r, 7.0, if pv_on { Color { a: 0.55, ..self.accent } } else { border }, 1.0);
+        let pv_fg = if pv_on { text } else { sub };
+        icons::draw_ui_icon(
+            c,
+            UiIcon::PreviewPane,
+            Rect { left: pv_r.left + 9.0, top: pv_r.top + 6.0, right: pv_r.left + 23.0, bottom: pv_r.bottom - 6.0 },
+            if pv_on { hi_col } else { sub },
+        );
+        c.text("Preview Pane", &f_btn_l, Rect { left: pv_r.left + 27.0, top: pv_r.top, right: pv_r.right - 6.0, bottom: pv_r.bottom }, pv_fg);
+        hits.push((pv_r, Hit::TogglePreview));
+
         let adv_lbl = if active_n > 0 {
             format!("{} ({active_n})", crate::lang::tr("Filters"))
         } else {
             crate::lang::tr("Filters").into_owned()
         };
-        let adv_w = if active_n > 0 { 92.0 } else { 74.0 };
-        let adv_r = Rect { left: px_cat + 4.0, top: 54.0 + top_off, right: px_cat + 4.0 + adv_w, bottom: 78.0 + top_off };
+        let adv_w = if active_n > 0 { 108.0 } else { 90.0 };
+        let adv_r = Rect { left: pv_r.left - 8.0 - adv_w, top: chip_t, right: pv_r.left - 8.0, bottom: chip_b };
         let ai = hits.len();
         let adv_on = self.adv_open || active_n > 0;
-        c.fill(adv_r, 12.0, if self.adv_open { self.accent } else if self.hover == Some(ai) { btn_hov } else { btn_bg });
+        let adv_fill = if self.adv_open {
+            self.accent
+        } else if self.hover == Some(ai) {
+            btn_hov
+        } else {
+            btn_bg
+        };
+        c.fill(adv_r, 7.0, adv_fill);
         if !self.adv_open {
-            c.stroke(adv_r, 12.0, if adv_on { self.accent } else { border }, 1.0);
+            c.stroke(adv_r, 7.0, if adv_on { Color { a: 0.65, ..self.accent } } else { border }, 1.0);
         }
-        c.text(crate::lang::keep(&adv_lbl), &f_btn, adv_r, if self.adv_open { rgba(255, 255, 255, 1.0) } else if adv_on { text } else { sub });
+        let adv_fg = if self.adv_open { rgba(255, 255, 255, 1.0) } else if adv_on { text } else { sub };
+        icons::draw_ui_icon(
+            c,
+            UiIcon::Filter,
+            Rect { left: adv_r.left + 9.0, top: adv_r.top + 6.0, right: adv_r.left + 22.0, bottom: adv_r.bottom - 6.0 },
+            adv_fg,
+        );
+        c.text(
+            crate::lang::keep(&adv_lbl),
+            &f_btn_l,
+            Rect { left: adv_r.left + 26.0, top: adv_r.top, right: adv_r.right - 20.0, bottom: adv_r.bottom },
+            adv_fg,
+        );
+        icons::draw_ui_icon(
+            c,
+            UiIcon::ChevronDown,
+            Rect { left: adv_r.right - 19.0, top: adv_r.top + 7.0, right: adv_r.right - 8.0, bottom: adv_r.bottom - 7.0 },
+            adv_fg,
+        );
         hits.push((adv_r, Hit::ToggleAdv));
-        px_cat = adv_r.right + 6.0;
-
-        if active_n > 0 {
-            let clr_r = Rect { left: px_cat, top: 54.0 + top_off, right: px_cat + 96.0, bottom: 78.0 + top_off };
-            let cli = hits.len();
-            c.fill(clr_r, 12.0, if self.hover == Some(cli) { btn_hov } else { btn_bg });
-            c.stroke(clr_r, 12.0, border, 1.0);
-            c.text("Clear filters", &f_btn, clr_r, sub);
-            hits.push((clr_r, Hit::ClearFilters));
-        }
 
         // Collapsible Advanced Search filter panel
         let list_top = if self.adv_open {
-            let panel = Rect { left: pad, top: 84.0 + top_off, right: self.w - pad, bottom: 184.0 + top_off };
+            let panel = Rect { left: pad, top: 88.0 + top_off, right: self.w - pad, bottom: 186.0 + top_off };
             crate::chrome::draw_card(c, panel, 12.0, dark, card, border);
 
-            // Row 1: Extra Types
             let mut rx = panel.left + 10.0;
             let ry1 = panel.top + 8.0;
-            c.text("Type:", &f_sub, Rect { left: rx, top: ry1 + 3.0, right: rx + 44.0, bottom: ry1 + 21.0 }, sub);
+            c.text("Type:", &f_sub, Rect { left: rx, top: ry1 + 2.0, right: rx + 44.0, bottom: ry1 + 20.0 }, sub);
             rx += 46.0;
             for cat in CAT_EXTRA {
                 let w_p = 70.0;
@@ -660,32 +1037,30 @@ impl AppState {
                 let on = self.cat == cat;
                 c.fill(r, 11.0, if on { self.accent } else if self.hover == Some(hi) { btn_hov } else { btn_bg });
                 if !on { c.stroke(r, 11.0, border, 1.0); }
-                c.text(cat.label(), &f_sub, r, if on { rgba(255, 255, 255, 1.0) } else { text });
+                c.text(cat.label(), &f_btn, r, if on { rgba(255, 255, 255, 1.0) } else { text });
                 hits.push((r, Hit::Cat(cat)));
                 rx += w_p + 5.0;
             }
 
-            // Row 2: Date & Size
             let mut rx = panel.left + 10.0;
             let ry2 = panel.top + 38.0;
-            c.text("Date:", &f_sub, Rect { left: rx, top: ry2 + 3.0, right: rx + 44.0, bottom: ry2 + 21.0 }, sub);
+            c.text("Date:", &f_sub, Rect { left: rx, top: ry2 + 2.0, right: rx + 44.0, bottom: ry2 + 20.0 }, sub);
             rx += 46.0;
             for df in DateFilter::ALL {
-                let w_p = if df == DateFilter::Today { 54.0 } else { 78.0 };
+                let w_p = if df == DateFilter::Today { 56.0 } else { 78.0 };
                 let r = Rect { left: rx, top: ry2, right: rx + w_p, bottom: ry2 + 22.0 };
                 let hi = hits.len();
                 let on = self.date_filter == df;
                 c.fill(r, 11.0, if on { self.accent } else if self.hover == Some(hi) { btn_hov } else { btn_bg });
                 if !on { c.stroke(r, 11.0, border, 1.0); }
-                c.text(df.label(), &f_sub, r, if on { rgba(255, 255, 255, 1.0) } else { text });
+                c.text(df.label(), &f_btn, r, if on { rgba(255, 255, 255, 1.0) } else { text });
                 hits.push((r, Hit::Date(df)));
                 rx += w_p + 5.0;
             }
 
-            // Row 3: Size + Tag + Inside files + Hidden files
             let mut rx = panel.left + 10.0;
             let ry3 = panel.top + 68.0;
-            c.text("Size:", &f_sub, Rect { left: rx, top: ry3 + 3.0, right: rx + 44.0, bottom: ry3 + 21.0 }, sub);
+            c.text("Size:", &f_sub, Rect { left: rx, top: ry3 + 2.0, right: rx + 44.0, bottom: ry3 + 20.0 }, sub);
             rx += 46.0;
             for sf in SizeFilter::ALL {
                 let w_p = if sf == SizeFilter::Any { 64.0 } else { 62.0 };
@@ -694,7 +1069,7 @@ impl AppState {
                 let on = self.size_filter == sf;
                 c.fill(r, 11.0, if on { self.accent } else if self.hover == Some(hi) { btn_hov } else { btn_bg });
                 if !on { c.stroke(r, 11.0, border, 1.0); }
-                c.text(sf.label(), &f_sub, r, if on { rgba(255, 255, 255, 1.0) } else { text });
+                c.text(sf.label(), &f_btn, r, if on { rgba(255, 255, 255, 1.0) } else { text });
                 hits.push((r, Hit::Size(sf)));
                 rx += w_p + 5.0;
             }
@@ -703,22 +1078,22 @@ impl AppState {
                 Some(t) => format!("{}: {t}", crate::lang::tr("Tag")),
                 None => format!("{}: {}", crate::lang::tr("Tag"), crate::lang::tr("Any")),
             };
-            let tr = Rect { left: rx, top: ry3, right: (rx + 108.0).min(panel.right - 10.0), bottom: ry3 + 22.0 };
+            let tr = Rect { left: rx, top: ry3, right: (rx + 106.0).min(panel.right - 10.0), bottom: ry3 + 22.0 };
             if tr.right > tr.left + 40.0 {
                 let ti = hits.len();
                 let on = self.tag_filter.is_some();
                 c.fill(tr, 11.0, if on { self.accent } else if self.hover == Some(ti) { btn_hov } else { btn_bg });
                 if !on { c.stroke(tr, 11.0, border, 1.0); }
-                c.text(crate::lang::keep(&tag_lbl), &f_sub, tr, if on { rgba(255, 255, 255, 1.0) } else { text });
+                c.text(crate::lang::keep(&tag_lbl), &f_btn, tr, if on { rgba(255, 255, 255, 1.0) } else { text });
                 hits.push((tr, Hit::TagCycle));
                 rx = tr.right + 5.0;
             }
-            let cr = Rect { left: rx, top: ry3, right: (rx + 90.0).min(panel.right - 10.0), bottom: ry3 + 22.0 };
+            let cr = Rect { left: rx, top: ry3, right: (rx + 88.0).min(panel.right - 10.0), bottom: ry3 + 22.0 };
             if cr.right > cr.left + 40.0 {
                 let ci = hits.len();
                 c.fill(cr, 11.0, if self.search_content { self.accent } else if self.hover == Some(ci) { btn_hov } else { btn_bg });
                 if !self.search_content { c.stroke(cr, 11.0, border, 1.0); }
-                c.text("Inside files", &f_sub, cr, if self.search_content { rgba(255, 255, 255, 1.0) } else { text });
+                c.text("Inside files", &f_btn, cr, if self.search_content { rgba(255, 255, 255, 1.0) } else { text });
                 hits.push((cr, Hit::ToggleContent));
                 rx = cr.right + 5.0;
             }
@@ -727,112 +1102,259 @@ impl AppState {
                 let hi = hits.len();
                 c.fill(hr, 11.0, if self.only_hidden { self.accent } else if self.hover == Some(hi) { btn_hov } else { btn_bg });
                 if !self.only_hidden { c.stroke(hr, 11.0, border, 1.0); }
-                c.text("Hidden only", &f_sub, hr, if self.only_hidden { rgba(255, 255, 255, 1.0) } else { text });
+                c.text("Hidden only", &f_btn, hr, if self.only_hidden { rgba(255, 255, 255, 1.0) } else { text });
                 hits.push((hr, Hit::ToggleHidden));
             }
-            192.0 + top_off
+            194.0 + top_off
         } else {
-            86.0 + top_off
+            88.0 + top_off
         };
 
-        // Results table
-        let list_r = Rect { left: pad, top: list_top, right: self.w - pad, bottom: self.h - 32.0 };
+        // Main content split: Results Table + optional P2 Quick Details / Preview Pane (~300 DIP)
+        let pv_show = self.preview_visible();
+        let list_right = if pv_show { self.w - pad - PREVIEW_W - 10.0 } else { self.w - pad };
+        let list_r = Rect { left: pad, top: list_top, right: list_right, bottom: self.h - 32.0 };
         crate::chrome::draw_card(c, list_r, 12.0, dark, card, border);
 
-        // Sortable Column headers
-        let col_arrow = |col: SortCol| -> &'static str {
-            if self.sort_col == col { if self.sort_asc { " \u{25B4}" } else { " \u{25BE}" } } else { "" }
-        };
-        let hdr_name = Rect { left: list_r.left + 32.0, top: list_r.top + 3.0, right: list_r.left + 266.0, bottom: list_r.top + 25.0 };
-        let hdr_path = Rect { left: list_r.left + 276.0, top: list_r.top + 3.0, right: list_r.right - 150.0, bottom: list_r.top + 25.0 };
-        let hdr_size = Rect { left: list_r.right - 140.0, top: list_r.top + 3.0, right: list_r.right - 64.0, bottom: list_r.top + 25.0 };
-        c.text(&format!("{}{}", crate::lang::tr("Name"), col_arrow(SortCol::Name)), &f_sub, hdr_name, if self.sort_col == SortCol::Name { text } else { sub });
-        c.text(&format!("{}{}", crate::lang::tr("Path"), col_arrow(SortCol::Path)), &f_sub, hdr_path, if self.sort_col == SortCol::Path { text } else { sub });
-        c.text(&format!("{}{}", crate::lang::tr("Size"), col_arrow(SortCol::Size)), &f_sub, hdr_size, if self.sort_col == SortCol::Size { text } else { sub });
-        hits.push((hdr_name, Hit::Sort(SortCol::Name)));
-        hits.push((hdr_path, Hit::Sort(SortCol::Path)));
-        hits.push((hdr_size, Hit::Sort(SortCol::Size)));
-        c.line(list_r.left, list_r.top + 26.0, list_r.right, list_r.top + 26.0, border, 1.0);
+        // Adaptive 4-column layout: Name | Path | Modified | Size (right-aligned) | Hover/Selected Quick Actions (88 DIP)
+        let table_w = (list_r.right - list_r.left).max(320.0);
+        let actions_w = 88.0;
+        let size_w = 78.0;
+        let mod_w = 104.0;
+        let size_r = list_r.right - actions_w - 8.0;
+        let size_l = size_r - size_w;
+        let mod_r = size_l - 12.0;
+        let mod_l = mod_r - mod_w;
+        let name_l = list_r.left + 38.0;
+        let remain = (mod_l - name_l - 16.0).max(120.0);
+        let name_w = (remain * 0.44).clamp(130.0, 260.0);
+        let name_r = name_l + name_w;
+        let path_l = name_r + 12.0;
+        let path_r = (mod_l - 10.0).max(path_l + 40.0);
+        let _ = table_w;
 
-        let body_r = Rect { left: list_r.left, top: list_r.top + 27.0, right: list_r.right, bottom: list_r.bottom };
+        // Sortable column headers
+        let (vis_sort, vis_asc) = self.effective_sort_visual();
+        let col_arrow = |col: SortCol| -> &'static str {
+            if vis_sort == col { if vis_asc { " \u{2191}" } else { " \u{2193}" } } else { "" }
+        };
+        let hdr_t = list_r.top + 4.0;
+        let hdr_b = list_r.top + 28.0;
+        let hdr_name = Rect { left: list_r.left + 12.0, top: hdr_t, right: name_r, bottom: hdr_b };
+        let hdr_path = Rect { left: path_l, top: hdr_t, right: path_r, bottom: hdr_b };
+        let hdr_mod = Rect { left: mod_l, top: hdr_t, right: mod_r, bottom: hdr_b };
+        let hdr_size = Rect { left: size_l, top: hdr_t, right: size_r, bottom: hdr_b };
+
+        for (col, hr, label, right_align) in [
+            (SortCol::Name, hdr_name, "Name", false),
+            (SortCol::Path, hdr_path, "Path", false),
+            (SortCol::Modified, hdr_mod, "Modified", false),
+            (SortCol::Size, hdr_size, "Size", true),
+        ] {
+            let hi = hits.len();
+            if self.hover == Some(hi) {
+                c.fill(hr, 5.0, row_hov_bg);
+            }
+            let txt = format!("{}{}", crate::lang::tr(label), col_arrow(col));
+            let col_ink = if vis_sort == col { text } else { sub };
+            if right_align {
+                draw_right_text(c, &txt, &f_hdr, hr, col_ink);
+            } else {
+                c.text(crate::lang::keep(&txt), &f_hdr, hr, col_ink);
+            }
+            hits.push((hr, Hit::Sort(col)));
+        }
+        c.line(list_r.left, list_r.top + 30.0, list_r.right, list_r.top + 30.0, border, 1.0);
+
+        let body_r = Rect { left: list_r.left, top: list_r.top + 31.0, right: list_r.right, bottom: list_r.bottom };
         c.set_clip(Some(body_r));
 
-        let f_badge = Font::new("Segoe UI Variable Text", 9.5, 700, true, self.scale);
-        {
-            let mut y = body_r.top + 4.0 - c.glide(1, self.scroll);
-            for (mi, &it) in self.matched.iter().enumerate() {
-                let rr = Rect { left: body_r.left + 6.0, top: y, right: body_r.right - 6.0, bottom: y + 28.0 };
-                if rr.bottom >= body_r.top && rr.top <= body_r.bottom {
-                    {
-                        let is_dir = it.file == pcindex::NONE;
-                        let name_s = self.index.name(it);
-                        let sz = self.index.size(it);
-                        let dir_str = self.index.folder(it);
-                        let idx = hits.len();
-                        if mi == self.selected {
-                            c.fill(rr, 4.0, sel_bg);
-                            c.fill(Rect { left: rr.left + 2.0, top: rr.top + 5.0, right: rr.left + 5.0, bottom: rr.bottom - 5.0 }, 1.5, self.accent);
-                        } else if self.hover == Some(idx) {
-                            c.fill(rr, 4.0, btn_bg);
-                        }
-                        // Color-coded type badge for instant visual scanning
-                        let (badge_col, badge_txt) = if is_dir {
-                            (rgba(232, 178, 56, 0.24), "D")
-                        } else if has_ext(crate::lang::keep(name_s), &["exe", "msi", "lnk"]) {
-                            (rgba(74, 158, 255, 0.24), "A")
-                        } else if has_ext(crate::lang::keep(name_s), &["png", "jpg", "jpeg", "webp", "mp3", "mp4", "mkv"]) {
-                            (rgba(232, 102, 168, 0.24), "M")
-                        } else if has_ext(crate::lang::keep(name_s), &["rs", "py", "ts", "js", "json", "toml", "md", "pdf", "docx", "txt"]) {
-                            (rgba(62, 198, 134, 0.24), "F")
-                        } else {
-                            (rgba(160, 164, 176, 0.18), "·")
-                        };
-                        let br = Rect { left: rr.left + 9.0, top: rr.top + 5.0, right: rr.left + 27.0, bottom: rr.bottom - 5.0 };
-                        c.fill(br, 4.0, badge_col);
-                        c.text(badge_txt, &f_badge, br, text);
+        let terms = query_terms(&self.query);
+        let mut y = body_r.top + 4.0 - c.glide(1, self.scroll);
+        for (mi, &it) in self.matched.iter().enumerate() {
+            let rr = Rect { left: body_r.left + 6.0, top: y, right: body_r.right - 6.0, bottom: y + ROW_H };
+            if rr.bottom >= body_r.top && rr.top <= body_r.bottom {
+                let is_dir = it.file == pcindex::NONE;
+                let name_s = self.index.name(it);
+                let sz = self.index.size(it);
+                let mins = self.index.modified_minutes(it);
+                let dir_str = self.index.folder(it);
+                let is_sel = mi == self.selected;
+                let is_hov = prev_hov_row == Some(mi);
 
-                        c.text(crate::lang::keep(name_s), &f_body, Rect { left: rr.left + 33.0, top: rr.top + 4.0, right: rr.left + 268.0, bottom: rr.bottom - 2.0 }, text);
-                        c.text(crate::lang::keep(&dir_str), &f_sub, Rect { left: rr.left + 274.0, top: rr.top + 6.0, right: rr.right - 146.0, bottom: rr.bottom - 2.0 }, sub);
-                        if !is_dir {
-                            c.text(&fmt_bytes(sz), &f_sub, Rect { left: rr.right - 140.0, top: rr.top + 6.0, right: rr.right - 64.0, bottom: rr.bottom - 2.0 }, sub);
+                if is_sel {
+                    c.fill(rr, 6.0, sel_bg);
+                    c.fill(
+                        Rect { left: rr.left + 1.0, top: rr.top + 6.0, right: rr.left + 4.0, bottom: rr.bottom - 6.0 },
+                        1.5,
+                        self.accent,
+                    );
+                } else if is_hov {
+                    c.fill(rr, 6.0, row_hov_bg);
+                }
+
+                // Subtle horizontal row divider
+                c.line(rr.left + 8.0, rr.bottom + 0.5, rr.right - 8.0, rr.bottom + 0.5, row_div, 1.0);
+
+                // P0 #1: Clean vector category icon (16x16 DIP)
+                let icon_r = Rect { left: rr.left + 12.0, top: rr.top + 9.0, right: rr.left + 28.0, bottom: rr.top + 25.0 };
+                icons::draw_file_icon(c, FileKind::classify(name_s, is_dir), icon_r, dark);
+
+                // P1 #2: Name with query substring highlight
+                draw_highlighted_text(
+                    c,
+                    name_s,
+                    &terms,
+                    &f_body,
+                    &f_body_hi,
+                    Rect { left: name_l, top: rr.top + 2.0, right: name_r, bottom: rr.bottom - 2.0 },
+                    text,
+                    hi_col,
+                );
+
+                // P1 #2: Two-tone Path (dimmer prefix, brighter last parent folder)
+                draw_two_tone_path(
+                    c,
+                    &dir_str,
+                    &terms,
+                    &f_sub,
+                    &f_sub_hi,
+                    Rect { left: path_l, top: rr.top + 2.0, right: path_r, bottom: rr.bottom - 2.0 },
+                    sub_dim,
+                    sub_hi,
+                    hi_col,
+                );
+
+                // P0 #3: Relative Modified column
+                let mod_txt = fmt_modified_mins(mins, today);
+                c.text(
+                    crate::lang::keep(&mod_txt),
+                    &f_sub,
+                    Rect { left: mod_l, top: rr.top + 2.0, right: mod_r, bottom: rr.bottom - 2.0 },
+                    if is_sel { text } else { sub },
+                );
+
+                // P0 #3: Right-aligned tabular Size column
+                let sz_txt = if is_dir { "\u{2014}".to_string() } else { fmt_bytes(sz) };
+                draw_right_text(
+                    c,
+                    &sz_txt,
+                    &f_sub,
+                    Rect { left: size_l, top: rr.top + 2.0, right: size_r, bottom: rr.bottom - 2.0 },
+                    if is_sel { text } else { sub },
+                );
+
+                // Register row hit first so action buttons drawn on top win clicks!
+                hits.push((rr, Hit::Row(mi)));
+
+                // P0 #2: 3 hover/selected quick-action icon buttons (Open, Reveal in Folder, Copy Path)
+                if is_sel || is_hov {
+                    let act_sz = 24.0;
+                    let act_gap = 4.0;
+                    let act_y = rr.top + (ROW_H - act_sz) * 0.5;
+                    let mut ax = rr.right - 8.0 - (act_sz * 3.0 + act_gap * 2.0);
+                    for (icon_k, hit_k) in [
+                        (UiIcon::OpenExternal, Hit::OpenRow(mi)),
+                        (UiIcon::RevealFolder, Hit::Reveal(mi)),
+                        (UiIcon::Copy, Hit::CopyPath(mi)),
+                    ] {
+                        let br = Rect { left: ax, top: act_y, right: ax + act_sz, bottom: act_y + act_sz };
+                        let bi = hits.len();
+                        let b_hov = self.hover == Some(bi);
+                        if b_hov {
+                            c.fill(br, 6.0, btn_hov);
                         }
-                        let rv = Rect { left: rr.right - 56.0, top: rr.top + 3.0, right: rr.right - 6.0, bottom: rr.bottom - 3.0 };
-                        c.fill(rv, 4.0, btn_bg);
-                        c.stroke(rv, 4.0, border, 1.0);
-                        c.text("Show", &f_btn, rv, text);
-                        hits.push((rr, Hit::Row(mi)));
-                        hits.push((rv, Hit::Reveal(mi)));
+                        icons::draw_ui_icon(
+                            c,
+                            icon_k,
+                            Rect { left: br.left + 5.0, top: br.top + 5.0, right: br.right - 5.0, bottom: br.bottom - 5.0 },
+                            if b_hov { text } else { sub_hi },
+                        );
+                        hits.push((br, hit_k));
+                        ax += act_sz + act_gap;
                     }
                 }
-                y += 30.0;
             }
+            y += ROW_STEP;
         }
         c.set_clip(None);
 
-        // Status footer
-        let st_txt = if self.index_done {
-            let shown = if self.hidden_hits > 0 {
-                format!("Top {} of {} matches", self.matched.len(), self.matched.len() + self.hidden_hits)
-            } else {
-                format!("{} matches", self.matched.len())
-            };
-            format!("{}  |  {} files and folders, {} in {} ms", shown, self.total_indexed, self.index_note, self.index_ms)
-        } else if self.index.is_empty() {
-            "Reading all drives for the first time. This takes a moment, only once\u{2026}".into()
+        // Minimal vertical scroll thumb on right edge of table card when list overflows
+        let content_h = self.matched.len() as f32 * ROW_STEP + 8.0;
+        let view_h = (body_r.bottom - body_r.top).max(1.0);
+        if content_h > view_h {
+            let max_s = (content_h - view_h).max(1.0);
+            let track_h = (view_h - 10.0).max(1.0);
+            let thumb_h = (track_h * view_h / content_h).clamp(24.0, track_h);
+            let ty = body_r.top + 5.0 + (track_h - thumb_h) * (self.scroll / max_s).clamp(0.0, 1.0);
+            c.fill(
+                Rect { left: body_r.right - 6.0, top: ty, right: body_r.right - 2.0, bottom: ty + thumb_h },
+                2.0,
+                if dark { rgba(255, 255, 255, 0.22) } else { rgba(0, 0, 0, 0.22) },
+            );
+        }
+
+        // P2: Right-hand Quick Details / Preview Pane (~300 DIP)
+        if pv_show {
+            let pv_pane = Rect { left: list_r.right + 10.0, top: list_top, right: self.w - pad, bottom: self.h - 32.0 };
+            preview::paint_pane(c, pv_pane, self.scale, dark, self.accent, self.hover, self.preview_cache.as_ref(), &mut hits);
+        }
+
+        // P1 #3: Clean Footer — green status dot + thousand-separated counts on left, shortcut legend on right
+        let foot_t = self.h - 26.0;
+        let foot_b = self.h - 6.0;
+        let dot_col = if self.index_done {
+            rgba(56, 214, 122, 1.0)
         } else {
-            format!("{} matches  |  looking for changes\u{2026}", self.matched.len() + self.hidden_hits)
+            rgba(246, 186, 62, 1.0)
         };
-        let st_txt = if self.index_done && self.late {
-            format!("{} \u{b7} {}", crate::lang::tr("Time ran out, so some results may be missing"), crate::lang::tr(&st_txt))
-        } else if let Some(how) = self.how.as_ref().filter(|_| self.index_done) {
-            format!("{how} \u{b7} {}", crate::lang::tr(&st_txt))
-        } else if self.index_done && self.index.is_full() {
-            format!("{} \u{b7} {}", crate::lang::tr("More than 4 million files: some are not in the index"), crate::lang::tr(&st_txt))
+        c.circle(pad + 4.0, (foot_t + foot_b) * 0.5, 3.2, dot_col);
+
+        let copied_msg = self.copied_until.is_some_and(|t| Instant::now() < t);
+        let st_txt = if copied_msg {
+            "Path copied to clipboard".to_string()
+        } else if self.search_content && self.search.is_some() {
+            "Searching inside files\u{2026}".to_string()
+        } else if self.index_done {
+            let shown = if self.hidden_hits > 0 {
+                format!("{} of {} matches", fmt_num(self.matched.len()), fmt_num(self.matched.len() + self.hidden_hits))
+            } else {
+                format!("{} matches", fmt_num(self.matched.len()))
+            };
+            format!("{} \u{b7} {} items indexed in {} ms", shown, fmt_num(self.total_indexed), fmt_num(self.index_ms as usize))
+        } else if self.index.is_empty() {
+            "Reading all drives for the first time\u{2026}".to_string()
+        } else {
+            format!("{} matches \u{b7} refreshing index\u{2026}", fmt_num(self.matched.len() + self.hidden_hits))
+        };
+        let st_txt = if !copied_msg && self.index_done && self.late {
+            format!("{} \u{b7} {}", crate::lang::tr("Time ran out"), st_txt)
+        } else if let Some(how) = self.how.as_ref().filter(|_| !copied_msg && self.index_done) {
+            format!("{how} \u{b7} {st_txt}")
         } else {
             st_txt
         };
-        let st_txt = if self.search_content && self.search.is_some() { "Searching\u{2026}".into() } else { st_txt };
-        c.text(&st_txt, &f_sub, Rect { left: pad, top: self.h - 24.0, right: self.w - pad, bottom: self.h - 6.0 }, sub);
+
+        let legend = "\u{2191}\u{2193} Navigate  \u{b7}  Enter Open  \u{b7}  Ctrl+Enter Reveal  \u{b7}  Ctrl+C Copy path";
+        let leg_w = c.text_w(crate::lang::keep(legend), &f_foot);
+        let left_w = c.text_w(crate::lang::keep(&st_txt), &f_foot);
+        let show_legend = self.w - pad * 2.0 > left_w + leg_w + 36.0;
+        let left_r = if show_legend { self.w - pad - leg_w - 16.0 } else { self.w - pad };
+        c.text(
+            crate::lang::keep(&st_txt),
+            &f_foot,
+            Rect { left: pad + 13.0, top: foot_t, right: left_r, bottom: foot_b },
+            if copied_msg { dot_col } else { sub },
+        );
+        if show_legend {
+            draw_right_text(
+                c,
+                legend,
+                &f_foot,
+                Rect { left: left_r + 8.0, top: foot_t, right: self.w - pad, bottom: foot_b },
+                sub_dim,
+            );
+        }
 
         self.hits = hits;
     }
@@ -849,11 +1371,9 @@ impl AppState {
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_GETMINMAXINFO {
-        crate::app_frame::keep_min_size(h, lp, 600.0, 400.0);
+        crate::app_frame::keep_min_size(h, lp, 640.0, 420.0);
         return LRESULT(0);
     }
-    // Windows can send a message while an earlier one is still using the state (a resize that repaints a
-    // child, for example). It gets the default handling instead of ending the app.
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
@@ -866,7 +1386,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if !st.edit_brush.0.is_null() {
                     let _ = DeleteObject(HGDIOBJ(st.edit_brush.0));
                 }
-                st.edit_brush = CreateSolidBrush(if st.dark { COLORREF(0x0024_2020) } else { COLORREF(0x00FF_FFFF) });
+                st.edit_brush = CreateSolidBrush(if st.dark { COLORREF(0x0024_1C1A) } else { COLORREF(0x00FF_FFFF) });
                 if !st.edit.0.is_null() {
                     let th = to_wide_z(if st.dark { "DarkMode_Explorer" } else { "Explorer" });
                     let _ = SetWindowTheme(st.edit, pcw(&th), PCWSTR::null());
@@ -918,13 +1438,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 st.w = (pw / st.scale).max(1.0);
                 st.h = (ph / st.scale).max(1.0);
                 (!st.edit.0.is_null()).then(|| {
-                    (
-                        st.edit,
-                        (24.0 * st.scale).round() as i32,
-                        (54.0 * st.scale).round() as i32,
-                        ((st.w - 266.0).max(80.0) * st.scale).round() as i32,
-                        (22.0 * st.scale).round() as i32,
-                    )
+                    let (x, y, ew, eh) = edit_child_rect(st.w, st.scale);
+                    (st.edit, x, y, ew, eh)
                 })
             });
             if let Some((ed, x, y, w, hh)) = move_info {
@@ -938,8 +1453,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return STATE.with(|c| {
                 if let Ok(b) = c.try_borrow() {
                     if let Some(st) = b.as_ref() {
-                        SetTextColor(hdc, if st.dark { COLORREF(0x00F5_F5F8) } else { COLORREF(0x0018_181C) });
-                        SetBkColor(hdc, if st.dark { COLORREF(0x0024_2020) } else { COLORREF(0x00FF_FFFF) });
+                        SetTextColor(hdc, if st.dark { COLORREF(0x00FA_F4F2) } else { COLORREF(0x0018_181C) });
+                        SetBkColor(hdc, if st.dark { COLORREF(0x0024_1C1A) } else { COLORREF(0x00FF_FFFF) });
                         return LRESULT(st.edit_brush.0 as isize);
                     }
                 }
@@ -955,6 +1470,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let got = GetWindowTextW(st.edit, &mut buf) as usize;
                         st.query = String::from_utf16_lossy(&buf[..got]);
                         st.open_when_found = false;
+                        st.scroll = 0.0;
                         st.refilter();
                         let _ = InvalidateRect(Some(h), None, false);
                     }
@@ -963,7 +1479,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
         }
         WM_ACTIVATE if wp.0 & 0xFFFF != 0 => {
-            // Back from another app: files may have changed.
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if st.index_done && !st.custom && st.looked.elapsed().as_secs() >= 5 {
@@ -1065,8 +1580,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    let max_s = (st.matched.len() as f32 * 30.0 - (st.h - 166.0)).max(0.0);
-                    st.scroll = (st.scroll - delta * 60.0).clamp(0.0, max_s);
+                    let view_h = st.list_viewport_h();
+                    let max_s = (st.matched.len() as f32 * ROW_STEP - view_h + 8.0).max(0.0);
+                    st.scroll = (st.scroll - delta * ROW_STEP * 3.0).clamp(0.0, max_s);
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });
@@ -1086,11 +1602,26 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         match st.hits[idx].1 {
-                            Hit::Row(i) => st.selected = i,
+                            Hit::Row(i) => {
+                                st.selected = i;
+                                st.sync_preview(Today::now());
+                            }
+                            Hit::OpenRow(i) => {
+                                st.selected = i;
+                                st.open_item(i, false);
+                            }
                             Hit::Reveal(i) => {
                                 st.selected = i;
-                                st.open_selected(true);
+                                st.open_item(i, true);
                             }
+                            Hit::CopyPath(i) => {
+                                st.selected = i;
+                                st.copy_path(i);
+                            }
+                            Hit::PreviewOpen => st.open_selected(false),
+                            Hit::PreviewReveal => st.open_selected(true),
+                            Hit::PreviewCopy => st.copy_path(st.selected),
+                            Hit::ClearQuery => st.clear_query(),
                             Hit::Cat(cat) => {
                                 st.cat = if st.cat == cat { CatFilter::All } else { cat };
                                 st.scroll = 0.0;
@@ -1098,6 +1629,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             }
                             Hit::ToggleAdv => {
                                 st.adv_open = !st.adv_open;
+                            }
+                            Hit::TogglePreview => {
+                                st.preview_open = !st.preview_open;
+                                if st.preview_open {
+                                    st.sync_preview(Today::now());
+                                }
                             }
                             Hit::ClearFilters => {
                                 st.cat = CatFilter::All;
@@ -1146,12 +1683,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                 st.refilter();
                             }
                             Hit::Sort(col) => {
-                                if st.sort_col == col {
-                                    st.sort_asc = !st.sort_asc;
+                                let (cur_col, cur_asc) = st.effective_sort_visual();
+                                if cur_col == col {
+                                    st.sort_col = col;
+                                    st.sort_asc = !cur_asc;
                                 } else {
                                     st.sort_col = col;
-                                    st.sort_asc = col != SortCol::Size;
+                                    st.sort_asc = !matches!(col, SortCol::Size | SortCol::Modified);
                                 }
+                                st.scroll = 0.0;
                                 st.refilter();
                             }
                             Hit::ScopeUser | Hit::ScopeDrive | Hit::Reindex => {
@@ -1195,11 +1735,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
-                        if let Hit::Row(i) | Hit::Reveal(i) = st.hits[idx].1 {
+                        if let Hit::Row(i) | Hit::OpenRow(i) | Hit::Reveal(i) | Hit::CopyPath(i) = st.hits[idx].1 {
                             st.selected = i;
+                            st.sync_preview(Today::now());
                             let _ = InvalidateRect(Some(h), None, false);
                             st.show_row_menu();
-                            // What arrived while the menu was open was not taken.
                             if st.search.is_some() || !st.index_done {
                                 st.refilter();
                             }
@@ -1213,12 +1753,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let vk = wp.0 as u16;
             let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
             let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
-            if ctrl && shift && vk == b'C' as u16 {
+            if ctrl && vk == b'C' as u16 {
                 STATE.with(|c| {
-                    if let Some(st) = c.borrow().as_ref() {
-                        if let Some(p) = st.selected_path() {
-                            aether_core::clipboard::set_text(h, &p.to_string_lossy());
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        st.copy_path(st.selected);
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                });
+                return LRESULT(0);
+            }
+            if ctrl && !shift && vk == b'P' as u16 {
+                STATE.with(|c| {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        st.preview_open = !st.preview_open;
+                        if st.preview_open {
+                            st.sync_preview(Today::now());
                         }
+                        let _ = InvalidateRect(Some(h), None, false);
                     }
                 });
                 return LRESULT(0);
@@ -1227,14 +1778,34 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if vk == VK_DOWN.0 && st.selected + 1 < st.matched.len() {
                         st.selected += 1;
+                        st.ensure_selected_visible();
+                        st.sync_preview(Today::now());
                     } else if vk == VK_UP.0 && st.selected > 0 {
                         st.selected -= 1;
+                        st.ensure_selected_visible();
+                        st.sync_preview(Today::now());
+                    } else if vk == VK_NEXT.0 && !st.matched.is_empty() {
+                        let page = (st.list_viewport_h() / ROW_STEP).max(1.0) as usize;
+                        st.selected = (st.selected + page).min(st.matched.len() - 1);
+                        st.ensure_selected_visible();
+                        st.sync_preview(Today::now());
+                    } else if vk == VK_PRIOR.0 && !st.matched.is_empty() {
+                        let page = (st.list_viewport_h() / ROW_STEP).max(1.0) as usize;
+                        st.selected = st.selected.saturating_sub(page);
+                        st.ensure_selected_visible();
+                        st.sync_preview(Today::now());
+                    } else if vk == VK_RETURN.0 && ctrl {
+                        st.open_selected(true);
                     } else if vk == VK_RETURN.0 && st.search.is_some() {
                         st.open_when_found = true;
                     } else if vk == VK_RETURN.0 {
                         st.open_selected(false);
                     } else if vk == VK_ESCAPE.0 {
-                        let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                        if !st.query.is_empty() {
+                            st.clear_query();
+                        } else {
+                            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                        }
                     }
                     let _ = InvalidateRect(Some(h), None, false);
                 }
@@ -1287,8 +1858,8 @@ pub fn run() -> i32 {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            (920.0 * scale).round() as i32,
-            (600.0 * scale).round() as i32,
+            (1140.0 * scale).round() as i32,
+            (680.0 * scale).round() as i32,
             None,
             None,
             Some(inst.into()),
@@ -1309,6 +1880,8 @@ pub fn run() -> i32 {
     let mut cr = RECT::default();
     unsafe { let _ = GetClientRect(hwnd, &mut cr); }
     let wdpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
+    let init_w = (cr.right as f32 / wdpi).max(1.0);
+    let (ex, ey, ew, eh) = edit_child_rect(init_w, wdpi);
 
     let edit_cls = to_wide_z("EDIT");
     let empty = to_wide_z("");
@@ -1318,10 +1891,10 @@ pub fn run() -> i32 {
             pcw(&edit_cls),
             pcw(&empty),
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-            (24.0 * wdpi).round() as i32,
-            (54.0 * wdpi).round() as i32,
-            (680.0 * wdpi).round() as i32,
-            (22.0 * wdpi).round() as i32,
+            ex,
+            ey,
+            ew,
+            eh,
             Some(hwnd),
             Some(HMENU(ID_QUERY as *mut c_void)),
             Some(inst.into()),
@@ -1330,7 +1903,7 @@ pub fn run() -> i32 {
     }
     .unwrap_or_default();
 
-    let face = to_wide_z("Segoe UI");
+    let face = to_wide_z("Segoe UI Variable Text");
     let edit_font = unsafe {
         CreateFontW(
             -((14.0 * wdpi).round() as i32),
@@ -1338,9 +1911,9 @@ pub fn run() -> i32 {
             DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, pcw(&face),
         )
     };
-    let edit_brush = unsafe { CreateSolidBrush(if dark { COLORREF(0x0024_2020) } else { COLORREF(0x00FF_FFFF) }) };
+    let edit_brush = unsafe { CreateSolidBrush(if dark { COLORREF(0x0024_1C1A) } else { COLORREF(0x00FF_FFFF) }) };
     if !edit.0.is_null() {
-        let cue = to_wide_z(&crate::lang::tr("Search files, for example *.rs or ext:pdf size:>5mb"));
+        let cue = to_wide_z(&crate::lang::tr("Search files, e.g. *.rs or ext:pdf size:>5mb"));
         let th = to_wide_z(if dark { "DarkMode_Explorer" } else { "Explorer" });
         unsafe {
             let _ = SetWindowTheme(edit, pcw(&th), PCWSTR::null());
@@ -1363,7 +1936,6 @@ pub fn run() -> i32 {
             scope_pc = true;
         }
     }
-    // Folders the index leaves out (caches, Windows itself, other drives) are read just for this window.
     let known = pcindex::saved();
     let custom = custom_roots.iter().any(|r| known.as_ref().is_none_or(|i| i.dir_of(r).is_none_or(|d| i.is_closed(d))));
     drop(known);
@@ -1379,7 +1951,7 @@ pub fn run() -> i32 {
             dark,
             accent: accent_color(),
             scale: wdpi,
-            w: (cr.right as f32 / wdpi).max(1.0),
+            w: init_w,
             h: (cr.bottom as f32 / wdpi).max(1.0),
             query: init_query.clone(),
             scope_drive: scope_pc,
@@ -1390,8 +1962,11 @@ pub fn run() -> i32 {
             search_content: false,
             only_hidden: false,
             adv_open: false,
+            preview_open: true,
+            preview_cache: None,
+            copied_until: None,
             sort_col: SortCol::None,
-            sort_asc: true,
+            sort_asc: false,
             shared,
             index: Arc::default(),
             matched: Vec::new(),
@@ -1444,7 +2019,37 @@ pub fn run() -> i32 {
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
         if msg.message == WM_KEYDOWN && msg.hwnd == edit {
             let vk = msg.wParam.0 as u16;
-            if vk == VK_DOWN.0 || vk == VK_UP.0 || vk == VK_RETURN.0 || vk == VK_ESCAPE.0 {
+            let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            let forward_copy = if ctrl && vk == b'C' as u16 {
+                if shift {
+                    true
+                } else {
+                    // Only steal Ctrl+C from the search box when no text is selected inside the search box.
+                    let mut s = 0u32;
+                    let mut e = 0u32;
+                    unsafe {
+                        let _ = SendMessageW(
+                            edit,
+                            EM_GETSEL,
+                            Some(WPARAM(&mut s as *mut u32 as usize)),
+                            Some(LPARAM(&mut e as *mut u32 as isize)),
+                        );
+                    }
+                    s == e
+                }
+            } else {
+                false
+            };
+            if vk == VK_DOWN.0
+                || vk == VK_UP.0
+                || vk == VK_PRIOR.0
+                || vk == VK_NEXT.0
+                || vk == VK_RETURN.0
+                || vk == VK_ESCAPE.0
+                || forward_copy
+                || (ctrl && !shift && vk == b'P' as u16)
+            {
                 let _ = unsafe { SendMessageW(hwnd, WM_KEYDOWN, Some(msg.wParam), Some(msg.lParam)) };
                 continue;
             }

@@ -288,10 +288,11 @@ impl Search<'_> {
             Sort::Best => (a.rank, a.len).cmp(&(b.rank, b.len)),
             Sort::Name(_) => names(),
             Sort::Path(_) => self.place(x).cmp(&self.place(y)).then_with(names),
+            Sort::Modified(_) => index.modified_minutes(x).cmp(&index.modified_minutes(y)).then_with(names),
             Sort::Size(_) => index.size(x).cmp(&index.size(y)).then_with(names),
         };
         let up = up.then_with(|| (x.dir, x.file).cmp(&(y.dir, y.file)));
-        if matches!(self.ask.sort, Sort::Name(false) | Sort::Path(false) | Sort::Size(false)) { up.reverse() } else { up }
+        if matches!(self.ask.sort, Sort::Name(false) | Sort::Path(false) | Sort::Modified(false) | Sort::Size(false)) { up.reverse() } else { up }
     }
 
     fn place(&self, it: Item) -> u32 {

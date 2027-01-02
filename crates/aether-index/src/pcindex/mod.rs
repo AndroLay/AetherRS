@@ -120,6 +120,7 @@ pub enum Sort {
     Best,
     Name(bool),
     Path(bool),
+    Modified(bool),
     Size(bool),
 }
 
@@ -304,6 +305,15 @@ impl Index {
 
     pub fn size(&self, it: Item) -> u64 {
         unpack_size(self.file(it.file).size)
+    }
+
+    /// Last-modified timestamp in minutes since 1601-01-01 UTC (0 = unknown).
+    pub fn modified_minutes(&self, it: Item) -> u32 {
+        if it.file == NONE {
+            self.dirs.get(it.dir as usize).map_or(0, |d| minutes(d.date))
+        } else {
+            self.file(it.file).changed
+        }
     }
 
     /// The folders on drives without a change journal. That a file there was written to isn't noticed, only that one came or went.
