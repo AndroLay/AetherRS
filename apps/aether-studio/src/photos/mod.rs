@@ -393,10 +393,75 @@ impl View {
         }
     }
 
+    /// Ensure full CPU pixel buffer (`d.px`) is loaded in `self.cur` (lazy reload when entering Edit or recreating a lost D2D target).
+    pub fn ensure_cur_pixels(&mut self) -> Option<Rc<Decoded>> {
+        let cur = self.cur.clone()?;
+        if !cur.px.is_empty() || cur.anim.len() > 1 || cur.layers.len() > 1 {
+            return Some(cur);
+        }
+        if cur.err.is_some() {
+            return None;
+        }
+        let fresh = Rc::new(img::decode_sync(&cur.path)?);
+        self.cur = Some(fresh.clone());
+        Some(fresh)
+    }
+
+    /// Release the duplicate CPU pixel buffer (`d.px`) after uploading to Direct2D (`self.bmp`) so
+    /// viewer mode holds zero redundant uncompressed pixels in RAM until the user enters Edit mode.
+    pub fn release_cur_pixels(&mut self) {
+        if self.edit_mode || self.bmp.is_none() {
+            return;
+        }
+        let Some(cur) = self.cur.clone() else { return };
+        if cur.px.is_empty() || cur.anim.len() > 1 || cur.layers.len() > 1 {
+            return;
+        }
+        let lean = Rc::new(Decoded {
+            path: cur.path.clone(),
+            w: cur.w,
+            h: cur.h,
+            src_w: cur.src_w,
+            src_h: cur.src_h,
+            orient: cur.orient,
+            frames: cur.frames,
+            px: Vec::new(),
+            anim: Vec::new(),
+            layers: Vec::new(),
+            thumb: cur.thumb.clone(),
+            tw: cur.tw,
+            th: cur.th,
+            err: cur.err.clone(),
+        });
+        self.cur = Some(lean);
+        // Replace any cached full-res entry with thumbnail-only (`w: 0`) so the old `Rc` drops immediately
+        // and navigating back later triggers a clean async worker decode.
+        self.cache.retain(|c| c.path != cur.path);
+        if !cur.thumb.is_empty() && cur.tw > 0 && cur.th > 0 {
+            self.cache.push(Rc::new(Decoded {
+                path: cur.path.clone(),
+                w: 0,
+                h: 0,
+                src_w: cur.src_w,
+                src_h: cur.src_h,
+                orient: cur.orient,
+                frames: cur.frames,
+                px: Vec::new(),
+                anim: Vec::new(),
+                layers: Vec::new(),
+                thumb: cur.thumb.clone(),
+                tw: cur.tw,
+                th: cur.th,
+                err: None,
+            }));
+        }
+    }
+
     pub fn enter_edit(&mut self) {
         if self.shown().is_none() {
             return;
         }
+        let _ = self.ensure_cur_pixels();
         self.gallery_mode = false;
         self.crop_mode = false;
         self.crop_drag = None;
@@ -422,6 +487,7 @@ impl View {
         self.edit_mode = false;
         self.edit_bmp = None;
         self.edit_filter_bmps.clear();
+        self.edit_filter_bmps.shrink_to_fit();
         self.edit_compare_orig = false;
         self.edit_dirty_bmp = false;
         self.edit_drag_slider = None;
@@ -430,6 +496,8 @@ impl View {
         self.edit_markup_tool = edit::MarkupTool::None;
         self.edit_markup_drag = None;
         self.edit_params = edit::EditParams::default();
+        self.release_cur_pixels();
+        crate::log::trim_heaps();
         self.fit = true;
         self.layout_zoom();
         self.title();
@@ -502,7 +570,10 @@ impl View {
     pub fn enter_gallery(&mut self) {
         self.edit_mode = false;
         self.edit_bmp = None;
+        self.edit_filter_bmps.clear();
+        self.edit_filter_bmps.shrink_to_fit();
         self.edit_drag_slider = None;
+        self.release_cur_pixels();
         self.gallery_mode = true;
         self.favorites = load_favorites();
         self.crop_mode = false;
@@ -1322,12 +1393,14 @@ impl View {
         }
         self.info_palette = self
             .shown()
-            .filter(|d| !d.px.is_empty() && d.w > 0 && d.h > 0)
-            .map(|d| {
-                edit::extract_dominant_palette(&d.px, 8)
-                    .into_iter()
-                    .map(|(r, g, b)| ((r as u32) << 16) | ((g as u32) << 8) | (b as u32))
-                    .collect()
+            .and_then(|d| {
+                let src = if !d.px.is_empty() { &d.px } else { &d.thumb };
+                (!src.is_empty()).then(|| {
+                    edit::extract_dominant_palette(src, 8)
+                        .into_iter()
+                        .map(|(r, g, b)| ((r as u32) << 16) | ((g as u32) << 8) | (b as u32))
+                        .collect()
+                })
             })
             .unwrap_or_default();
     }

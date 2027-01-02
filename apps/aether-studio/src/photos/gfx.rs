@@ -417,14 +417,20 @@ pub fn paint(v: &mut View, hdc: HDC) {
                 if !lpx.is_empty() {
                     v.bmp = v.gfx.bitmap(lpx, lw, lh);
                 }
-            } else {
-                let src_px = if d.anim.len() > 1 {
-                    &d.anim[v.anim_idx % d.anim.len()].0
-                } else {
-                    &d.px
-                };
+            } else if d.anim.len() > 1 {
+                let src_px = &d.anim[v.anim_idx % d.anim.len()].0;
                 if !src_px.is_empty() {
                     v.bmp = v.gfx.bitmap(src_px, d.w, d.h);
+                }
+            } else {
+                let d_loaded = if d.px.is_empty() { v.ensure_cur_pixels() } else { Some(d) };
+                if let Some(dl) = d_loaded {
+                    if !dl.px.is_empty() {
+                        v.bmp = v.gfx.bitmap(&dl.px, dl.w, dl.h);
+                        if v.bmp.is_some() {
+                            v.release_cur_pixels();
+                        }
+                    }
                 }
             }
         }

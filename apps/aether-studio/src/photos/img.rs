@@ -286,6 +286,15 @@ fn failed(path: &str, err: String) -> Decoded {
     }
 }
 
+/// Synchronously decode a picture on demand (e.g. when entering Edit mode, running OCR/Copy,
+/// or recovering from a lost D2D target) after viewer mode released CPU pixels to keep idle RAM low.
+pub fn decode_sync(path: &str) -> Option<Decoded> {
+    // SAFETY: in-process WIC factory on the calling STA thread (`OleInitialize` already ran in `win::run`).
+    let wic: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    let d = decode(&wic, path, false);
+    (d.err.is_none() && d.w > 0 && !d.px.is_empty()).then_some(d)
+}
+
 fn decode(f: &IWICImagingFactory, path: &str, thumb_only: bool) -> Decoded {
     let mut d = failed(path, String::new());
     d.err = None;

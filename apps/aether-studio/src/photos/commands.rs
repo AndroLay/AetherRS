@@ -230,7 +230,7 @@ pub(super) fn command(h: HWND, id: u32, at: Option<POINT>) {
                     return None;
                 }
                 let p = v.path()?.to_string();
-                let d = v.shown()?.clone();
+                let d = v.ensure_cur_pixels()?;
                 Some((p, d, v.edit_params.clone()))
             })
             .flatten();
@@ -254,28 +254,36 @@ pub(super) fn command(h: HWND, id: u32, at: Option<POINT>) {
                 };
                 say(if actions::copy(&p, Some(&edited)) { "Copied edited image" } else { "Couldn't copy" });
             } else if let Some((p, d)) = current() {
-                say(if actions::copy(&p, d.as_deref()) { "Copied" } else { "Couldn't copy" });
+                let loaded = d
+                    .filter(|x| !x.px.is_empty())
+                    .or_else(|| super::img::decode_sync(&p).map(Rc::new));
+                say(if actions::copy(&p, loaded.as_deref()) { "Copied" } else { "Couldn't copy" });
             }
         }
         C_OCR => {
-            if let Some((_, Some(d))) = current() {
-                if !d.px.is_empty() && d.w > 0 && d.h > 0 {
-                    let argb: Vec<u32> = d
-                        .px
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]]))
-                        .collect();
-                    match aether_ocr::read(&argb, d.w, d.h) {
-                        Ok(words) if !words.is_empty() => {
-                            let text = aether_ocr::join(&words);
-                            if actions::copy_path(h, &text) {
-                                say("Copied recognized text (OCR)");
+            if let Some((p, d)) = current() {
+                let loaded = d
+                    .filter(|x| !x.px.is_empty())
+                    .or_else(|| super::img::decode_sync(&p).map(Rc::new));
+                if let Some(d) = loaded {
+                    if !d.px.is_empty() && d.w > 0 && d.h > 0 {
+                        let argb: Vec<u32> = d
+                            .px
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]]))
+                            .collect();
+                        match aether_ocr::read(&argb, d.w, d.h) {
+                            Ok(words) if !words.is_empty() => {
+                                let text = aether_ocr::join(&words);
+                                if actions::copy_path(h, &text) {
+                                    say("Copied recognized text (OCR)");
+                                }
                             }
+                            Ok(_) => say("No text detected in image"),
+                            Err(e) => say(&e),
                         }
-                        Ok(_) => say("No text detected in image"),
-                        Err(e) => say(&e),
                     }
                 }
             }
@@ -289,7 +297,17 @@ pub(super) fn command(h: HWND, id: u32, at: Option<POINT>) {
         }
         C_BACKGROUND => {
             if let Some((p, d)) = current() {
-                match actions::set_background(&p, d.as_deref()) {
+                let loaded = d.filter(|x| !x.px.is_empty()).or_else(|| {
+                    if matches!(
+                        super::img::ext_of(&p).as_str(),
+                        "jpg" | "jpeg" | "jpe" | "jfif" | "png" | "bmp" | "dib" | "gif" | "tif" | "tiff"
+                    ) {
+                        None
+                    } else {
+                        super::img::decode_sync(&p).map(Rc::new)
+                    }
+                });
+                match actions::set_background(&p, loaded.as_deref()) {
                     Ok(()) => say("Set as desktop background"),
                     Err(e) => say(&e),
                 }
@@ -297,7 +315,10 @@ pub(super) fn command(h: HWND, id: u32, at: Option<POINT>) {
         }
         C_LOCKSCREEN => {
             if let Some((p, d)) = current() {
-                match actions::set_lockscreen(&p, d.as_deref()) {
+                let loaded = d
+                    .filter(|x| !x.px.is_empty())
+                    .or_else(|| super::img::decode_sync(&p).map(Rc::new));
+                match actions::set_lockscreen(&p, loaded.as_deref()) {
                     Ok(()) => say("Set as lock screen"),
                     Err(e) => say(&e),
                 }
