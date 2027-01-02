@@ -411,13 +411,21 @@ pub fn paint(v: &mut View, hdc: HDC) {
         v.rebuild_edit_bmp();
     } else if v.bmp.is_none() {
         if let Some(d) = v.cur.clone() {
-            let src_px = if d.anim.len() > 1 {
-                &d.anim[v.anim_idx % d.anim.len()].0
+            if d.layers.len() > 1 {
+                let idx = v.layer_idx % d.layers.len();
+                let (_, lw, lh, ref lpx) = d.layers[idx];
+                if !lpx.is_empty() {
+                    v.bmp = v.gfx.bitmap(lpx, lw, lh);
+                }
             } else {
-                &d.px
-            };
-            if !src_px.is_empty() {
-                v.bmp = v.gfx.bitmap(src_px, d.w, d.h);
+                let src_px = if d.anim.len() > 1 {
+                    &d.anim[v.anim_idx % d.anim.len()].0
+                } else {
+                    &d.px
+                };
+                if !src_px.is_empty() {
+                    v.bmp = v.gfx.bitmap(src_px, d.w, d.h);
+                }
             }
         }
     }
@@ -507,7 +515,6 @@ pub fn paint(v: &mut View, hdc: HDC) {
     if let (Some(bmp), Some(d)) = (active_bmp, v.cur.clone()) {
         let (q, flip) = v.turns();
         let fl = if flip { -1.0 } else { 1.0 };
-        let z = v.zoom * d.src_w as f32 / d.w.max(1) as f32;
         let (mut a, mut b, mut c, mut e) = match q {
             0 => (fl, 0.0, 0.0, 1.0),
             1 => (0.0, -1.0, fl, 0.0),
@@ -526,10 +533,17 @@ pub fn paint(v: &mut View, hdc: HDC) {
         }
         let cx = (area.left + area.right) / 2.0 + v.pan.0;
         let cy = (area.top + area.bottom) / 2.0 + v.pan.1;
+        let (bw_f, bh_f) = if !v.edit_mode && d.layers.len() > 1 {
+            let idx = v.layer_idx % d.layers.len();
+            (d.layers[idx].1.max(1) as f32, d.layers[idx].2.max(1) as f32)
+        } else {
+            (d.w.max(1) as f32, d.h.max(1) as f32)
+        };
+        let z = v.zoom * d.src_w as f32 / bw_f;
         let m = Matrix3x2 { M11: a * z, M12: c * z, M21: b * z, M22: e * z, M31: cx.round(), M32: cy.round() };
-        let (hw, hh) = (d.w as f32 / 2.0, d.h as f32 / 2.0);
+        let (hw, hh) = (bw_f / 2.0, bh_f / 2.0);
         let dest = rect(-hw, -hh, hw, hh);
-        let eff = v.zoom * d.src_w as f32 / d.w.max(1) as f32;
+        let eff = v.zoom * d.src_w as f32 / bw_f;
         let mode = if eff >= 4.0 {
             D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
         } else {
@@ -630,6 +644,15 @@ pub fn paint(v: &mut View, hdc: HDC) {
                 }
                 p.br.SetColor(&rgba(1.0, 1.0, 1.0, 0.96));
                 p.rt.DrawRectangle(&cr, &p.br, 2.0 * s, None);
+                if v.edit_params.crop_shape == super::edit::CropShape::Ellipse {
+                    let el = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
+                        point: Vector2 { X: (cr.left + cr.right) * 0.5, Y: (cr.top + cr.bottom) * 0.5 },
+                        radiusX: (cr.right - cr.left) * 0.5,
+                        radiusY: (cr.bottom - cr.top) * 0.5,
+                    };
+                    p.br.SetColor(&crate::canvas::accent(v.dark));
+                    p.rt.DrawEllipse(&el, &p.br, 2.2 * s, None);
+                }
             }
             // Crisp 4 corner L-handles (diagonal) + 4 side edge pill handles (horizontal/vertical)
             let hs = 14.0 * s;
@@ -715,6 +738,55 @@ pub fn paint(v: &mut View, hdc: HDC) {
             p.fill(rect(0.0, BAR * s - 1.0, cw, BAR * s), 0.0, pl.line);
         }
         toolbar(&p, &pl, v, cw);
+    }
+
+    // Floating GIF Frame / Multi-Resolution Icon Layer Control Bar
+    if !v.edit_mode && !v.slideshow {
+        if let Some(d) = v.shown().cloned() {
+            if d.anim.len() > 1 || d.layers.len() > 1 {
+                let is_anim = d.anim.len() > 1;
+                let lbl = if is_anim {
+                    format!("Frame {} / {}", (v.anim_idx % d.anim.len()) + 1, d.anim.len())
+                } else {
+                    let idx = v.layer_idx % d.layers.len();
+                    format!("Layer {} ({}/{})", d.layers[idx].0, idx + 1, d.layers.len())
+                };
+                let bar_w = if is_anim { 294.0 * s } else { 274.0 * s };
+                let bar_h = 34.0 * s;
+                let bx = (area.left + area.right - bar_w) * 0.5;
+                let by = area.bottom - bar_h - 14.0 * s;
+                let br = rect(bx, by, bx + bar_w, by + bar_h);
+                p.fill(br, 10.0 * s, pl.float);
+                p.stroke(br, 10.0 * s, pl.border, 1.0 * s);
+                let mut cx = bx + 6.0 * s;
+                let py0 = by + 4.0 * s;
+                let py1 = by + bar_h - 4.0 * s;
+                let prev_r = rect(cx, py0, cx + 26.0 * s, py1);
+                if v.hot == Some(Hit::AnimPrev) { p.fill(prev_r, 6.0 * s, pl.hover); }
+                p.glyph('\u{E76B}', prev_r, pl.text);
+                v.hits.push((prev_r, Hit::AnimPrev));
+                cx = prev_r.right + 4.0 * s;
+                if is_anim {
+                    let tog_r = rect(cx, py0, cx + 26.0 * s, py1);
+                    if v.hot == Some(Hit::AnimToggle) { p.fill(tog_r, 6.0 * s, pl.hover); }
+                    p.glyph(if v.anim_paused { '\u{E768}' } else { '\u{E769}' }, tog_r, pl.accent);
+                    v.hits.push((tog_r, Hit::AnimToggle));
+                    cx = tog_r.right + 4.0 * s;
+                }
+                let next_r = rect(cx, py0, cx + 26.0 * s, py1);
+                if v.hot == Some(Hit::AnimNext) { p.fill(next_r, 6.0 * s, pl.hover); }
+                p.glyph('\u{E76C}', next_r, pl.text);
+                v.hits.push((next_r, Hit::AnimNext));
+                cx = next_r.right + 6.0 * s;
+
+                let exp_w = 78.0 * s;
+                let exp_r = rect(br.right - exp_w - 6.0 * s, py0, br.right - 6.0 * s, py1);
+                p.text(&lbl, &p.f.dim, rect(cx, by, exp_r.left - 4.0 * s, by + bar_h), pl.text);
+                p.fill(exp_r, 6.0 * s, if v.hot == Some(Hit::ExportFrame) { pl.accent_hover } else { pl.accent });
+                p.text("Export PNG", &p.f.center, exp_r, pl.accent_ink);
+                v.hits.push((exp_r, Hit::ExportFrame));
+            }
+        }
     }
 
     // Bottom filmstrip thumbnail bar.
@@ -1095,6 +1167,41 @@ fn info_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
                 p.br.SetColor(&pl.line);
                 p.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 6.0 * s, radiusY: 6.0 * s }, &p.br, 1.0, None);
             }
+        }
+        y += sw + 16.0 * s;
+    }
+    // Vector GPS Mini-Map card when EXIF GPS coordinates are present.
+    if let Some((lat, lon)) = v.info_gps {
+        let map_h = 104.0 * s;
+        if y + map_h + 24.0 * s < ch {
+            p.text("Location map", &p.f.dim, rect(l + 20.0 * s, y, l + 20.0 * s + tw, y + 18.0 * s), pl.dim);
+            y += 22.0 * s;
+            let mr = rect(l + 20.0 * s, y, l + 20.0 * s + tw, y + map_h);
+            p.fill(mr, 8.0 * s, pl.canvas);
+            p.stroke(mr, 8.0 * s, pl.border, 1.0 * s);
+            let mw = mr.right - mr.left;
+            let mh = mr.bottom - mr.top;
+            // Subtle latitude / longitude graticule grid
+            unsafe {
+                p.br.SetColor(&pl.line);
+                for g in 1..4 {
+                    let gx = mr.left + mw * (g as f32 / 4.0);
+                    p.rt.DrawLine(Vector2 { X: gx, Y: mr.top + 4.0 * s }, Vector2 { X: gx, Y: mr.bottom - 4.0 * s }, &p.br, 0.8, None);
+                }
+                for g in 1..3 {
+                    let gy = mr.top + mh * (g as f32 / 3.0);
+                    p.rt.DrawLine(Vector2 { X: mr.left + 4.0 * s, Y: gy }, Vector2 { X: mr.right - 4.0 * s, Y: gy }, &p.br, 0.8, None);
+                }
+            }
+            // Plot GPS pin on equirectangular world map projection
+            let px = mr.left + (((lon as f32 + 180.0) / 360.0).clamp(0.03, 0.97)) * mw;
+            let py = mr.top + (((90.0 - lat as f32) / 180.0).clamp(0.05, 0.95)) * mh;
+            let halo = 9.0 * s;
+            let pin = 4.5 * s;
+            p.fill(rect(px - halo, py - halo, px + halo, py + halo), halo, rgba(0.95, 0.28, 0.34, 0.26));
+            p.fill(rect(px - pin, py - pin, px + pin, py + pin), pin, rgba(0.95, 0.26, 0.32, 1.0));
+            let coord = format!("{lat:.4}°, {lon:.4}°");
+            p.text(&coord, &p.f.dim, rect(mr.left + 8.0 * s, mr.bottom - 20.0 * s, mr.right - 8.0 * s, mr.bottom - 2.0 * s), pl.dim);
         }
     }
 }
@@ -1765,11 +1872,12 @@ fn paint_editor_toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     v.hits.push((cancel_r, Hit::EditCancel));
 
     let tabs = [
-        (super::edit::EditTab::Crop, '\u{E7A8}', "Crop & Rotate", 124.0 * s),
-        (super::edit::EditTab::Adjust, '\u{E9E9}', "Adjustment", 112.0 * s),
-        (super::edit::EditTab::Filter, '\u{E790}', "Filter", 86.0 * s),
+        (super::edit::EditTab::Crop, '\u{E7A8}', "Crop", 82.0 * s),
+        (super::edit::EditTab::Adjust, '\u{E9E9}', "Adjust", 88.0 * s),
+        (super::edit::EditTab::Filter, '\u{E790}', "Filter", 80.0 * s),
+        (super::edit::EditTab::Export, '\u{EDE1}', "Cutout & Export", 136.0 * s),
     ];
-    let total_tw: f32 = tabs.iter().map(|t| t.3).sum::<f32>() + 12.0 * s;
+    let total_tw: f32 = tabs.iter().map(|t| t.3).sum::<f32>() + 18.0 * s;
     let mut tx = ((cw - total_tw) * 0.5).max(114.0 * s);
     for (tab, g, lbl, tw) in tabs {
         let r = rect(tx, top, tx + tw, bot);
@@ -1830,9 +1938,10 @@ fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
 
     let vp_h = (ch - top).max(1.0);
     let total_h = match v.edit_tab {
-        super::edit::EditTab::Crop => 520.0 * s,
-        super::edit::EditTab::Adjust => 56.0 * s + super::edit::ADJUST_ROWS.len() as f32 * 58.0 * s + 24.0 * s,
+        super::edit::EditTab::Crop => 590.0 * s,
+        super::edit::EditTab::Adjust => 168.0 * s + super::edit::ADJUST_ROWS.len() as f32 * 58.0 * s + 24.0 * s,
         super::edit::EditTab::Filter => 56.0 * s + 5.0 * 66.0 * s + 84.0 * s,
+        super::edit::EditTab::Export => 560.0 * s,
     };
     v.edit_panel_max_scroll = (total_h - vp_h).max(0.0);
     v.edit_panel_scroll = v.edit_panel_scroll.clamp(0.0, v.edit_panel_max_scroll);
@@ -1891,7 +2000,29 @@ fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
                 v.hits.push((pr, hit));
             }
             let rows = (super::edit::CROP_PRESETS.len() + 1) / 2;
-            y += rows as f32 * (ph + 8.0 * s) + 14.0 * s;
+            y += rows as f32 * (ph + 8.0 * s) + 12.0 * s;
+
+            // Crop shape: Rectangle vs Ellipse (saved as anti-aliased transparent PNG)
+            p.text("Crop shape", &p.f.title, rect(x0, y, x1, y + 22.0 * s), pl.text);
+            y += 28.0 * s;
+            let sw_sh = ((x1 - x0) - 8.0 * s) * 0.5;
+            for (si, (shape, lbl)) in [
+                (super::edit::CropShape::Rect, "Rectangle"),
+                (super::edit::CropShape::Ellipse, "Ellipse (PNG)"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let sr = rect(x0 + si as f32 * (sw_sh + 8.0 * s), y, x0 + si as f32 * (sw_sh + 8.0 * s) + sw_sh, y + 32.0 * s);
+                let act = v.edit_params.crop_shape == shape;
+                let hit = Hit::EditCropShape(shape);
+                p.fill(sr, 6.0 * s, if act { rgba(acc.r, acc.g, acc.b, 0.22) } else if v.hot == Some(hit) { pl.hover } else { pl.canvas });
+                if act { p.stroke(sr, 6.0 * s, acc, 1.4 * s); }
+                p.text(lbl, &p.f.center, sr, if act { acc } else { pl.text });
+                let vr = rect(sr.left, sr.top.max(top), sr.right, sr.bottom.min(ch));
+                if vr.bottom > vr.top { v.hits.push((vr, hit)); }
+            }
+            y += 42.0 * s;
 
             // Straighten Dial (-45° .. +45°).
             draw_editor_slider(
@@ -1944,12 +2075,170 @@ fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             );
         }
         super::edit::EditTab::Adjust => {
+            p.text("Histogram", &p.f.title, rect(x0, y, x1 - 96.0 * s, y + 24.0 * s), pl.text);
+            let auto_r = rect(x1 - 92.0 * s, y, x1, y + 26.0 * s);
+            p.fill(auto_r, 6.0 * s, if v.hot == Some(Hit::EditAutoLevels) { pl.accent_hover } else { pl.accent });
+            p.text("Auto Levels", &p.f.center, auto_r, pl.accent_ink);
+            let avr = rect(auto_r.left, auto_r.top.max(top), auto_r.right, auto_r.bottom.min(ch));
+            if avr.bottom > avr.top { v.hits.push((avr, Hit::EditAutoLevels)); }
+            y += 32.0 * s;
+
+            // Live RGB + Luminance Histogram box
+            let hist_r = rect(x0, y, x1, y + 66.0 * s);
+            p.fill(hist_r, 7.0 * s, pl.canvas);
+            p.stroke(hist_r, 7.0 * s, pl.line, 1.0 * s);
+            let (ref hr, ref hg, ref hb, ref hl) = v.edit_hist;
+            let peak = hr.iter().chain(hg.iter()).chain(hb.iter()).chain(hl.iter()).copied().max().unwrap_or(1).max(1) as f32;
+            let bw_h = (hist_r.right - hist_r.left - 8.0 * s) / 64.0;
+            let bh_h = hist_r.bottom - hist_r.top - 8.0 * s;
+            let base_y = hist_r.bottom - 4.0 * s;
+            for i in 0..64 {
+                let bx = hist_r.left + 4.0 * s + i as f32 * bw_h;
+                let draw_bar = |val: u32, col: D2D1_COLOR_F| {
+                    let hbar = ((val as f32 / peak).sqrt() * bh_h).min(bh_h);
+                    if hbar > 0.5 {
+                        p.fill(rect(bx, base_y - hbar, bx + bw_h.max(1.0), base_y), 0.0, col);
+                    }
+                };
+                draw_bar(hl[i], rgba(0.75, 0.78, 0.85, 0.35));
+                draw_bar(hr[i], rgba(0.95, 0.32, 0.34, 0.38));
+                draw_bar(hg[i], rgba(0.28, 0.85, 0.48, 0.35));
+                draw_bar(hb[i], rgba(0.32, 0.58, 0.98, 0.38));
+            }
+            y += 78.0 * s;
+
             p.text("Light & Color", &p.f.title, rect(x0, y, x1, y + 24.0 * s), pl.text);
-            y += 34.0 * s;
+            y += 32.0 * s;
             for &(key, name, min_v, max_v) in super::edit::ADJUST_ROWS {
                 draw_editor_slider(p, pl, v, acc, x0, x1, y, top, ch, key, name, min_v, max_v);
                 y += 58.0 * s;
             }
+        }
+        super::edit::EditTab::Export => {
+            p.text("Background Cutout", &p.f.title, rect(x0, y, x1, y + 24.0 * s), pl.text);
+            y += 30.0 * s;
+
+            let rm_r = rect(x0, y, x1, y + 34.0 * s);
+            let rm_on = v.edit_params.remove_bg;
+            p.fill(rm_r, 7.0 * s, if rm_on { pl.accent } else if v.hot == Some(Hit::EditRemoveBg) { pl.hover } else { pl.canvas });
+            p.stroke(rm_r, 7.0 * s, if rm_on { acc } else { pl.border }, 1.0 * s);
+            p.text(if rm_on { "Background Removed (Click to undo)" } else { "Remove Background (1-Click)" }, &p.f.center, rm_r, if rm_on { pl.accent_ink } else { pl.text });
+            let rm_vr = rect(rm_r.left, rm_r.top.max(top), rm_r.right, rm_r.bottom.min(ch));
+            if rm_vr.bottom > rm_vr.top { v.hits.push((rm_vr, Hit::EditRemoveBg)); }
+            y += 42.0 * s;
+
+            let bw2 = ((x1 - x0) - 8.0 * s) * 0.5;
+            let ia_r = rect(x0, y, x0 + bw2, y + 32.0 * s);
+            let ia_on = v.edit_instant_alpha_pick;
+            p.fill(ia_r, 6.0 * s, if ia_on { pl.accent } else if v.hot == Some(Hit::EditInstantAlpha) { pl.hover } else { pl.canvas });
+            p.stroke(ia_r, 6.0 * s, if ia_on { acc } else { pl.border }, 1.0 * s);
+            p.text(if ia_on { "Picking Color..." } else { "Instant Alpha" }, &p.f.center, ia_r, if ia_on { pl.accent_ink } else { pl.text });
+            let ia_vr = rect(ia_r.left, ia_r.top.max(top), ia_r.right, ia_r.bottom.min(ch));
+            if ia_vr.bottom > ia_vr.top { v.hits.push((ia_vr, Hit::EditInstantAlpha)); }
+
+            let cl_r = rect(x0 + bw2 + 8.0 * s, y, x1, y + 32.0 * s);
+            p.fill(cl_r, 6.0 * s, if v.hot == Some(Hit::EditClearCutout) { pl.hover } else { pl.canvas });
+            p.stroke(cl_r, 6.0 * s, pl.border, 1.0 * s);
+            p.text("Clear Cutout", &p.f.center, cl_r, pl.text);
+            let cl_vr = rect(cl_r.left, cl_r.top.max(top), cl_r.right, cl_r.bottom.min(ch));
+            if cl_vr.bottom > cl_vr.top { v.hits.push((cl_vr, Hit::EditClearCutout)); }
+            y += 40.0 * s;
+
+            draw_editor_slider(p, pl, v, acc, x0, x1, y, top, ch, super::edit::AdjustKey::AlphaTolerance, "Cutout Tolerance", 5, 80);
+            y += 62.0 * s;
+
+            // Adjust Size & Format Convert
+            p.text("Adjust Size & Convert", &p.f.title, rect(x0, y, x1, y + 24.0 * s), pl.text);
+            y += 30.0 * s;
+
+            let (orig_w, orig_h) = v.disp().map_or((1000u32, 1000u32), |(w, h)| {
+                let c = v.edit_params.crop_norm;
+                (((w * (c[2] - c[0])).round() as u32).max(1), ((h * (c[3] - c[1])).round() as u32).max(1))
+            });
+            let out_w = ((orig_w as f32 * v.export_scale_pct as f32 / 100.0).round() as u32).max(1);
+            let out_h = ((orig_h as f32 * v.export_scale_pct as f32 / 100.0).round() as u32).max(1);
+
+            let scales = [25u32, 50, 75, 100, 150, 200];
+            let sw_s = ((x1 - x0) - 5.0 * 4.0 * s) / 6.0;
+            for (i, sc) in scales.into_iter().enumerate() {
+                let sr = rect(x0 + i as f32 * (sw_s + 4.0 * s), y, x0 + i as f32 * (sw_s + 4.0 * s) + sw_s, y + 28.0 * s);
+                let act = v.export_scale_pct == sc;
+                let hit = Hit::EditExportScale(sc);
+                p.fill(sr, 5.0 * s, if act { rgba(acc.r, acc.g, acc.b, 0.24) } else if v.hot == Some(hit) { pl.hover } else { pl.canvas });
+                if act { p.stroke(sr, 5.0 * s, acc, 1.2 * s); }
+                p.text(&format!("{sc}%"), &p.f.center, sr, if act { acc } else { pl.text });
+                let vr = rect(sr.left, sr.top.max(top), sr.right, sr.bottom.min(ch));
+                if vr.bottom > vr.top { v.hits.push((vr, hit)); }
+            }
+            y += 36.0 * s;
+
+            // Units & DPI row
+            let units = [super::save::SizeUnit::Px, super::save::SizeUnit::Cm, super::save::SizeUnit::In];
+            let uw = 40.0 * s;
+            for (i, u) in units.into_iter().enumerate() {
+                let ur = rect(x0 + i as f32 * (uw + 4.0 * s), y, x0 + i as f32 * (uw + 4.0 * s) + uw, y + 26.0 * s);
+                let act = v.export_unit == u;
+                let hit = Hit::EditExportUnit(u);
+                p.fill(ur, 5.0 * s, if act { rgba(acc.r, acc.g, acc.b, 0.22) } else if v.hot == Some(hit) { pl.hover } else { pl.canvas });
+                p.text(u.label(), &p.f.center, ur, if act { acc } else { pl.dim });
+                let vr = rect(ur.left, ur.top.max(top), ur.right, ur.bottom.min(ch));
+                if vr.bottom > vr.top { v.hits.push((vr, hit)); }
+            }
+            let dpis = [72u32, 150, 300];
+            let dw_b = 42.0 * s;
+            let mut dx_r = x1;
+            for dpi in dpis.into_iter().rev() {
+                let dr = rect(dx_r - dw_b, y, dx_r, y + 26.0 * s);
+                let act = v.export_dpi == dpi;
+                let hit = Hit::EditExportDpi(dpi);
+                p.fill(dr, 5.0 * s, if act { rgba(acc.r, acc.g, acc.b, 0.22) } else if v.hot == Some(hit) { pl.hover } else { pl.canvas });
+                p.text(&format!("{dpi}"), &p.f.center, dr, if act { acc } else { pl.dim });
+                let vr = rect(dr.left, dr.top.max(top), dr.right, dr.bottom.min(ch));
+                if vr.bottom > vr.top { v.hits.push((vr, hit)); }
+                dx_r = dr.left - 4.0 * s;
+            }
+            y += 32.0 * s;
+
+            let dim_lbl = v.export_unit.format_dims(out_w, out_h, v.export_dpi);
+            p.text(&dim_lbl, &p.f.dim, rect(x0, y, x1, y + 20.0 * s), pl.text);
+            y += 28.0 * s;
+
+            // Format selector: PNG | JPG | BMP | TIFF | PDF
+            let fmts = [
+                super::save::ExportFormat::Png,
+                super::save::ExportFormat::Jpg,
+                super::save::ExportFormat::Bmp,
+                super::save::ExportFormat::Tiff,
+                super::save::ExportFormat::Pdf,
+            ];
+            let fw = ((x1 - x0) - 4.0 * 4.0 * s) / 5.0;
+            for (i, fmt) in fmts.into_iter().enumerate() {
+                let fr = rect(x0 + i as f32 * (fw + 4.0 * s), y, x0 + i as f32 * (fw + 4.0 * s) + fw, y + 30.0 * s);
+                let act = v.export_fmt == fmt;
+                let hit = Hit::EditExportFmt(fmt);
+                p.fill(fr, 6.0 * s, if act { rgba(acc.r, acc.g, acc.b, 0.24) } else if v.hot == Some(hit) { pl.hover } else { pl.canvas });
+                if act { p.stroke(fr, 6.0 * s, acc, 1.3 * s); }
+                p.text(fmt.label(), &p.f.center, fr, if act { acc } else { pl.text });
+                let vr = rect(fr.left, fr.top.max(top), fr.right, fr.bottom.min(ch));
+                if vr.bottom > vr.top { v.hits.push((vr, hit)); }
+            }
+            y += 38.0 * s;
+
+            if matches!(v.export_fmt, super::save::ExportFormat::Jpg | super::save::ExportFormat::Pdf) {
+                draw_editor_slider(p, pl, v, acc, x0, x1, y, top, ch, super::edit::AdjustKey::ExportQuality, "Quality (%)", 40, 100);
+                y += 58.0 * s;
+            }
+
+            let est = super::save::estimate_export_bytes(out_w, out_h, v.export_fmt, v.edit_params.export_quality as u8);
+            let est_lbl = format!("Estimated size: ~{}", aether_core::fmt::fmt_bytes(est));
+            p.text(&est_lbl, &p.f.dim, rect(x0, y, x1, y + 20.0 * s), pl.dim);
+            y += 28.0 * s;
+
+            let exp_btn = rect(x0, y, x1, y + 36.0 * s);
+            p.fill(exp_btn, 7.0 * s, if v.hot == Some(Hit::EditExportRun) { pl.accent_hover } else { pl.accent });
+            p.text(&format!("Export as {}...", v.export_fmt.label()), &p.f.center, exp_btn, pl.accent_ink);
+            let evr = rect(exp_btn.left, exp_btn.top.max(top), exp_btn.right, exp_btn.bottom.min(ch));
+            if evr.bottom > evr.top { v.hits.push((evr, Hit::EditExportRun)); }
         }
         super::edit::EditTab::Filter => {
             p.text("Filters", &p.f.title, rect(x0, y, x1, y + 24.0 * s), pl.text);

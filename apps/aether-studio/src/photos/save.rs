@@ -100,28 +100,273 @@ pub fn write_png(out: &str, px: &[u8], w: u32, h: u32) -> Result<(), String> {
 
 /// Premultiplied BGRA pixels to PNG, JPEG, or BMP atomically.
 pub fn write_with_container(out: &str, px: &[u8], w: u32, h: u32, container: GUID) -> Result<(), String> {
-    swap_in(Path::new(out), |tmp| unsafe {
-        let f = factory()?;
-        let bmp = f.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppPBGRA, w * 4, px)?;
-        let want_fmt = if container == GUID_ContainerFormatJpeg {
-            GUID_WICPixelFormat24bppBGR
-        } else {
-            GUID_WICPixelFormat32bppBGRA
-        };
-        encode(&f, tmp, &container, |frame, bag| {
-            if container == GUID_ContainerFormatJpeg {
-                if let Some(bag) = bag {
-                    let p = PROPBAG2 {
-                        pstrName: windows::core::PWSTR(w!("ImageQuality").0 as *mut _),
-                        ..Default::default()
-                    };
-                    let _ = bag.Write(1, &p, &VARIANT::from(0.95f32));
+    write_with_container_quality(out, px, w, h, container, 95)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ExportFormat {
+    Png,
+    Jpg,
+    Bmp,
+    Tiff,
+    Pdf,
+}
+
+impl ExportFormat {
+    pub fn ext(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpg => "jpg",
+            Self::Bmp => "bmp",
+            Self::Tiff => "tiff",
+            Self::Pdf => "pdf",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Jpg => "JPG",
+            Self::Bmp => "BMP",
+            Self::Tiff => "TIFF",
+            Self::Pdf => "PDF",
+        }
+    }
+
+    pub fn filter(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Png => ("PNG image (*.png)", "*.png"),
+            Self::Jpg => ("JPEG image (*.jpg)", "*.jpg"),
+            Self::Bmp => ("BMP image (*.bmp)", "*.bmp"),
+            Self::Tiff => ("TIFF image (*.tiff)", "*.tiff"),
+            Self::Pdf => ("PDF document (*.pdf)", "*.pdf"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SizeUnit {
+    Px,
+    Cm,
+    In,
+}
+
+impl SizeUnit {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Px => "px",
+            Self::Cm => "cm",
+            Self::In => "in",
+        }
+    }
+
+    pub fn format_dims(self, w: u32, h: u32, dpi: u32) -> String {
+        let d = dpi.max(1) as f32;
+        match self {
+            Self::Px => format!("{w} × {h} px"),
+            Self::In => format!("{:.2} × {:.2} in @ {dpi} DPI", w as f32 / d, h as f32 / d),
+            Self::Cm => format!("{:.1} × {:.1} cm @ {dpi} DPI", (w as f32 / d) * 2.54, (h as f32 / d) * 2.54),
+        }
+    }
+}
+
+/// Premultiplied BGRA pixels to PNG, JPEG (configurable quality 1..=100), BMP, or TIFF atomically.
+pub fn write_with_container_quality(
+    out: &str,
+    px: &[u8],
+    w: u32,
+    h: u32,
+    container: GUID,
+    quality: u8,
+) -> Result<(), String> {
+    let q = (quality.clamp(10, 100) as f32) / 100.0;
+    let opaque_buf: Option<Vec<u8>> = if container == GUID_ContainerFormatJpeg || container == GUID_ContainerFormatBmp {
+        let mut copy = px.to_vec();
+        for p in copy.chunks_exact_mut(4) {
+            let rest = 255 - p[3];
+            p[0] = p[0].saturating_add(rest);
+            p[1] = p[1].saturating_add(rest);
+            p[2] = p[2].saturating_add(rest);
+            p[3] = 255;
+        }
+        Some(copy)
+    } else {
+        None
+    };
+    let use_px = opaque_buf.as_deref().unwrap_or(px);
+    swap_in(Path::new(out), |tmp| {
+        // SAFETY: COM-initialized thread; WIC factory and bitmap live through encode.
+        unsafe {
+            let f = factory()?;
+            let bmp = f.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppPBGRA, w * 4, use_px)?;
+            let want_fmt = if container == GUID_ContainerFormatJpeg {
+                GUID_WICPixelFormat24bppBGR
+            } else {
+                GUID_WICPixelFormat32bppBGRA
+            };
+            encode(&f, tmp, &container, |frame, bag| {
+                if container == GUID_ContainerFormatJpeg {
+                    if let Some(bag) = bag {
+                        let p = PROPBAG2 {
+                            pstrName: windows::core::PWSTR(w!("ImageQuality").0 as *mut _),
+                            ..Default::default()
+                        };
+                        let _ = bag.Write(1, &p, &VARIANT::from(q));
+                    }
                 }
-            }
-            frame.Initialize(bag)?;
-            write_pixels(&f, frame, &bmp.cast()?, want_fmt)
-        })
+                frame.Initialize(bag)?;
+                write_pixels(&f, frame, &bmp.cast()?, want_fmt)
+            })
+        }
     })
+}
+
+/// Resize premultiplied BGRA pixels to `(dw, dh)` using bilinear interpolation (or box-averaging when downscaling).
+pub fn resize_pbgra(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+    if sw == 0 || sh == 0 || dw == 0 || dh == 0 || src.len() < (sw as usize) * (sh as usize) * 4 {
+        return Vec::new();
+    }
+    if sw == dw && sh == dh {
+        return src[..(sw as usize) * (sh as usize) * 4].to_vec();
+    }
+    if dw <= sw && dh <= sh {
+        return super::formats::downscale_pbgra(src, sw, sh, dw, dh);
+    }
+    let mut out = vec![0u8; (dw as usize) * (dh as usize) * 4];
+    let sx_scale = sw as f32 / dw as f32;
+    let sy_scale = sh as f32 / dh as f32;
+    let max_x = sw - 1;
+    let max_y = sh - 1;
+    for y in 0..dh {
+        let fy = (y as f32 + 0.5) * sy_scale - 0.5;
+        let y0 = (fy.floor().max(0.0) as u32).min(max_y);
+        let y1 = (y0 + 1).min(max_y);
+        let wy = (fy - y0 as f32).clamp(0.0, 1.0);
+        for x in 0..dw {
+            let fx = (x as f32 + 0.5) * sx_scale - 0.5;
+            let x0 = (fx.floor().max(0.0) as u32).min(max_x);
+            let x1 = (x0 + 1).min(max_x);
+            let wx = (fx - x0 as f32).clamp(0.0, 1.0);
+            let i00 = ((y0 * sw + x0) * 4) as usize;
+            let i10 = ((y0 * sw + x1) * 4) as usize;
+            let i01 = ((y1 * sw + x0) * 4) as usize;
+            let i11 = ((y1 * sw + x1) * 4) as usize;
+            let w00 = (1.0 - wx) * (1.0 - wy);
+            let w10 = wx * (1.0 - wy);
+            let w01 = (1.0 - wx) * wy;
+            let w11 = wx * wy;
+            let di = ((y * dw + x) * 4) as usize;
+            for c in 0..4 {
+                let v = src[i00 + c] as f32 * w00
+                    + src[i10 + c] as f32 * w10
+                    + src[i01 + c] as f32 * w01
+                    + src[i11 + c] as f32 * w11;
+                out[di + c] = v.clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Write a single-page PDF containing a JPEG-encoded image (pure-Rust PDF 1.4 container).
+pub fn write_single_image_pdf(out: &str, px: &[u8], w: u32, h: u32, quality: u8) -> Result<(), String> {
+    let tmp_jpg = std::env::temp_dir().join(format!(
+        "aether-photo-pdf-{}-{}.jpg",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let tmp_s = tmp_jpg.to_string_lossy().into_owned();
+    write_with_container_quality(&tmp_s, px, w, h, GUID_ContainerFormatJpeg, quality)?;
+    let jpg = std::fs::read(&tmp_jpg).map_err(|e| e.to_string());
+    let _ = std::fs::remove_file(&tmp_jpg);
+    let jpg = jpg?;
+
+    let pw = if w >= h { 842.0 } else { 595.0 };
+    let ph = pw * f64::from(h.max(1)) / f64::from(w.max(1));
+    let content = format!("q\n{pw:.2} 0 0 {ph:.2} 0 0 cm\n/Im0 Do\nQ\n");
+    let mut pdf = Vec::with_capacity(jpg.len() + 1024);
+    pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+    let mut offs = vec![0usize; 6];
+    offs[1] = pdf.len();
+    pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    offs[2] = pdf.len();
+    pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    offs[3] = pdf.len();
+    pdf.extend_from_slice(
+        format!(
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+        )
+        .as_bytes(),
+    );
+    offs[4] = pdf.len();
+    pdf.extend_from_slice(
+        format!(
+            "4 0 obj\n<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+            jpg.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(&jpg);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    offs[5] = pdf.len();
+    pdf.extend_from_slice(
+        format!("5 0 obj\n<< /Length {} >>\nstream\n{content}endstream\nendobj\n", content.len()).as_bytes(),
+    );
+    let xref = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+    for &off in &offs[1..] {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    std::fs::write(out, pdf).map_err(|e| e.to_string())
+}
+
+/// Resize & export premultiplied BGRA pixels to PNG, JPG, BMP, TIFF, or PDF.
+pub fn export_pbgra(
+    out: &str,
+    px: &[u8],
+    w: u32,
+    h: u32,
+    target_w: u32,
+    target_h: u32,
+    fmt: ExportFormat,
+    quality: u8,
+) -> Result<(), String> {
+    let tw = target_w.clamp(1, MAX_SIDE);
+    let th = target_h.clamp(1, MAX_SIDE);
+    if !size_ok(tw, th) {
+        return Err("Target export size exceeds safe limits".into());
+    }
+    let resized;
+    let use_px = if tw != w || th != h {
+        resized = resize_pbgra(px, w, h, tw, th);
+        &resized
+    } else {
+        px
+    };
+    match fmt {
+        ExportFormat::Png => write_png(out, use_px, tw, th),
+        ExportFormat::Jpg => write_with_container_quality(out, use_px, tw, th, GUID_ContainerFormatJpeg, quality),
+        ExportFormat::Bmp => write_with_container_quality(out, use_px, tw, th, GUID_ContainerFormatBmp, 100),
+        ExportFormat::Tiff => write_with_container_quality(out, use_px, tw, th, GUID_ContainerFormatTiff, 100),
+        ExportFormat::Pdf => write_single_image_pdf(out, use_px, tw, th, quality),
+    }
+}
+
+/// Fast live estimated output file size in bytes for the Adjust Size / Format Export preview.
+pub fn estimate_export_bytes(w: u32, h: u32, fmt: ExportFormat, quality: u8) -> u64 {
+    let pixels = (w as u64).saturating_mul(h as u64).max(1);
+    match fmt {
+        ExportFormat::Bmp => pixels * 4 + 128,
+        ExportFormat::Tiff => (pixels as f64 * 2.4) as u64 + 4096,
+        ExportFormat::Png => (pixels as f64 * 1.35) as u64 + 1024,
+        ExportFormat::Jpg | ExportFormat::Pdf => {
+            let qf = (quality.clamp(40, 100) as f64 / 100.0).powf(2.2);
+            ((pixels as f64) * (0.09 + 0.42 * qf)) as u64 + 2048
+        }
+    }
 }
 
 /// The first picture of the file, turned, at full size.

@@ -7,8 +7,10 @@
 //! - `win`: window procedure, commands, keyboard and mouse.
 
 pub(crate) mod actions;
+pub mod batch;
 mod commands;
 pub mod edit;
+pub mod formats;
 pub mod geom;
 mod gfx;
 pub mod img;
@@ -99,9 +101,23 @@ pub enum Hit {
     EditFlipV,
     EditStripExif,
     EditCropPreset(usize),
+    EditCropShape(edit::CropShape),
+    EditAutoLevels,
+    EditRemoveBg,
+    EditInstantAlpha,
+    EditClearCutout,
+    EditExportFmt(save::ExportFormat),
+    EditExportUnit(save::SizeUnit),
+    EditExportDpi(u32),
+    EditExportScale(u32),
+    EditExportRun,
     EditSlider(edit::AdjustKey),
     EditSliderReset(edit::AdjustKey),
     EditFilter(usize),
+    AnimToggle,
+    AnimPrev,
+    AnimNext,
+    ExportFrame,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -194,6 +210,8 @@ pub struct View {
     pub cur: Option<Rc<Decoded>>,
     pub bmp: Option<ID2D1Bitmap>,
     pub anim_idx: usize,
+    pub anim_paused: bool,
+    pub layer_idx: usize,
     pub filmstrip: bool,
     pub thumb_bmps: std::collections::HashMap<String, ID2D1Bitmap>,
     /// Screen pixels per source pixel.
@@ -209,6 +227,7 @@ pub struct View {
     pub info: bool,
     pub info_rows: Vec<(String, String)>,
     pub info_palette: Vec<u32>,
+    pub info_gps: Option<(f64, f64)>,
     pub full: bool,
     pub slideshow: bool,
     /// Window minimized: the GIF and slideshow timers are stopped until it is restored.
@@ -270,6 +289,12 @@ pub struct View {
     pub edit_panel_scroll: f32,
     pub edit_panel_max_scroll: f32,
     pub edit_crop_drag: Option<(CropHandle, (f32, f32), [f32; 4])>,
+    pub edit_hist: ([u32; 64], [u32; 64], [u32; 64], [u32; 64]),
+    pub edit_instant_alpha_pick: bool,
+    pub export_fmt: save::ExportFormat,
+    pub export_unit: save::SizeUnit,
+    pub export_dpi: u32,
+    pub export_scale_pct: u32,
 }
 
 impl View {
@@ -288,6 +313,8 @@ impl View {
             cur: None,
             bmp: None,
             anim_idx: 0,
+            anim_paused: false,
+            layer_idx: 0,
             filmstrip: crate::reg::get_dword(crate::reg::OUR_KEY, "PhotosFilmstrip").unwrap_or(1) != 0,
             thumb_bmps: std::collections::HashMap::new(),
             zoom: 1.0,
@@ -300,6 +327,7 @@ impl View {
             info: crate::reg::our_dword("PhotosInfo") != 0,
             info_rows: Vec::new(),
             info_palette: Vec::new(),
+            info_gps: None,
             full: false,
             slideshow: false,
             hidden_timers: false,
@@ -350,6 +378,12 @@ impl View {
             edit_panel_scroll: 0.0,
             edit_panel_max_scroll: 0.0,
             edit_crop_drag: None,
+            edit_hist: ([0; 64], [0; 64], [0; 64], [0; 64]),
+            edit_instant_alpha_pick: false,
+            export_fmt: save::ExportFormat::Png,
+            export_unit: save::SizeUnit::Px,
+            export_dpi: 300,
+            export_scale_pct: 100,
         }
     }
 
@@ -384,6 +418,7 @@ impl View {
         self.edit_dirty_bmp = false;
         self.edit_drag_slider = None;
         self.edit_crop_drag = None;
+        self.edit_instant_alpha_pick = false;
         self.edit_params = edit::EditParams::default();
         self.fit = true;
         self.layout_zoom();
@@ -416,8 +451,10 @@ impl View {
             if !src_px.is_empty() && d.w > 0 && d.h > 0 {
                 if self.edit_params.has_pixel_edits() {
                     let px = edit::apply_edits_pbgra(src_px, d.w, d.h, &self.edit_params);
+                    self.edit_hist = edit::compute_histogram(&px);
                     self.edit_bmp = self.gfx.bitmap(&px, d.w, d.h);
                 } else {
+                    self.edit_hist = edit::compute_histogram(src_px);
                     self.edit_bmp = self.gfx.bitmap(src_px, d.w, d.h);
                 }
             }
@@ -941,6 +978,15 @@ impl View {
             Hit::GalCompare => "Compare 2 selected photos side-by-side",
             Hit::UndoDelete => "Restore deleted photo from Recycle Bin (Ctrl+Z)",
             Hit::EditStripExif => "Remove EXIF camera & GPS location metadata on save",
+            Hit::AnimToggle => "Play or pause animation",
+            Hit::AnimPrev => "Previous frame / layer",
+            Hit::AnimNext => "Next frame / layer",
+            Hit::ExportFrame => "Export current frame / layer as PNG",
+            Hit::EditAutoLevels => "Auto-balance exposure and contrast from histogram",
+            Hit::EditRemoveBg => "1-click background removal to transparent PNG",
+            Hit::EditInstantAlpha => "Click any background color on the image to erase it",
+            Hit::EditClearCutout => "Restore original alpha channel",
+            Hit::EditExportRun => "Resize and export image in chosen format",
             Hit::GalTab(_)
             | Hit::GalItem(_)
             | Hit::GalScrollbar
@@ -955,6 +1001,11 @@ impl View {
             | Hit::EditFlipH
             | Hit::EditFlipV
             | Hit::EditCropPreset(_)
+            | Hit::EditCropShape(_)
+            | Hit::EditExportFmt(_)
+            | Hit::EditExportUnit(_)
+            | Hit::EditExportDpi(_)
+            | Hit::EditExportScale(_)
             | Hit::EditSlider(_)
             | Hit::EditSliderReset(_)
             | Hit::EditFilter(_) => "",
@@ -1007,6 +1058,8 @@ impl View {
             self.cur = self.cache.iter().find(|c| c.path == path && (c.w > 0 || c.err.is_some())).cloned();
             self.bmp = None;
             self.anim_idx = 0;
+            self.anim_paused = false;
+            self.layer_idx = 0;
             self.kill(T_ANIM);
             self.fit = true;
             self.pan = (0.0, 0.0);
@@ -1078,6 +1131,7 @@ impl View {
     pub fn start_anim(&mut self) {
         self.kill(T_ANIM);
         self.anim_idx = 0;
+        self.anim_paused = false;
         // While minimized the timer waits for show_timers.
         if self.hidden_timers {
             return;
@@ -1091,6 +1145,10 @@ impl View {
     }
 
     pub fn anim_tick(&mut self) {
+        if self.anim_paused {
+            self.kill(T_ANIM);
+            return;
+        }
         let next = self.shown().and_then(|d| {
             if d.anim.len() <= 1 {
                 return None;
@@ -1105,6 +1163,36 @@ impl View {
             self.redraw();
         } else {
             self.kill(T_ANIM);
+        }
+    }
+
+    pub fn toggle_anim_pause(&mut self) {
+        self.anim_paused = !self.anim_paused;
+        if self.anim_paused {
+            self.kill(T_ANIM);
+        } else if let Some(d) = self.shown() {
+            if d.anim.len() > 1 {
+                let ms = d.anim[self.anim_idx % d.anim.len()].1.max(20);
+                self.timer(T_ANIM, ms);
+            }
+        }
+        self.redraw();
+    }
+
+    pub fn step_frame_or_layer(&mut self, dir: i32) {
+        let Some(d) = self.shown().cloned() else { return };
+        if d.anim.len() > 1 {
+            self.anim_paused = true;
+            self.kill(T_ANIM);
+            let len = d.anim.len() as i32;
+            self.anim_idx = (self.anim_idx as i32 + dir).rem_euclid(len) as usize;
+            self.bmp = None;
+            self.redraw();
+        } else if d.layers.len() > 1 {
+            let len = d.layers.len() as i32;
+            self.layer_idx = (self.layer_idx as i32 + dir).rem_euclid(len) as usize;
+            self.bmp = None;
+            self.redraw();
         }
     }
 
@@ -1206,10 +1294,15 @@ impl View {
             return;
         }
         let dims = self.disp().map(|(w, h)| (w as u32, h as u32));
-        self.info_rows = match self.path() {
-            Some(p) => actions::file_info(p, dims),
-            None => Vec::new(),
-        };
+        let (frames, layers) = self.shown().map_or((1, 0), |d| (d.frames, d.layers.len()));
+        if let Some(p) = self.path() {
+            let meta = actions::file_info_full(p, dims, frames, layers);
+            self.info_rows = meta.rows;
+            self.info_gps = meta.gps;
+        } else {
+            self.info_rows.clear();
+            self.info_gps = None;
+        }
         self.info_palette = self
             .shown()
             .filter(|d| !d.px.is_empty() && d.w > 0 && d.h > 0)

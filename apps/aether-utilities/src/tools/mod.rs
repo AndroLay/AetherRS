@@ -177,7 +177,43 @@ enum ZoomMode {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SidebarTab {
     Pages,
+    Outline,
+    Marks,
     Matches,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PdfViewMode {
+    Single,
+    TwoPage,
+    Grid,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PdfTool {
+    Select,
+    Highlight,
+    Underline,
+    Note,
+    Ink,
+    Redact,
+}
+
+#[derive(Clone)]
+struct PdfDocTab {
+    path: PathBuf,
+    password: Option<String>,
+    title: String,
+    page: u32,
+    scroll: f32,
+    zoom: ZoomMode,
+    view_mode: PdfViewMode,
+    rot: u8,
+    order: Vec<(u32, u16)>,
+    bookmarks: HashSet<u32>,
+    anns: HashMap<u32, Vec<pdf::PdfAnnotation>>,
+    outline: Vec<pdfcopy::OutlineEntry>,
+    dirty: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -222,6 +258,23 @@ enum Hit {
     PdfSidebarToggle,
     PdfSideTab(SidebarTab),
     PdfOpen,
+    PdfTabSelect(usize),
+    PdfTabClose(usize),
+    PdfFromClipboard,
+    PdfViewModeBtn(PdfViewMode),
+    PdfToolBtn(PdfTool),
+    PdfSaveEdited,
+    PdfCompress(pdf::CompressPreset),
+    PdfProtect,
+    PdfBookmarkToggle,
+    PdfPageUp(usize),
+    PdfPageDown(usize),
+    PdfPageRot(usize),
+    PdfPageDel(usize),
+    PdfPageStar(usize),
+    PdfOutlineJump(usize),
+    PdfAnnRemove(u32, usize),
+    PdfGridPick(usize),
     PdfPrevPage,
     PdfNextPage,
     PdfZoomOut,
@@ -245,6 +298,8 @@ enum Hit {
     ScanDevice(usize),
     ScanAcquire,
     ScanImport,
+    ScanClipboard,
+    ScanAutoCrop,
     ScanPrev,
     ScanNext,
     ScanDeletePage,
@@ -292,7 +347,7 @@ impl PdfTextSel {
 }
 
 enum Msg {
-    PdfOpened(PathBuf, u64, Result<(pdf::PdfMeta, BgraImage), String>),
+    PdfOpened(PathBuf, Option<String>, u64, Result<(pdf::PdfMeta, BgraImage, Vec<pdfcopy::OutlineEntry>), String>),
     PdfPageReady(u64, u32, u32, Result<BgraImage, String>),
     PdfThumbReady(u64, u32, Result<BgraImage, String>),
     PdfWordsReady(u64, u32, Result<Vec<pdf::NormWord>, String>),
@@ -354,19 +409,47 @@ fn is_image_ext(path: &std::path::Path) -> bool {
 
 struct PdfLayout {
     view: Rect,
-    /// `(top_y, height, width)` in canvas coordinates relative to scroll=0.
-    pages: Vec<(f32, f32, f32)>,
+    /// `(x_rel_to_view, top_y, height, width)` per visual slot in `pdf_order`.
+    pages: Vec<(f32, f32, f32, f32)>,
     total_h: f32,
     render_px: u32,
 }
 
 impl PdfLayout {
-    fn page_rect(&self, idx: u32, scroll: f32) -> Option<Rect> {
-        let &(py, ph, pw) = self.pages.get(idx as usize)?;
-        let vw = (self.view.right - self.view.left).max(1.0);
-        let sx = self.view.left + ((vw - pw) * 0.5).max(PDF_PAD_H);
+    fn page_rect(&self, slot: u32, scroll: f32) -> Option<Rect> {
+        let &(px, py, ph, pw) = self.pages.get(slot as usize)?;
+        let sx = self.view.left + px;
         let sy = self.view.top + py - scroll;
         Some(Rect { left: sx, top: sy, right: sx + pw, bottom: sy + ph })
+    }
+}
+
+fn unmap_point_from_rot(x: f32, y: f32, rot: u8) -> (f32, f32) {
+    let x = x.clamp(0.0, 1.0);
+    let y = y.clamp(0.0, 1.0);
+    match rot % 4 {
+        1 => (y, 1.0 - x),
+        2 => (1.0 - x, 1.0 - y),
+        3 => (1.0 - y, x),
+        _ => (x, y),
+    }
+}
+
+fn map_point_to_rot(x: f32, y: f32, rot: u8) -> (f32, f32) {
+    match rot % 4 {
+        1 => (1.0 - y, x),
+        2 => (1.0 - x, 1.0 - y),
+        3 => (y, 1.0 - x),
+        _ => (x, y),
+    }
+}
+
+fn map_box_to_rot(x: f32, y: f32, w: f32, h: f32, rot: u8) -> (f32, f32, f32, f32) {
+    match rot % 4 {
+        1 => (1.0 - (y + h), x, h, w),
+        2 => (1.0 - (x + w), 1.0 - (y + h), w, h),
+        3 => (y, 1.0 - (x + w), h, w),
+        _ => (x, y, w, h),
     }
 }
 
@@ -426,7 +509,20 @@ struct AppState {
     pdf_searching: bool,
     pdf_busy: bool,
     pdf_locked: Option<PathBuf>,
-    // PDF text selection & drag scrollbar
+    // PDF text selection, markup/redact, tabs & drag scrollbar
+    pdf_tabs: Vec<PdfDocTab>,
+    pdf_tab_idx: usize,
+    pdf_view_mode: PdfViewMode,
+    pdf_tool: PdfTool,
+    pdf_order: Vec<(u32, u16)>,
+    pdf_outline: Vec<pdfcopy::OutlineEntry>,
+    pdf_bookmarks: HashSet<u32>,
+    pdf_anns: HashMap<u32, Vec<pdf::PdfAnnotation>>,
+    pdf_dirty: bool,
+    pdf_draw_slot: Option<usize>,
+    pdf_draw_start: (f32, f32),
+    pdf_draw_cur: (f32, f32),
+    pdf_draw_ink: Vec<(f32, f32)>,
     pdf_sel: Option<PdfTextSel>,
     pdf_dragging_sel: bool,
     pdf_sb_track: Rect,
@@ -555,54 +651,250 @@ impl AppState {
         }
     }
 
+    fn pdf_subbar_h(&self) -> f32 {
+        if self.pdf_meta.is_some() || !self.pdf_tabs.is_empty() { 30.0 } else { 0.0 }
+    }
+
     fn pdf_view_rect(&self) -> Rect {
-        let top = chrome::TITLE_H + 40.0;
+        let top = chrome::TITLE_H + 40.0 + self.pdf_subbar_h();
         let side = if self.pdf_meta.is_some() && self.pdf_sidebar { PDF_SIDEBAR_W } else { 0.0 };
         Rect { left: side, top, right: self.w, bottom: self.h }
     }
 
-    fn page_pt_size(&self, idx: u32) -> (f32, f32) {
+    fn slot_source(&self, slot: usize) -> (u32, u8) {
+        if let Some(&(src, extra)) = self.pdf_order.get(slot) {
+            (src, (self.pdf_rot + ((extra / 90) % 4) as u8) % 4)
+        } else {
+            (slot as u32, self.pdf_rot % 4)
+        }
+    }
+
+    fn slot_for_source(&self, src_page: u32) -> usize {
+        self.pdf_order
+            .iter()
+            .position(|&(p, _)| p == src_page)
+            .unwrap_or(src_page as usize)
+            .min(self.pdf_order.len().saturating_sub(1))
+    }
+
+    fn page_pt_size_for(&self, src_page: u32, rot: u8) -> (f32, f32) {
         let (pw, ph) = self
             .pdf_meta
             .as_ref()
-            .and_then(|m| m.page_sizes.get(idx as usize).copied())
+            .and_then(|m| m.page_sizes.get(src_page as usize).copied())
             .unwrap_or((595.0, 842.0));
-        if self.pdf_rot % 2 == 1 { (ph, pw) } else { (pw, ph) }
+        if rot % 2 == 1 { (ph, pw) } else { (pw, ph) }
+    }
+
+    fn page_pt_size(&self, slot: u32) -> (f32, f32) {
+        let (src, rot) = self.slot_source(slot as usize);
+        self.page_pt_size_for(src, rot)
     }
 
     fn compute_pdf_layout(&self) -> PdfLayout {
         let view = self.pdf_view_rect();
-        let vw = (view.right - view.left - PDF_PAD_H * 2.0 - 10.0).max(160.0);
+        let full_vw = (view.right - view.left).max(160.0);
+        let vw = (full_vw - PDF_PAD_H * 2.0 - 10.0).max(160.0);
         let vh = (view.bottom - view.top - PDF_PAD_V * 2.0 - 32.0).max(160.0);
         let Some(ref meta) = self.pdf_meta else {
             return PdfLayout { view, pages: Vec::new(), total_h: 0.0, render_px: (vw * self.scale) as u32 };
         };
-        let mut pages = Vec::with_capacity(meta.page_count as usize);
+        let count = if self.pdf_order.is_empty() { meta.page_count as usize } else { self.pdf_order.len() };
+        let mut pages = Vec::with_capacity(count);
         let mut y = PDF_PAD_V;
         let mut max_w = 0.0f32;
-        for i in 0..meta.page_count {
-            let (pw, ph) = self.page_pt_size(i);
-            let dw = match self.pdf_zoom {
-                ZoomMode::FitWidth => vw.min(840.0),
-                ZoomMode::FitPage => {
-                    let s = (vw / pw).min(vh / ph);
-                    (pw * s).max(120.0)
+
+        match self.pdf_view_mode {
+            PdfViewMode::Single => {
+                for slot in 0..count {
+                    let (pw, ph) = self.page_pt_size(slot as u32);
+                    let dw = match self.pdf_zoom {
+                        ZoomMode::FitWidth => vw.min(840.0),
+                        ZoomMode::FitPage => {
+                            let s = (vw / pw).min(vh / ph);
+                            (pw * s).max(120.0)
+                        }
+                        ZoomMode::Custom(pct) => (vw.min(760.0) * (pct as f32 / 100.0)).max(120.0),
+                    };
+                    let dh = dw * (ph / pw.max(1.0));
+                    if dw > max_w {
+                        max_w = dw;
+                    }
+                    let px = ((full_vw - dw) * 0.5).max(PDF_PAD_H);
+                    pages.push((px, y, dh, dw));
+                    y += dh + PDF_GAP;
                 }
-                ZoomMode::Custom(pct) => (vw.min(760.0) * (pct as f32 / 100.0)).max(120.0),
-            };
-            let dh = dw * (ph / pw.max(1.0));
-            if dw > max_w {
-                max_w = dw;
             }
-            pages.push((y, dh, dw));
-            y += dh + PDF_GAP;
+            PdfViewMode::TwoPage => {
+                let gap = 14.0;
+                let half_w = ((vw - gap) * 0.5).max(140.0);
+                let mut slot = 0usize;
+                while slot < count {
+                    let (pw1, ph1) = self.page_pt_size(slot as u32);
+                    let dw1 = match self.pdf_zoom {
+                        ZoomMode::FitWidth => half_w.min(520.0),
+                        ZoomMode::FitPage => {
+                            let s = (half_w / pw1).min(vh / ph1);
+                            (pw1 * s).max(110.0)
+                        }
+                        ZoomMode::Custom(pct) => (half_w.min(480.0) * (pct as f32 / 100.0)).max(110.0),
+                    };
+                    let dh1 = dw1 * (ph1 / pw1.max(1.0));
+                    if slot + 1 < count {
+                        let (pw2, ph2) = self.page_pt_size((slot + 1) as u32);
+                        let dw2 = match self.pdf_zoom {
+                            ZoomMode::FitWidth => half_w.min(520.0),
+                            ZoomMode::FitPage => {
+                                let s = (half_w / pw2).min(vh / ph2);
+                                (pw2 * s).max(110.0)
+                            }
+                            ZoomMode::Custom(pct) => (half_w.min(480.0) * (pct as f32 / 100.0)).max(110.0),
+                        };
+                        let dh2 = dw2 * (ph2 / pw2.max(1.0));
+                        let row_w = dw1 + gap + dw2;
+                        let row_h = dh1.max(dh2);
+                        let x0 = ((full_vw - row_w) * 0.5).max(PDF_PAD_H);
+                        pages.push((x0, y + (row_h - dh1) * 0.5, dh1, dw1));
+                        pages.push((x0 + dw1 + gap, y + (row_h - dh2) * 0.5, dh2, dw2));
+                        max_w = max_w.max(dw1).max(dw2);
+                        y += row_h + PDF_GAP;
+                        slot += 2;
+                    } else {
+                        let x0 = ((full_vw - dw1) * 0.5).max(PDF_PAD_H);
+                        pages.push((x0, y, dh1, dw1));
+                        max_w = max_w.max(dw1);
+                        y += dh1 + PDF_GAP;
+                        slot += 1;
+                    }
+                }
+            }
+            PdfViewMode::Grid => {
+                // Contact Sheet: responsive grid of all pages at once.
+                let gap = 16.0;
+                let cols = ((vw + gap) / 172.0).floor().clamp(2.0, 6.0) as usize;
+                let cell_w = ((vw - gap * (cols - 1) as f32) / cols as f32).clamp(120.0, 210.0);
+                let cell_h = (cell_w * 1.28).clamp(152.0, 260.0);
+                let row_w = cols as f32 * cell_w + (cols - 1) as f32 * gap;
+                let x0 = ((full_vw - row_w) * 0.5).max(PDF_PAD_H);
+                for slot in 0..count {
+                    let col = slot % cols;
+                    let row = slot / cols;
+                    let (pw, ph) = self.page_pt_size(slot as u32);
+                    let fit = ((cell_w - 14.0) / pw.max(1.0)).min((cell_h - 32.0) / ph.max(1.0));
+                    let dw = (pw * fit).max(60.0);
+                    let dh = (ph * fit).max(60.0);
+                    let cx = x0 + col as f32 * (cell_w + gap) + (cell_w - dw) * 0.5;
+                    let cy = PDF_PAD_V + row as f32 * (cell_h + gap) + (cell_h - 22.0 - dh) * 0.5;
+                    pages.push((cx, cy, dh, dw));
+                    max_w = max_w.max(dw);
+                }
+                let rows = count.div_ceil(cols);
+                y = PDF_PAD_V + rows as f32 * (cell_h + gap);
+            }
         }
         let total_h = (y - PDF_GAP + PDF_PAD_V + 48.0).max(0.0);
-        let render_px = ((max_w * self.scale).round() as u32).clamp(360, 2800);
+        let render_px = ((max_w * self.scale).round() as u32).clamp(240, 2800);
         PdfLayout { view, pages, total_h, render_px }
     }
 
+    fn save_active_pdf_tab(&mut self) {
+        if let Some(slot) = self.pdf_tabs.get_mut(self.pdf_tab_idx) {
+            slot.page = self.pdf_page;
+            slot.scroll = self.scroll;
+            slot.zoom = self.pdf_zoom;
+            slot.view_mode = self.pdf_view_mode;
+            slot.rot = self.pdf_rot;
+            slot.order = self.pdf_order.clone();
+            slot.bookmarks = self.pdf_bookmarks.clone();
+            slot.anns = self.pdf_anns.clone();
+            slot.outline = self.pdf_outline.clone();
+            slot.dirty = self.pdf_dirty;
+        }
+    }
+
+    fn switch_pdf_tab(&mut self, idx: usize) {
+        if idx >= self.pdf_tabs.len() || idx == self.pdf_tab_idx {
+            return;
+        }
+        self.save_active_pdf_tab();
+        self.pdf_tab_idx = idx;
+        let t = self.pdf_tabs[idx].clone();
+        self.open_pdf_internal(t.path, t.password, false);
+        self.pdf_page = t.page;
+        self.scroll = t.scroll;
+        self.pdf_zoom = t.zoom;
+        self.pdf_view_mode = t.view_mode;
+        self.pdf_rot = t.rot;
+        self.pdf_order = t.order;
+        self.pdf_bookmarks = t.bookmarks;
+        self.pdf_anns = t.anns;
+        self.pdf_outline = t.outline;
+        self.pdf_dirty = t.dirty;
+    }
+
+    fn close_pdf_tab(&mut self, idx: usize) {
+        if idx >= self.pdf_tabs.len() {
+            return;
+        }
+        self.pdf_tabs.remove(idx);
+        if self.pdf_tabs.is_empty() {
+            self.cancel_pdf_workers();
+            self.pdf_meta = None;
+            self.pdf_order.clear();
+            self.pdf_outline.clear();
+            self.pdf_bookmarks.clear();
+            self.pdf_anns.clear();
+            self.pdf_dirty = false;
+            self.pdf_pages.clear();
+            self.pdf_thumbs.clear();
+            self.pdf_words.clear();
+            self.pdf_tab_idx = 0;
+            return;
+        }
+        let next = if idx < self.pdf_tab_idx {
+            self.pdf_tab_idx - 1
+        } else {
+            self.pdf_tab_idx.min(self.pdf_tabs.len() - 1)
+        };
+        self.pdf_tab_idx = usize::MAX;
+        self.switch_pdf_tab(next);
+    }
+
     fn open_pdf(&mut self, path: PathBuf, password: Option<String>) {
+        // Reuse existing tab if this exact file is already open.
+        if let Some(existing) = self.pdf_tabs.iter().position(|t| t.path == path) {
+            if self.pdf_meta.is_some() && existing == self.pdf_tab_idx && password.is_none() {
+                return;
+            }
+            if existing != self.pdf_tab_idx {
+                self.switch_pdf_tab(existing);
+                return;
+            }
+        }
+        if self.pdf_meta.is_some() {
+            self.save_active_pdf_tab();
+        }
+        let title = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "PDF".into());
+        self.pdf_tabs.push(PdfDocTab {
+            path: path.clone(),
+            password: password.clone(),
+            title,
+            page: 0,
+            scroll: 0.0,
+            zoom: ZoomMode::FitWidth,
+            view_mode: PdfViewMode::Single,
+            rot: 0,
+            order: Vec::new(),
+            bookmarks: HashSet::new(),
+            anns: HashMap::new(),
+            outline: Vec::new(),
+            dirty: false,
+        });
+        self.pdf_tab_idx = self.pdf_tabs.len() - 1;
+        self.open_pdf_internal(path, password, true);
+    }
+
+    fn open_pdf_internal(&mut self, path: PathBuf, password: Option<String>, reset_edits: bool) {
         self.new_search_stop();
         self.cancel_pdf_workers();
         self.pdf_gen = self.pdf_gen.wrapping_add(1);
@@ -614,20 +906,32 @@ impl AppState {
         self.pdf_active_hit = None;
         self.pdf_search_last.clear();
         self.pdf_sel = None;
+        self.pdf_draw_slot = None;
+        self.pdf_draw_ink.clear();
         self.pdf_ocr_failed = None;
         self.pdf_side_tab = SidebarTab::Pages;
-        self.pdf_zoom = ZoomMode::FitWidth;
-        self.pdf_rot = 0;
+        if reset_edits {
+            self.pdf_zoom = ZoomMode::FitWidth;
+            self.pdf_view_mode = PdfViewMode::Single;
+            self.pdf_rot = 0;
+            self.pdf_order.clear();
+            self.pdf_outline.clear();
+            self.pdf_bookmarks.clear();
+            self.pdf_anns.clear();
+            self.pdf_dirty = false;
+        }
         self.status_until = None;
         self.status = "Opening PDF...".into();
         let view = self.pdf_view_rect();
         let wide = (((view.right - view.left - PDF_PAD_H * 2.0).min(840.0).max(320.0)) * self.scale).round() as u32;
+        let pw_copy = password.clone();
         self.spawn_job(move || {
             let res = pdf::inspect_pdf(&path, password.as_deref()).and_then(|meta| {
                 let first = pdf::render_pdf_page(&meta, 0, wide.clamp(560, 1800))?;
-                Ok((meta, first))
+                let outline = pdf::extract_outline(&path);
+                Ok((meta, first, outline))
             });
-            Msg::PdfOpened(path, gen, res)
+            Msg::PdfOpened(path, pw_copy, gen, res)
         });
     }
 
@@ -636,65 +940,63 @@ impl AppState {
         let gen = self.pdf_gen;
         let stop = self.pdf_stop.clone();
         let view_h = (layout.view.bottom - layout.view.top).max(1.0);
-        let req_w = layout.render_px.clamp(360, 2400);
+        let req_w = layout.render_px.clamp(240, 2400);
 
         let mut wanted = Vec::new();
-        let mut first_vis: Option<u32> = None;
-        let mut last_vis: Option<u32> = None;
-        for (idx, &(py, ph, _)) in layout.pages.iter().enumerate() {
-            let p = idx as u32;
+        let mut vis_slots: Vec<usize> = Vec::new();
+        for (slot, &(_, py, ph, _)) in layout.pages.iter().enumerate() {
             if py + ph >= self.scroll - 140.0 && py <= self.scroll + view_h + 140.0 {
-                if first_vis.is_none() {
-                    first_vis = Some(p);
+                vis_slots.push(slot);
+            }
+        }
+        let is_grid = self.pdf_view_mode == PdfViewMode::Grid;
+        if !is_grid {
+            let lo = vis_slots.first().copied().unwrap_or(self.pdf_page as usize).saturating_sub(1);
+            let hi = (vis_slots.last().copied().unwrap_or(self.pdf_page as usize) + 2).min(layout.pages.len());
+            for slot in lo..hi {
+                let (p, _) = self.slot_source(slot);
+                let needs = match self.pdf_pages.get(&p) {
+                    Some(&(cw, _)) => cw + 140 < req_w || cw > req_w + 520,
+                    None => true,
+                };
+                if needs && !self.pdf_failed.contains(&p) && self.pdf_pending.insert(p) {
+                    wanted.push((p, req_w));
                 }
-                last_vis = Some(p);
             }
-        }
-        let lo = first_vis.unwrap_or(self.pdf_page).saturating_sub(1);
-        let hi = (last_vis.unwrap_or(self.pdf_page) + 2).min(meta.page_count);
-        for p in lo..hi {
-            let needs = match self.pdf_pages.get(&p) {
-                Some(&(cw, _)) => cw + 140 < req_w || cw > req_w + 520,
-                None => true,
-            };
-            if needs && !self.pdf_failed.contains(&p) && self.pdf_pending.insert(p) {
-                wanted.push((p, req_w));
-            }
-        }
-        if !wanted.is_empty() {
-            let m = meta.clone();
-            let s = stop.clone();
-            self.spawn_many(move |tell| {
-                pdf::render_pages_batch(&m, &wanted, &s, |pg, tw, res| {
-                    tell(Msg::PdfPageReady(gen, pg, tw, res));
+            if !wanted.is_empty() {
+                let m = meta.clone();
+                let s = stop.clone();
+                self.spawn_many(move |tell| {
+                    pdf::render_pages_batch(&m, &wanted, &s, |pg, tw, res| {
+                        tell(Msg::PdfPageReady(gen, pg, tw, res));
+                    });
                 });
-            });
-        }
+            }
 
-        // Automatically OCR-index visible pages (and active page first) so drag-select & search work out of the box!
-        if self.pdf_ocr_failed.is_none() {
-            let ocr_lo = first_vis.unwrap_or(self.pdf_page);
-            let ocr_hi = (last_vis.unwrap_or(self.pdf_page) + 1).min(meta.page_count);
-            for p in ocr_lo..ocr_hi {
-                if !self.pdf_words.contains_key(&p) && self.pdf_ocr_pending.len() < 2 && self.pdf_ocr_pending.insert(p) {
-                    if let Some((_, im)) = self.pdf_pages.get(&p).cloned() {
-                        self.spawn_job(move || Msg::PdfWordsReady(gen, p, pdf::ocr_words(&im)));
-                    } else {
-                        let m = meta.clone();
-                        self.spawn_job(move || {
-                            let res = pdf::render_pdf_page(&m, p, 1250).and_then(|im| pdf::ocr_words(&im));
-                            Msg::PdfWordsReady(gen, p, res)
-                        });
+            if self.pdf_ocr_failed.is_none() {
+                for &slot in vis_slots.iter().take(2) {
+                    let (p, _) = self.slot_source(slot);
+                    if !self.pdf_words.contains_key(&p) && self.pdf_ocr_pending.len() < 2 && self.pdf_ocr_pending.insert(p) {
+                        if let Some((_, im)) = self.pdf_pages.get(&p).cloned() {
+                            self.spawn_job(move || Msg::PdfWordsReady(gen, p, pdf::ocr_words(&im)));
+                        } else {
+                            let m = meta.clone();
+                            self.spawn_job(move || {
+                                let res = pdf::render_pdf_page(&m, p, 1250).and_then(|im| pdf::ocr_words(&im));
+                                Msg::PdfWordsReady(gen, p, res)
+                            });
+                        }
                     }
                 }
             }
         }
 
-        // Thumbnails batch
+        // Thumbnails batch (also drives Contact Sheet grid!)
         let mut thumbs_todo = Vec::new();
-        let thumb_px = ((108.0 * self.scale).round() as u32).clamp(240, 320);
-        let max_t = meta.page_count.min(PDF_MAX_THUMBS as u32);
-        for p in 0..max_t {
+        let thumb_px = ((132.0 * self.scale).round() as u32).clamp(240, 360);
+        let max_t = meta.page_count.min(if is_grid { 128 } else { PDF_MAX_THUMBS as u32 });
+        for &slot in &vis_slots {
+            let (p, _) = self.slot_source(slot);
             if !self.pdf_thumbs.contains_key(&p) && self.pdf_thumb_pending.insert(p) {
                 thumbs_todo.push((p, thumb_px));
                 if thumbs_todo.len() >= 12 {
@@ -702,8 +1004,15 @@ impl AppState {
                 }
             }
         }
-        if self.pdf_page >= max_t && !self.pdf_thumbs.contains_key(&self.pdf_page) && self.pdf_thumb_pending.insert(self.pdf_page) {
-            thumbs_todo.push((self.pdf_page, thumb_px));
+        if thumbs_todo.len() < 12 {
+            for p in 0..max_t {
+                if !self.pdf_thumbs.contains_key(&p) && self.pdf_thumb_pending.insert(p) {
+                    thumbs_todo.push((p, thumb_px));
+                    if thumbs_todo.len() >= 12 {
+                        break;
+                    }
+                }
+            }
         }
         if !thumbs_todo.is_empty() {
             let m = meta;
@@ -729,8 +1038,8 @@ impl AppState {
         }
     }
 
-    fn rotated_page(&mut self, page: u32) -> Option<BgraImage> {
-        let rot = self.pdf_rot;
+    fn rotated_page_with(&mut self, page: u32, rot: u8) -> Option<BgraImage> {
+        let rot = rot % 4;
         if rot == 0 {
             return self.pdf_pages.get(&page).map(|(_, im)| im.clone());
         }
@@ -748,8 +1057,13 @@ impl AppState {
         None
     }
 
-    fn rotated_thumb(&mut self, page: u32) -> Option<BgraImage> {
-        let rot = self.pdf_rot;
+    fn rotated_page(&mut self, slot: u32) -> Option<BgraImage> {
+        let (src, rot) = self.slot_source(slot as usize);
+        self.rotated_page_with(src, rot)
+    }
+
+    fn rotated_thumb_with(&mut self, page: u32, rot: u8) -> Option<BgraImage> {
+        let rot = rot % 4;
         if rot == 0 {
             return self.pdf_thumbs.get(&page).cloned();
         }
@@ -762,22 +1076,28 @@ impl AppState {
         Some(rotated)
     }
 
-    fn jump_to_page(&mut self, page: u32) {
+    fn rotated_thumb(&mut self, slot: u32) -> Option<BgraImage> {
+        let (src, rot) = self.slot_source(slot as usize);
+        self.rotated_thumb_with(src, rot)
+    }
+
+    fn jump_to_page(&mut self, slot: u32) {
         let Some(ref meta) = self.pdf_meta else { return };
-        let target = page.min(meta.page_count.saturating_sub(1));
+        let max_slots = if self.pdf_order.is_empty() { meta.page_count } else { self.pdf_order.len() as u32 };
+        let target = slot.min(max_slots.saturating_sub(1));
         self.pdf_page = target;
         let layout = self.compute_pdf_layout();
-        if let Some(&(py, _, _)) = layout.pages.get(target as usize) {
+        if let Some(&(_, py, _, _)) = layout.pages.get(target as usize) {
             let max_s = (layout.total_h - (layout.view.bottom - layout.view.top)).max(0.0);
             self.scroll_most = max_s;
             self.scroll = (py - PDF_PAD_V).clamp(0.0, max_s);
         }
-        let ty = target as f32 * 152.0;
+        let ty = target as f32 * 168.0;
         let side_h = (self.pdf_side_rect.bottom - self.pdf_side_rect.top - 40.0).max(120.0);
         if ty < self.pdf_side_scroll {
             self.pdf_side_scroll = ty.max(0.0);
-        } else if ty + 144.0 > self.pdf_side_scroll + side_h {
-            self.pdf_side_scroll = (ty + 152.0 - side_h).clamp(0.0, self.pdf_side_scroll_most);
+        } else if ty + 158.0 > self.pdf_side_scroll + side_h {
+            self.pdf_side_scroll = (ty + 168.0 - side_h).clamp(0.0, self.pdf_side_scroll_most);
         }
         let layout = self.compute_pdf_layout();
         self.schedule_pdf_renders(&layout);
@@ -786,13 +1106,15 @@ impl AppState {
     fn jump_to_hit(&mut self, idx: usize) {
         let Some(hit) = self.pdf_hits.get(idx).cloned() else { return };
         self.pdf_active_hit = Some(idx);
-        self.pdf_page = hit.page_index;
+        let slot = self.slot_for_source(hit.page_index) as u32;
+        self.pdf_page = slot;
+        let (_, rot) = self.slot_source(slot as usize);
         let layout = self.compute_pdf_layout();
-        if let Some(pr) = layout.page_rect(hit.page_index, 0.0) {
+        if let Some(pr) = layout.page_rect(slot, 0.0) {
             let mut target_y = pr.top - layout.view.top - PDF_PAD_V;
             if let Some(words) = self.pdf_words.get(&hit.page_index) {
                 if let Some(w) = words.get(hit.word_start) {
-                    let (_, wy, _, wh) = pdf::map_word_rect(w, self.pdf_rot);
+                    let (_, wy, _, wh) = pdf::map_word_rect(w, rot);
                     let ph = pr.bottom - pr.top;
                     let vh = layout.view.bottom - layout.view.top;
                     target_y = (pr.top - layout.view.top) + (wy + wh * 0.5) * ph - vh * 0.42;
@@ -822,7 +1144,7 @@ impl AppState {
         }
         let probe = self.scroll + (layout.view.bottom - layout.view.top) * 0.30;
         let mut best = 0u32;
-        for (i, &(py, ph, _)) in layout.pages.iter().enumerate() {
+        for (i, &(_, py, ph, _)) in layout.pages.iter().enumerate() {
             if py <= probe {
                 best = i as u32;
             }
@@ -898,8 +1220,8 @@ impl AppState {
         });
     }
 
-    fn word_rect_on_screen(&self, pr: Rect, w: &pdf::NormWord) -> Rect {
-        let (rx, ry, rw, rh) = pdf::map_word_rect(w, self.pdf_rot);
+    fn word_rect_on_screen(&self, pr: Rect, w: &pdf::NormWord, rot: u8) -> Rect {
+        let (rx, ry, rw, rh) = pdf::map_word_rect(w, rot);
         let pw = pr.right - pr.left;
         let ph = pr.bottom - pr.top;
         Rect {
@@ -910,27 +1232,53 @@ impl AppState {
         }
     }
 
-    fn pdf_word_hit_at(&self, dx: f32, dy: f32, allow_nearest: bool) -> Option<(u32, usize)> {
+    fn pdf_canvas_point_at(&self, dx: f32, dy: f32) -> Option<(usize, u32, f32, f32)> {
+        if self.pdf_view_mode == PdfViewMode::Grid {
+            return None;
+        }
         let layout = self.compute_pdf_layout();
         if dx < layout.view.left || dx > layout.view.right || dy < layout.view.top || dy > layout.view.bottom {
             return None;
         }
-        for i in 0..layout.pages.len() {
-            let p = i as u32;
-            let Some(pr) = layout.page_rect(p, self.scroll) else { continue };
+        for slot in 0..layout.pages.len() {
+            let Some(pr) = layout.page_rect(slot as u32, self.scroll) else { continue };
+            if dx >= pr.left && dx <= pr.right && dy >= pr.top && dy <= pr.bottom {
+                let (src, rot) = self.slot_source(slot);
+                let pw = (pr.right - pr.left).max(1.0);
+                let ph = (pr.bottom - pr.top).max(1.0);
+                let rx = ((dx - pr.left) / pw).clamp(0.0, 1.0);
+                let ry = ((dy - pr.top) / ph).clamp(0.0, 1.0);
+                let (nx, ny) = unmap_point_from_rot(rx, ry, rot);
+                return Some((slot, src, nx, ny));
+            }
+        }
+        None
+    }
+
+    fn pdf_word_hit_at(&self, dx: f32, dy: f32, allow_nearest: bool) -> Option<(u32, usize)> {
+        if self.pdf_view_mode == PdfViewMode::Grid {
+            return None;
+        }
+        let layout = self.compute_pdf_layout();
+        if dx < layout.view.left || dx > layout.view.right || dy < layout.view.top || dy > layout.view.bottom {
+            return None;
+        }
+        for slot in 0..layout.pages.len() {
+            let Some(pr) = layout.page_rect(slot as u32, self.scroll) else { continue };
             if dx < pr.left - 8.0 || dx > pr.right + 8.0 || dy < pr.top - 4.0 || dy > pr.bottom + 4.0 {
                 continue;
             }
-            let words = self.pdf_words.get(&p)?;
+            let (src, rot) = self.slot_source(slot);
+            let words = self.pdf_words.get(&src)?;
             if words.is_empty() {
                 return None;
             }
             let mut best: Option<(usize, f32)> = None;
             for (wi, w) in words.iter().enumerate() {
-                let wr = self.word_rect_on_screen(pr, w);
+                let wr = self.word_rect_on_screen(pr, w, rot);
                 let m = (wr.bottom - wr.top).max(4.0) * 0.25;
                 if dx >= wr.left - m && dx <= wr.right + m && dy >= wr.top - m && dy <= wr.bottom + m {
-                    return Some((p, wi));
+                    return Some((src, wi));
                 }
                 if allow_nearest {
                     let fx = (wr.left - dx).max(dx - wr.right).max(0.0);
@@ -942,7 +1290,7 @@ impl AppState {
                 }
             }
             if allow_nearest {
-                return best.map(|(wi, _)| (p, wi));
+                return best.map(|(wi, _)| (src, wi));
             }
             return None;
         }
@@ -970,11 +1318,11 @@ impl AppState {
     }
 
     fn select_all_on_pdf_page(&mut self) {
-        let p = self.pdf_page;
+        let (p, _) = self.slot_source(self.pdf_page as usize);
         if let Some(words) = self.pdf_words.get(&p) {
             if !words.is_empty() {
                 self.pdf_sel = Some(PdfTextSel { page: p, anchor: 0, focus: words.len() - 1 });
-                self.flash_status(format!("Selected {} words on page {}", words.len(), p + 1));
+                self.flash_status(format!("Selected {} words on page {}", words.len(), self.pdf_page + 1));
             }
         }
     }
@@ -1048,6 +1396,30 @@ impl AppState {
                 self.status = "Scanning image...".into();
                 self.spawn_job(move || Msg::QrDecoded(img::decode_file_bgra(&p).and_then(|im| qr::decode_qr(&im))));
             }
+            Tab::Pdf => {
+                self.status = "Converting images to PDF...".into();
+                let tmp = std::env::temp_dir().join("AetherRS").join(format!(
+                    "pdf-drop-{}.pdf",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs())
+                ));
+                let mut decoded = Vec::new();
+                for p in &images {
+                    if let Ok(im) = img::decode_file_bgra(p) {
+                        decoded.push(im);
+                    }
+                }
+                if !decoded.is_empty() {
+                    if let Some(par) = tmp.parent() {
+                        let _ = std::fs::create_dir_all(par);
+                    }
+                    match pdf::write_images_as_pdf(&decoded, &tmp) {
+                        Ok(()) => self.open_pdf(tmp, None),
+                        Err(e) => self.flash_status(e),
+                    }
+                }
+            }
             _ => {
                 self.tab = Tab::Scanner;
                 self.load_scanners(false);
@@ -1081,7 +1453,7 @@ impl AppState {
         let mut jump_first_hit = false;
         for m in arrived {
             match m {
-                Msg::PdfOpened(_, gen, Ok((meta, bmp))) if gen == self.pdf_gen => {
+                Msg::PdfOpened(path, pw, gen, Ok((meta, bmp, outline))) if gen == self.pdf_gen => {
                     self.pdf_busy = false;
                     self.pdf_pages.clear();
                     self.pdf_rot_pages.clear();
@@ -1094,14 +1466,25 @@ impl AppState {
                     self.pdf_thumb_pending.clear();
                     let w = bmp.w;
                     self.pdf_pages.insert(0, (w, bmp));
+                    if self.pdf_order.is_empty() {
+                        self.pdf_order = (0..meta.page_count).map(|p| (p, 0)).collect();
+                    }
+                    if self.pdf_outline.is_empty() {
+                        self.pdf_outline = outline;
+                    }
+                    if let Some(tab) = self.pdf_tabs.get_mut(self.pdf_tab_idx) {
+                        tab.path = path;
+                        tab.password = pw;
+                        tab.order = self.pdf_order.clone();
+                        tab.outline = self.pdf_outline.clone();
+                    }
                     self.pdf_meta = Some(meta);
-                    self.pdf_page = 0;
-                    self.scroll = 0.0;
+                    self.pdf_page = self.pdf_page.min(self.pdf_order.len().saturating_sub(1) as u32);
                     self.pdf_side_scroll = 0.0;
                     self.status.clear();
                     need_schedule = true;
                 }
-                Msg::PdfOpened(path, gen, Err(e)) if gen == self.pdf_gen => {
+                Msg::PdfOpened(path, _, gen, Err(e)) if gen == self.pdf_gen => {
                     self.pdf_busy = false;
                     if e == pdf::PASSWORD {
                         self.status = "This PDF has a password".into();
@@ -1259,8 +1642,14 @@ impl AppState {
         match hit {
             Hit::PdfSearchBox | Hit::QrFocus(_) => IDC_IBEAM,
             Hit::None => {
-                if self.tab == Tab::Pdf && self.pdf_meta.is_some() && self.pdf_word_hit_at(dx, dy, false).is_some() {
-                    IDC_IBEAM
+                if self.tab == Tab::Pdf && self.pdf_meta.is_some() {
+                    if self.pdf_tool != PdfTool::Select && self.pdf_canvas_point_at(dx, dy).is_some() {
+                        IDC_CROSS
+                    } else if self.pdf_word_hit_at(dx, dy, false).is_some() {
+                        IDC_IBEAM
+                    } else {
+                        IDC_ARROW
+                    }
                 } else {
                     IDC_ARROW
                 }
@@ -1595,7 +1984,11 @@ impl AppState {
             let avail_l = open_r.right + 10.0;
             let avail_r = right_edge;
             let avail = avail_r - avail_l;
-            let page_cnt = self.pdf_meta.as_ref().map_or(1, |m| m.page_count);
+            let page_cnt = if self.pdf_order.is_empty() {
+                self.pdf_meta.as_ref().map_or(1, |m| m.page_count)
+            } else {
+                self.pdf_order.len() as u32
+            };
             let show_pager = avail >= 286.0;
             let pager_w = if show_pager { 108.0 } else { 0.0 };
             let zoom_w = if avail >= 166.0 { 126.0 } else { 0.0 };
@@ -1647,14 +2040,140 @@ impl AppState {
             }
         }
 
-        let view_top = tb_bot;
+        // Sub-bar (30px): Multi-Tab Strip | View Modes (1P/2P/Grid) | Markup & Redact Tools | Save
+        let sub_h = self.pdf_subbar_h();
+        let view_top = tb_bot + sub_h;
+        if sub_h > 0.0 {
+            let sub_r = Rect { left: 0.0, top: tb_bot, right: self.w, bottom: view_top };
+            c.fill(sub_r, 0.0, pal.sidebar);
+            c.line(0.0, view_top - 0.5, self.w, view_top - 0.5, pal.border_soft, 1.0);
+            let sy = tb_bot + 3.0;
+            let sh = 24.0;
+            let on_acc = on_accent(self.accent);
+
+            // Right side controls: Save + Markup Tools + View Mode
+            let mut rx = self.w - 10.0;
+            if has_pdf {
+                let save_w = if self.pdf_dirty { 64.0 } else { 52.0 };
+                let save_r = Rect { left: rx - save_w, top: sy, right: rx, bottom: sy + sh };
+                self.draw_button(c, pal, f_tiny, save_r, if self.pdf_dirty { "Save*" } else { "Save" }, self.pdf_dirty, Hit::PdfSaveEdited);
+                rx = save_r.left - 8.0;
+
+                // Markup tools pill: Sel | Hi | Und | Note | Sign | Redact
+                let tools = [
+                    (PdfTool::Select, "Sel", 30.0),
+                    (PdfTool::Highlight, "Hi", 26.0),
+                    (PdfTool::Underline, "Und", 32.0),
+                    (PdfTool::Note, "Note", 36.0),
+                    (PdfTool::Ink, "Sign", 34.0),
+                    (PdfTool::Redact, "Redact", 46.0),
+                ];
+                let tools_w: f32 = tools.iter().map(|t| t.2).sum::<f32>() + 4.0;
+                if rx - tools_w >= 260.0 {
+                    let tr = Rect { left: rx - tools_w, top: sy, right: rx, bottom: sy + sh };
+                    c.fill(tr, 6.0, pal.card);
+                    c.stroke(tr, 6.0, pal.border_soft, 1.0);
+                    let mut tx = tr.left + 2.0;
+                    for (tool, lbl, tw) in tools {
+                        let br = Rect { left: tx, top: sy + 2.0, right: tx + tw, bottom: sy + sh - 2.0 };
+                        let active = self.pdf_tool == tool;
+                        let hov = self.hover == Hit::PdfToolBtn(tool);
+                        if active {
+                            let bg = if tool == PdfTool::Redact { rgba(220, 38, 38, 0.90) } else { self.accent };
+                            c.fill(br, 4.5, bg);
+                        } else if hov {
+                            c.fill(br, 4.5, pal.control_hov);
+                        }
+                        let fg = if active {
+                            if tool == PdfTool::Redact { rgba(255, 255, 255, 1.0) } else { on_acc }
+                        } else if hov {
+                            pal.text
+                        } else {
+                            pal.sub
+                        };
+                        c.text(lbl, f_tiny, br, fg);
+                        self.hits.push((br, Hit::PdfToolBtn(tool)));
+                        tx += tw;
+                    }
+                    rx = tr.left - 8.0;
+                }
+
+                // View mode pill: 1P | 2P | Grid
+                let modes = [(PdfViewMode::Single, "1P", 28.0), (PdfViewMode::TwoPage, "2P", 28.0), (PdfViewMode::Grid, "Grid", 34.0)];
+                let modes_w: f32 = modes.iter().map(|m| m.2).sum::<f32>() + 4.0;
+                if rx - modes_w >= 170.0 {
+                    let mr = Rect { left: rx - modes_w, top: sy, right: rx, bottom: sy + sh };
+                    c.fill(mr, 6.0, pal.card);
+                    c.stroke(mr, 6.0, pal.border_soft, 1.0);
+                    let mut mx = mr.left + 2.0;
+                    for (vm, lbl, mw) in modes {
+                        let br = Rect { left: mx, top: sy + 2.0, right: mx + mw, bottom: sy + sh - 2.0 };
+                        let active = self.pdf_view_mode == vm;
+                        let hov = self.hover == Hit::PdfViewModeBtn(vm);
+                        if active {
+                            c.fill(br, 4.5, Color { a: if self.dark { 0.28 } else { 0.18 }, ..self.accent });
+                            c.stroke(br, 4.5, Color { a: 0.65, ..self.accent }, 1.0);
+                        } else if hov {
+                            c.fill(br, 4.5, pal.control_hov);
+                        }
+                        c.text(lbl, f_tiny, br, if active || hov { pal.text } else { pal.sub });
+                        self.hits.push((br, Hit::PdfViewModeBtn(vm)));
+                        mx += mw;
+                    }
+                    rx = mr.left - 8.0;
+                }
+            }
+
+            // Left side: Open PDF document tabs + (+) + Clip
+            let mut tx = 10.0;
+            let tabs_limit = (rx - 66.0).max(120.0);
+            let tab_cnt = self.pdf_tabs.len();
+            if tab_cnt > 0 {
+                let per_w = ((tabs_limit - tx) / tab_cnt as f32 - 4.0).clamp(64.0, 148.0);
+                let f_x = Font::new("Segoe Fluent Icons", 8.0, 400, true, self.scale);
+                let tabs_snap: Vec<(String, bool)> = self.pdf_tabs.iter().enumerate().map(|(i, t)| {
+                    let dirty = if i == self.pdf_tab_idx { self.pdf_dirty } else { t.dirty };
+                    (t.title.clone(), dirty)
+                }).collect();
+                for (i, (title, dirty)) in tabs_snap.into_iter().enumerate() {
+                    if tx + 54.0 > tabs_limit {
+                        break;
+                    }
+                    let tw = per_w.min(tabs_limit - tx);
+                    let tr = Rect { left: tx, top: sy, right: tx + tw, bottom: sy + sh };
+                    let active = i == self.pdf_tab_idx;
+                    let hov = self.hover == Hit::PdfTabSelect(i);
+                    c.fill(tr, 6.0, if active { pal.card } else if hov { pal.control_hov } else { pal.sub_card });
+                    c.stroke(tr, 6.0, if active { Color { a: 0.65, ..self.accent } } else { pal.border_soft }, 1.0);
+                    let shown = if dirty { format!("* {title}") } else { title };
+                    c.set_clip(Some(Rect { left: tr.left + 7.0, top: tr.top, right: tr.right - 20.0, bottom: tr.bottom }));
+                    c.text(crate::lang::keep(&shown), f_sub, Rect { left: tr.left + 7.0, top: tr.top, right: tr.right + 80.0, bottom: tr.bottom }, if active { pal.text } else { pal.sub });
+                    c.set_clip(None);
+                    self.hits.push((tr, Hit::PdfTabSelect(i)));
+                    let cr = Rect { left: tr.right - 18.0, top: tr.top + 3.0, right: tr.right - 2.0, bottom: tr.bottom - 3.0 };
+                    if self.hover == Hit::PdfTabClose(i) {
+                        c.fill(cr, 4.0, pal.control_hov);
+                    }
+                    c.text("\u{E711}", &f_x, cr, if self.hover == Hit::PdfTabClose(i) { pal.text } else { pal.muted });
+                    self.hits.push((cr, Hit::PdfTabClose(i)));
+                    tx += tw + 4.0;
+                }
+            }
+            let plus_r = Rect { left: tx, top: sy, right: tx + 24.0, bottom: sy + sh };
+            self.draw_button(c, pal, f_tiny, plus_r, "+", false, Hit::PdfOpen);
+            let clip_r = Rect { left: plus_r.right + 4.0, top: sy, right: plus_r.right + 42.0, bottom: sy + sh };
+            if clip_r.right <= rx {
+                self.draw_button(c, pal, f_tiny, clip_r, "Clip", false, Hit::PdfFromClipboard);
+            }
+        }
+
         let layout = self.compute_pdf_layout();
 
         // Empty State
         let Some(meta) = self.pdf_meta.clone() else {
             c.fill(Rect { left: 0.0, top: view_top, right: self.w, bottom: self.h }, 0.0, pal.well);
-            let cw = 412.0f32.min(self.w - 48.0);
-            let ch = 248.0;
+            let cw = 448.0f32.min(self.w - 48.0);
+            let ch = 252.0;
             let card_r = Rect {
                 left: (self.w - cw) * 0.5,
                 top: view_top + ((self.h - view_top) - ch) * 0.44,
@@ -1662,29 +2181,31 @@ impl AppState {
                 bottom: view_top + ((self.h - view_top) + ch) * 0.44,
             };
             chrome::draw_card(c, card_r, 14.0, self.dark, pal.card, pal.border);
-            let icon_box = Rect { left: card_r.left + cw * 0.5 - 26.0, top: card_r.top + 28.0, right: card_r.left + cw * 0.5 + 26.0, bottom: card_r.top + 80.0 };
+            let icon_box = Rect { left: card_r.left + cw * 0.5 - 26.0, top: card_r.top + 26.0, right: card_r.left + cw * 0.5 + 26.0, bottom: card_r.top + 78.0 };
             c.fill(icon_box, 13.0, Color { a: if self.dark { 0.22 } else { 0.14 }, ..self.accent });
             c.text("\u{EA90}", &Font::new("Segoe Fluent Icons", 24.0, 400, true, self.scale), icon_box, self.accent);
             c.text(
-                if self.pdf_busy { "Opening PDF..." } else { "Open or Drop a PDF Document" },
+                if self.pdf_busy { "Opening PDF..." } else { "Open or Drop a PDF or Images" },
                 &Font::new("Segoe UI Variable Text", 15.0, 600, true, self.scale),
-                Rect { left: card_r.left + 16.0, top: icon_box.bottom + 14.0, right: card_r.right - 16.0, bottom: icon_box.bottom + 36.0 },
+                Rect { left: card_r.left + 16.0, top: icon_box.bottom + 12.0, right: card_r.right - 16.0, bottom: icon_box.bottom + 34.0 },
                 pal.text,
             );
             c.text(
-                if self.status.is_empty() { "Select text, search with highlights, rotate, print, or merge" } else { crate::lang::keep(&self.status) },
+                if self.status.is_empty() { "Annotate, permanently redact, reorder, compress, encrypt, or merge" } else { crate::lang::keep(&self.status) },
                 &Font::new("Segoe UI Variable Text", 11.5, 400, true, self.scale),
-                Rect { left: card_r.left + 20.0, top: icon_box.bottom + 36.0, right: card_r.right - 20.0, bottom: icon_box.bottom + 58.0 },
+                Rect { left: card_r.left + 18.0, top: icon_box.bottom + 34.0, right: card_r.right - 18.0, bottom: icon_box.bottom + 56.0 },
                 pal.sub,
             );
-            let bw = 118.0;
-            let bx0 = card_r.left + (cw - bw * 2.0 - 10.0) * 0.5;
+            let bw = ((cw - 52.0) / 3.0).clamp(96.0, 128.0);
+            let total_bw = bw * 3.0 + 16.0;
+            let bx0 = card_r.left + (cw - total_bw) * 0.5;
             let by0 = card_r.bottom - 72.0;
             self.draw_button(c, pal, f_btn, Rect { left: bx0, top: by0, right: bx0 + bw, bottom: by0 + 34.0 }, "Open PDF", true, Hit::PdfOpen);
-            self.draw_button(c, pal, f_btn, Rect { left: bx0 + bw + 10.0, top: by0, right: bx0 + bw * 2.0 + 10.0, bottom: by0 + 34.0 }, "Merge PDFs...", false, Hit::PdfMerge);
+            self.draw_button(c, pal, f_btn, Rect { left: bx0 + bw + 8.0, top: by0, right: bx0 + bw * 2.0 + 8.0, bottom: by0 + 34.0 }, "Clipboard", false, Hit::PdfFromClipboard);
+            self.draw_button(c, pal, f_btn, Rect { left: bx0 + bw * 2.0 + 16.0, top: by0, right: bx0 + total_bw, bottom: by0 + 34.0 }, "Merge PDFs", false, Hit::PdfMerge);
             c.line(card_r.left + 20.0, card_r.bottom - 28.0, card_r.right - 20.0, card_r.bottom - 28.0, pal.border_soft, 1.0);
             c.text(
-                "Ctrl+O Open  ·  Ctrl+F Search  ·  Ctrl+P Print  ·  Ctrl+Scroll Zoom",
+                "Ctrl+O Open  ·  Ctrl+N Clipboard  ·  Ctrl+F Search  ·  Ctrl+S Save",
                 &Font::new("Segoe UI Variable Text", 10.5, 400, true, self.scale),
                 Rect { left: card_r.left + 12.0, top: card_r.bottom - 24.0, right: card_r.right - 12.0, bottom: card_r.bottom - 6.0 },
                 pal.muted,
@@ -1693,140 +2214,295 @@ impl AppState {
             return;
         };
 
-        // Collapsible Left Thumbnail / Search Matches Sidebar
+        let page_cnt = if self.pdf_order.is_empty() { meta.page_count } else { self.pdf_order.len() as u32 };
+
+        // Collapsible Left Sidebar: Pages (with Reorder/Rotate/Bookmark/Delete) | Outline (TOC) | Marks | Hits
         if self.pdf_sidebar {
             let sr = Rect { left: 0.0, top: view_top, right: PDF_SIDEBAR_W, bottom: self.h };
             self.pdf_side_rect = sr;
             c.fill(sr, 0.0, pal.sidebar);
             c.line(sr.right - 0.5, sr.top, sr.right - 0.5, sr.bottom, pal.border_soft, 1.0);
 
-            let mut list_top = sr.top + 10.0;
-            if !self.pdf_hits.is_empty() || self.pdf_searching {
-                let sw_r = Rect { left: 10.0, top: list_top, right: sr.right - 10.0, bottom: list_top + 26.0 };
-                c.fill(sw_r, 6.0, pal.card);
-                c.stroke(sw_r, 6.0, pal.border_soft, 1.0);
-                let hw = (sw_r.right - sw_r.left - 4.0) * 0.5;
-                let p_r = Rect { left: sw_r.left + 2.0, top: sw_r.top + 2.0, right: sw_r.left + 2.0 + hw, bottom: sw_r.bottom - 2.0 };
-                let m_r = Rect { left: p_r.right, top: sw_r.top + 2.0, right: sw_r.right - 2.0, bottom: sw_r.bottom - 2.0 };
-                let pages_on = self.pdf_side_tab == SidebarTab::Pages;
-                let p_hov = self.hover == Hit::PdfSideTab(SidebarTab::Pages);
-                let m_hov = self.hover == Hit::PdfSideTab(SidebarTab::Matches);
-                let act_bg = Color { a: if self.dark { 0.24 } else { 0.16 }, ..self.accent };
-                let act_bd = Color { a: 0.65, ..self.accent };
-                if pages_on {
-                    c.fill(p_r, 5.0, act_bg);
-                    c.stroke(p_r, 5.0, act_bd, 1.0);
-                } else if p_hov {
-                    c.fill(p_r, 5.0, pal.control_hov);
+            let mut list_top = sr.top + 8.0;
+            let sw_r = Rect { left: 6.0, top: list_top, right: sr.right - 6.0, bottom: list_top + 24.0 };
+            c.fill(sw_r, 6.0, pal.card);
+            c.stroke(sw_r, 6.0, pal.border_soft, 1.0);
+            let side_tabs = [
+                (SidebarTab::Pages, "Pg"),
+                (SidebarTab::Outline, "TOC"),
+                (SidebarTab::Marks, "Mk"),
+                (SidebarTab::Matches, "Hit"),
+            ];
+            let tw = (sw_r.right - sw_r.left - 4.0) / side_tabs.len() as f32;
+            let act_bg = Color { a: if self.dark { 0.24 } else { 0.16 }, ..self.accent };
+            let act_bd = Color { a: 0.65, ..self.accent };
+            for (ti, (st_tab, lbl)) in side_tabs.into_iter().enumerate() {
+                let r = Rect {
+                    left: sw_r.left + 2.0 + ti as f32 * tw,
+                    top: sw_r.top + 2.0,
+                    right: sw_r.left + 2.0 + (ti + 1) as f32 * tw,
+                    bottom: sw_r.bottom - 2.0,
+                };
+                let active = self.pdf_side_tab == st_tab;
+                let hov = self.hover == Hit::PdfSideTab(st_tab);
+                if active {
+                    c.fill(r, 4.5, act_bg);
+                    c.stroke(r, 4.5, act_bd, 1.0);
+                } else if hov {
+                    c.fill(r, 4.5, pal.control_hov);
                 }
-                if !pages_on {
-                    c.fill(m_r, 5.0, act_bg);
-                    c.stroke(m_r, 5.0, act_bd, 1.0);
-                } else if m_hov {
-                    c.fill(m_r, 5.0, pal.control_hov);
-                }
-                c.text("Pages", f_tiny, p_r, if pages_on || p_hov { pal.text } else { pal.sub });
-                c.text(&format!("Hits ({})", fmt_int(self.pdf_hits.len() as u64)), f_tiny, m_r, if !pages_on || m_hov { pal.text } else { pal.sub });
-                self.hits.push((p_r, Hit::PdfSideTab(SidebarTab::Pages)));
-                self.hits.push((m_r, Hit::PdfSideTab(SidebarTab::Matches)));
-                list_top += 34.0;
-            } else {
-                c.text(&format!("THUMBNAILS ({})", fmt_int(meta.page_count as u64)), f_tiny, Rect { left: 10.0, top: list_top, right: sr.right - 10.0, bottom: list_top + 16.0 }, pal.muted);
-                list_top += 22.0;
+                c.text(lbl, f_tiny, r, if active || hov { pal.text } else { pal.sub });
+                self.hits.push((r, Hit::PdfSideTab(st_tab)));
             }
-            c.line(10.0, list_top - 2.0, sr.right - 10.0, list_top - 2.0, pal.border_soft, 1.0);
+            list_top += 30.0;
+            c.line(8.0, list_top - 2.0, sr.right - 8.0, list_top - 2.0, pal.border_soft, 1.0);
 
             let clip_r = Rect { left: 0.0, top: list_top, right: sr.right - 1.0, bottom: sr.bottom };
             c.set_clip(Some(clip_r));
-            let content_h = if self.pdf_side_tab == SidebarTab::Matches && (!self.pdf_hits.is_empty() || self.pdf_searching) {
-                let total_mh = self.pdf_hits.len() as f32 * 58.0 + 12.0;
-                self.pdf_side_scroll_most = (total_mh - (clip_r.bottom - clip_r.top)).max(0.0);
-                self.pdf_side_scroll = self.pdf_side_scroll.clamp(0.0, self.pdf_side_scroll_most);
-                let mut hy = list_top + 4.0 - self.pdf_side_scroll;
-                let hits_snap = self.pdf_hits.clone();
-                for (hi, hit) in hits_snap.into_iter().enumerate() {
-                    let rr = Rect { left: 10.0, top: hy, right: sr.right - 12.0, bottom: hy + 52.0 };
-                    if rr.bottom >= clip_r.top && rr.top <= clip_r.bottom {
-                        let active = self.pdf_active_hit == Some(hi);
-                        let hov = self.hover == Hit::PdfSearchJump(hi);
-                        c.fill(rr, 7.0, if active { Color { a: if self.dark { 0.22 } else { 0.14 }, ..self.accent } } else if hov { pal.control_hov } else { pal.card });
-                        c.stroke(rr, 7.0, if active { self.accent } else { pal.border_soft }, if active { 1.4 } else { 1.0 });
-                        if active {
-                            c.fill(Rect { left: rr.left + 1.0, top: rr.top + 8.0, right: rr.left + 4.0, bottom: rr.bottom - 8.0 }, 1.5, self.accent);
-                        }
-                        c.text(&format!("Page {}", hit.page_index + 1), f_tiny, Rect { left: rr.left + 10.0, top: rr.top + 5.0, right: rr.right - 8.0, bottom: rr.top + 20.0 }, self.accent);
-                        c.text(crate::lang::keep(&hit.snippet), f_sub, Rect { left: rr.left + 10.0, top: rr.top + 22.0, right: rr.right - 8.0, bottom: rr.bottom - 6.0 }, pal.sub);
-                        self.hits.push((rr, Hit::PdfSearchJump(hi)));
-                    }
-                    hy += 58.0;
-                }
-                total_mh
-            } else {
-                let item_h = 152.0;
-                let total_th = meta.page_count as f32 * item_h + 12.0;
-                self.pdf_side_scroll_most = (total_th - (clip_r.bottom - clip_r.top)).max(0.0);
-                self.pdf_side_scroll = self.pdf_side_scroll.clamp(0.0, self.pdf_side_scroll_most);
-                let on_acc = on_accent(self.accent);
-                for i in 0..meta.page_count {
-                    let ty = list_top + 6.0 + i as f32 * item_h - self.pdf_side_scroll;
-                    if ty + item_h < clip_r.top || ty > clip_r.bottom {
-                        continue;
-                    }
-                    let (pw, ph) = self.page_pt_size(i);
-                    let fit = (96.0 / pw).min(118.0 / ph);
-                    let (tw, th) = ((pw * fit).max(48.0), (ph * fit).max(48.0));
-                    let tx = (sr.right - tw) * 0.5;
-                    let box_r = Rect { left: tx, top: ty, right: tx + tw, bottom: ty + th };
-                    let active = i == self.pdf_page;
-                    let hov = self.hover == Hit::PdfThumb(i);
-                    let click_r = Rect { left: 8.0, top: ty - 4.0, right: sr.right - 10.0, bottom: ty + th + 24.0 };
-                    if active {
-                        c.fill(click_r, 8.0, Color { a: if self.dark { 0.14 } else { 0.09 }, ..self.accent });
-                        c.fill(Rect { left: 3.0, top: ty + 14.0, right: 6.0, bottom: ty + th - 6.0 }, 1.5, self.accent);
-                    } else if hov {
-                        c.fill(click_r, 8.0, pal.control_hov);
-                    }
-                    if let Some(im) = self.rotated_thumb(i) {
-                        c.image(&im.px, im.w as i32, im.h as i32, box_r, false, true);
+            let content_h = match self.pdf_side_tab {
+                SidebarTab::Matches => {
+                    if self.pdf_hits.is_empty() && !self.pdf_searching {
+                        c.text("Press Ctrl+F to search", f_sub, Rect { left: 10.0, top: list_top + 14.0, right: sr.right - 10.0, bottom: list_top + 36.0 }, pal.muted);
+                        0.0
                     } else {
-                        c.fill(box_r, 4.0, if self.dark { rgba(35, 32, 58, 1.0) } else { rgba(242, 246, 254, 1.0) });
-                        c.text(&format!("{}", i + 1), f_sub, box_r, pal.muted);
+                        let total_mh = self.pdf_hits.len() as f32 * 58.0 + 12.0;
+                        self.pdf_side_scroll_most = (total_mh - (clip_r.bottom - clip_r.top)).max(0.0);
+                        self.pdf_side_scroll = self.pdf_side_scroll.clamp(0.0, self.pdf_side_scroll_most);
+                        let mut hy = list_top + 4.0 - self.pdf_side_scroll;
+                        let hits_snap = self.pdf_hits.clone();
+                        for (hi, hit) in hits_snap.into_iter().enumerate() {
+                            let rr = Rect { left: 8.0, top: hy, right: sr.right - 10.0, bottom: hy + 52.0 };
+                            if rr.bottom >= clip_r.top && rr.top <= clip_r.bottom {
+                                let active = self.pdf_active_hit == Some(hi);
+                                let hov = self.hover == Hit::PdfSearchJump(hi);
+                                c.fill(rr, 7.0, if active { act_bg } else if hov { pal.control_hov } else { pal.card });
+                                c.stroke(rr, 7.0, if active { self.accent } else { pal.border_soft }, if active { 1.4 } else { 1.0 });
+                                if active {
+                                    c.fill(Rect { left: rr.left + 1.0, top: rr.top + 8.0, right: rr.left + 4.0, bottom: rr.bottom - 8.0 }, 1.5, self.accent);
+                                }
+                                let disp_pg = self.slot_for_source(hit.page_index) + 1;
+                                c.text(&format!("Page {disp_pg}"), f_tiny, Rect { left: rr.left + 9.0, top: rr.top + 5.0, right: rr.right - 8.0, bottom: rr.top + 20.0 }, self.accent);
+                                c.text(crate::lang::keep(&hit.snippet), f_sub, Rect { left: rr.left + 9.0, top: rr.top + 22.0, right: rr.right - 8.0, bottom: rr.bottom - 6.0 }, pal.sub);
+                                self.hits.push((rr, Hit::PdfSearchJump(hi)));
+                            }
+                            hy += 58.0;
+                        }
+                        total_mh
                     }
-                    c.stroke(
-                        Rect { left: box_r.left - 2.0, top: box_r.top - 2.0, right: box_r.right + 2.0, bottom: box_r.bottom + 2.0 },
-                        5.0,
-                        if active { self.accent } else if hov { pal.sub } else { pal.border_soft },
-                        if active { 2.0 } else { 1.0 },
-                    );
-                    let badge_r = Rect { left: (sr.right - 28.0) * 0.5, top: box_r.bottom + 5.0, right: (sr.right + 28.0) * 0.5, bottom: box_r.bottom + 22.0 };
-                    if active { c.fill(badge_r, 8.5, self.accent); }
-                    c.text(&format!("{}", i + 1), f_tiny, badge_r, if active { on_acc } else if hov { pal.text } else { pal.sub });
-                    self.hits.push((click_r, Hit::PdfThumb(i)));
                 }
-                total_th
+                SidebarTab::Outline => {
+                    if self.pdf_outline.is_empty() {
+                        wrapped(c, "No table of contents in this PDF.", f_sub, Rect { left: 10.0, top: list_top + 14.0, right: sr.right - 10.0, bottom: list_top + 60.0 }, pal.muted);
+                        0.0
+                    } else {
+                        let total_oh = self.pdf_outline.len() as f32 * 30.0 + 12.0;
+                        self.pdf_side_scroll_most = (total_oh - (clip_r.bottom - clip_r.top)).max(0.0);
+                        self.pdf_side_scroll = self.pdf_side_scroll.clamp(0.0, self.pdf_side_scroll_most);
+                        let mut oy = list_top + 4.0 - self.pdf_side_scroll;
+                        let out_snap = self.pdf_outline.clone();
+                        for (oi, ent) in out_snap.into_iter().enumerate() {
+                            let rr = Rect { left: 8.0, top: oy, right: sr.right - 10.0, bottom: oy + 26.0 };
+                            if rr.bottom >= clip_r.top && rr.top <= clip_r.bottom {
+                                let hov = self.hover == Hit::PdfOutlineJump(oi);
+                                if hov { c.fill(rr, 6.0, pal.control_hov); }
+                                let indent = (ent.depth.min(3) as f32) * 10.0;
+                                c.text(crate::lang::keep(&ent.title), f_sub, Rect { left: rr.left + 6.0 + indent, top: rr.top, right: rr.right - 22.0, bottom: rr.bottom }, if hov { pal.text } else { pal.sub });
+                                c.text(&format!("{}", self.slot_for_source(ent.page as u32) + 1), f_tiny, Rect { left: rr.right - 22.0, top: rr.top, right: rr.right - 4.0, bottom: rr.bottom }, pal.muted);
+                                self.hits.push((rr, Hit::PdfOutlineJump(oi)));
+                            }
+                            oy += 30.0;
+                        }
+                        total_oh
+                    }
+                }
+                SidebarTab::Marks => {
+                    let mut bms: Vec<u32> = self.pdf_bookmarks.iter().copied().collect();
+                    bms.sort_unstable();
+                    let mut ann_rows: Vec<(u32, usize, String)> = Vec::new();
+                    for slot in 0..page_cnt as usize {
+                        let (src, _) = self.slot_source(slot);
+                        if let Some(list) = self.pdf_anns.get(&src) {
+                            for (ai, a) in list.iter().enumerate() {
+                                let lbl = match a {
+                                    pdf::PdfAnnotation::Highlight { .. } => format!("P{} Highlight", slot + 1),
+                                    pdf::PdfAnnotation::Underline { .. } => format!("P{} Underline", slot + 1),
+                                    pdf::PdfAnnotation::Note { text, .. } => format!("P{} Note: {text}", slot + 1),
+                                    pdf::PdfAnnotation::Ink { .. } => format!("P{} Signature", slot + 1),
+                                    pdf::PdfAnnotation::Redact { .. } => format!("P{} Redact", slot + 1),
+                                };
+                                ann_rows.push((src, ai, lbl));
+                            }
+                        }
+                    }
+                    if bms.is_empty() && ann_rows.is_empty() {
+                        wrapped(c, "Use ★ to bookmark pages or Hi / Note / Redact tools to annotate.", f_sub, Rect { left: 10.0, top: list_top + 14.0, right: sr.right - 10.0, bottom: list_top + 78.0 }, pal.muted);
+                        0.0
+                    } else {
+                        let rows_cnt = bms.len() + ann_rows.len() + 2;
+                        let total_h = rows_cnt as f32 * 30.0 + 16.0;
+                        self.pdf_side_scroll_most = (total_h - (clip_r.bottom - clip_r.top)).max(0.0);
+                        self.pdf_side_scroll = self.pdf_side_scroll.clamp(0.0, self.pdf_side_scroll_most);
+                        let mut my = list_top + 4.0 - self.pdf_side_scroll;
+                        if !bms.is_empty() {
+                            c.text("BOOKMARKS", f_tiny, Rect { left: 10.0, top: my, right: sr.right - 10.0, bottom: my + 18.0 }, pal.muted);
+                            my += 20.0;
+                            for src_pg in bms {
+                                let slot = self.slot_for_source(src_pg) as u32;
+                                let rr = Rect { left: 8.0, top: my, right: sr.right - 10.0, bottom: my + 26.0 };
+                                if rr.bottom >= clip_r.top && rr.top <= clip_r.bottom {
+                                    let hov = self.hover == Hit::PdfThumb(slot);
+                                    c.fill(rr, 6.0, if hov { pal.control_hov } else { pal.card });
+                                    c.stroke(rr, 6.0, pal.border_soft, 1.0);
+                                    c.text(&format!("★  Page {}", slot + 1), f_sub, Rect { left: rr.left + 8.0, top: rr.top, right: rr.right - 8.0, bottom: rr.bottom }, pal.text);
+                                    self.hits.push((rr, Hit::PdfThumb(slot)));
+                                }
+                                my += 30.0;
+                            }
+                        }
+                        if !ann_rows.is_empty() {
+                            c.text("ANNOTATIONS", f_tiny, Rect { left: 10.0, top: my + 4.0, right: sr.right - 10.0, bottom: my + 22.0 }, pal.muted);
+                            my += 24.0;
+                            for (src_pg, ai, lbl) in ann_rows {
+                                let rr = Rect { left: 8.0, top: my, right: sr.right - 10.0, bottom: my + 26.0 };
+                                if rr.bottom >= clip_r.top && rr.top <= clip_r.bottom {
+                                    c.fill(rr, 6.0, pal.card);
+                                    c.stroke(rr, 6.0, pal.border_soft, 1.0);
+                                    c.text(crate::lang::keep(&lbl), f_sub, Rect { left: rr.left + 8.0, top: rr.top, right: rr.right - 22.0, bottom: rr.bottom }, pal.sub);
+                                    let rm = Rect { left: rr.right - 20.0, top: rr.top + 2.0, right: rr.right - 2.0, bottom: rr.bottom - 2.0 };
+                                    if self.hover == Hit::PdfAnnRemove(src_pg, ai) { c.fill(rm, 4.0, pal.control_hov); }
+                                    c.text("×", f_tiny, rm, if self.hover == Hit::PdfAnnRemove(src_pg, ai) { rgba(239, 68, 68, 1.0) } else { pal.muted });
+                                    self.hits.push((rm, Hit::PdfAnnRemove(src_pg, ai)));
+                                }
+                                my += 30.0;
+                            }
+                        }
+                        total_h
+                    }
+                }
+                SidebarTab::Pages => {
+                    let item_h = 166.0;
+                    let total_th = page_cnt as f32 * item_h + 12.0;
+                    self.pdf_side_scroll_most = (total_th - (clip_r.bottom - clip_r.top)).max(0.0);
+                    self.pdf_side_scroll = self.pdf_side_scroll.clamp(0.0, self.pdf_side_scroll_most);
+                    let on_acc = on_accent(self.accent);
+                    let f_mini = Font::new("Segoe UI Variable Text", 9.5, 600, true, self.scale);
+                    for i in 0..page_cnt {
+                        let ty = list_top + 6.0 + i as f32 * item_h - self.pdf_side_scroll;
+                        if ty + item_h < clip_r.top || ty > clip_r.bottom {
+                            continue;
+                        }
+                        let (src, _) = self.slot_source(i as usize);
+                        let (pw, ph) = self.page_pt_size(i);
+                        let fit = (94.0 / pw).min(112.0 / ph);
+                        let (tw, th) = ((pw * fit).max(46.0), (ph * fit).max(46.0));
+                        let tx = (sr.right - tw) * 0.5;
+                        let box_r = Rect { left: tx, top: ty, right: tx + tw, bottom: ty + th };
+                        let active = i == self.pdf_page;
+                        let starred = self.pdf_bookmarks.contains(&src);
+                        let hov = self.hover == Hit::PdfThumb(i);
+                        let click_r = Rect { left: 8.0, top: ty - 4.0, right: sr.right - 10.0, bottom: ty + th + 42.0 };
+                        if active {
+                            c.fill(click_r, 8.0, Color { a: if self.dark { 0.14 } else { 0.09 }, ..self.accent });
+                            c.fill(Rect { left: 3.0, top: ty + 14.0, right: 6.0, bottom: ty + th - 6.0 }, 1.5, self.accent);
+                        } else if hov {
+                            c.fill(click_r, 8.0, pal.control_hov);
+                        }
+                        if let Some(im) = self.rotated_thumb(i) {
+                            c.image(&im.px, im.w as i32, im.h as i32, box_r, false, true);
+                        } else {
+                            c.fill(box_r, 4.0, if self.dark { rgba(35, 32, 58, 1.0) } else { rgba(242, 246, 254, 1.0) });
+                            c.text(&format!("{}", i + 1), f_sub, box_r, pal.muted);
+                        }
+                        c.stroke(
+                            Rect { left: box_r.left - 2.0, top: box_r.top - 2.0, right: box_r.right + 2.0, bottom: box_r.bottom + 2.0 },
+                            5.0,
+                            if active { self.accent } else if hov { pal.sub } else { pal.border_soft },
+                            if active { 2.0 } else { 1.0 },
+                        );
+                        let badge_lbl = if starred { format!("★ {}", i + 1) } else { format!("{}", i + 1) };
+                        let badge_r = Rect { left: (sr.right - 40.0) * 0.5, top: box_r.bottom + 4.0, right: (sr.right + 40.0) * 0.5, bottom: box_r.bottom + 20.0 };
+                        if active { c.fill(badge_r, 8.0, self.accent); }
+                        c.text(&badge_lbl, f_tiny, badge_r, if active { on_acc } else if starred { rgba(250, 204, 21, 1.0) } else if hov { pal.text } else { pal.sub });
+                        self.hits.push((click_r, Hit::PdfThumb(i)));
+
+                        // Per-page management bar: ↑ ↓ ↻ ★ ×
+                        let ay = box_r.bottom + 22.0;
+                        let slot_i = i as usize;
+                        let actions = [
+                            ("↑", Hit::PdfPageUp(slot_i)),
+                            ("↓", Hit::PdfPageDown(slot_i)),
+                            ("↻", Hit::PdfPageRot(slot_i)),
+                            ("★", Hit::PdfPageStar(slot_i)),
+                            ("×", Hit::PdfPageDel(slot_i)),
+                        ];
+                        let bw = 22.0;
+                        let ax0 = (sr.right - bw * actions.len() as f32) * 0.5;
+                        for (ai, (sym, ahit)) in actions.into_iter().enumerate() {
+                            let ar = Rect { left: ax0 + ai as f32 * bw, top: ay, right: ax0 + (ai + 1) as f32 * bw - 2.0, bottom: ay + 16.0 };
+                            let ahov = self.hover == ahit;
+                            if ahov { c.fill(ar, 4.0, pal.control_hov); }
+                            let col = if ahit == Hit::PdfPageStar(slot_i) && starred {
+                                rgba(250, 204, 21, 1.0)
+                            } else if ahit == Hit::PdfPageDel(slot_i) && ahov {
+                                rgba(239, 68, 68, 1.0)
+                            } else if ahov {
+                                pal.text
+                            } else {
+                                pal.muted
+                            };
+                            c.text(sym, &f_mini, ar, col);
+                            self.hits.push((ar, ahit));
+                        }
+                    }
+                    total_th
+                }
             };
             c.set_clip(None);
             let side_track = Rect { left: sr.right - 7.5, top: list_top + 4.0, right: sr.right - 2.0, bottom: sr.bottom - 4.0 };
             let _ = self.draw_scrollbar(c, pal, side_track, content_h, self.pdf_side_scroll);
         }
 
-        // Document Well (Continuous Scroll + Zero-Flicker Cache + Search Highlights + Text Selection!)
+        // Document Well (Single / Two-Page Book / Contact Sheet Grid + Markup & Permanent Redaction Overlay)
         let view = layout.view;
         let view_h = (view.bottom - view.top).max(1.0);
         let view_w = (view.right - view.left).max(1.0);
         self.scroll_most = (layout.total_h - view_h).max(0.0);
         self.scroll = self.scroll.clamp(0.0, self.scroll_most);
-        self.sync_page_from_scroll(&layout);
+        if self.pdf_view_mode != PdfViewMode::Grid {
+            self.sync_page_from_scroll(&layout);
+        }
         self.schedule_pdf_renders(&layout);
 
         c.fill(view, 0.0, pal.well);
         c.set_clip(Some(view));
-        for i in 0..layout.pages.len() {
-            let p = i as u32;
+        let is_grid = self.pdf_view_mode == PdfViewMode::Grid;
+        for slot in 0..layout.pages.len() {
+            let p = slot as u32;
             let Some(page_r) = layout.page_rect(p, self.scroll) else { continue };
             if page_r.bottom < view.top - 40.0 || page_r.top > view.bottom + 40.0 {
                 continue;
             }
+            let (src, rot) = self.slot_source(slot);
+
+            if is_grid {
+                let card_r = Rect { left: page_r.left - 8.0, top: page_r.top - 8.0, right: page_r.right + 8.0, bottom: page_r.bottom + 26.0 };
+                let active = p == self.pdf_page;
+                let hov = self.hover == Hit::PdfGridPick(slot);
+                c.fill(card_r, 8.0, if active { Color { a: if self.dark { 0.18 } else { 0.11 }, ..self.accent } } else if hov { pal.control_hov } else { pal.card });
+                c.stroke(card_r, 8.0, if active { self.accent } else if hov { pal.sub } else { pal.border_soft }, if active { 1.8 } else { 1.0 });
+                if let Some(im) = self.rotated_thumb(p).or_else(|| self.rotated_page(p)) {
+                    c.image(&im.px, im.w as i32, im.h as i32, page_r, false, true);
+                } else {
+                    c.fill(page_r, 4.0, pal.sub_card);
+                    c.text(&format!("{}", slot + 1), f_sub, page_r, pal.muted);
+                }
+                let starred = self.pdf_bookmarks.contains(&src);
+                let lbl = if starred { format!("★ Page {}", slot + 1) } else { format!("Page {}", slot + 1) };
+                c.text(&lbl, f_tiny, Rect { left: card_r.left, top: page_r.bottom + 4.0, right: card_r.right, bottom: card_r.bottom - 2.0 }, if active { self.accent } else { pal.sub });
+                self.hits.push((card_r, Hit::PdfGridPick(slot)));
+                continue;
+            }
+
             let sh_a = if self.dark { 0.42 } else { 0.14 };
             c.fill(Rect { left: page_r.left - 3.0, top: page_r.top + 8.0, right: page_r.right + 3.0, bottom: page_r.bottom + 14.0 }, 7.0, rgba(0, 0, 0, sh_a * 0.45));
             c.fill(Rect { left: page_r.left - 1.0, top: page_r.top + 4.0, right: page_r.right + 1.0, bottom: page_r.bottom + 7.0 }, 5.0, rgba(0, 0, 0, sh_a));
@@ -1835,19 +2511,97 @@ impl AppState {
                 c.image(&im.px, im.w as i32, im.h as i32, page_r, false, true);
             } else if let Some(th) = self.rotated_thumb(p) {
                 c.image(&th.px, th.w as i32, th.h as i32, page_r, false, true);
-            } else if self.pdf_failed.contains(&p) {
+            } else if self.pdf_failed.contains(&src) {
                 c.fill(page_r, 4.0, pal.card);
-                c.text(&format!("Page {} could not be drawn", p + 1), f_body, page_r, pal.muted);
+                c.text(&format!("Page {} could not be drawn", slot + 1), f_body, page_r, pal.muted);
             } else {
                 c.fill(page_r, 4.0, pal.card);
-                c.text(&format!("Page {}…", p + 1), f_body, page_r, pal.muted);
+                c.text(&format!("Page {}…", slot + 1), f_body, page_r, pal.muted);
             }
             c.stroke(page_r, 3.0, pal.border_soft, 1.0);
 
+            let pw = page_r.right - page_r.left;
+            let ph = page_r.bottom - page_r.top;
+
+            // Render saved annotations & permanent redactions on this page
+            if let Some(anns) = self.pdf_anns.get(&src) {
+                for ann in anns {
+                    match ann {
+                        pdf::PdfAnnotation::Highlight { x, y, w, h, .. } => {
+                            let (rx, ry, rw, rh) = map_box_to_rot(*x, *y, *w, *h, rot);
+                            c.fill(Rect { left: page_r.left + rx * pw, top: page_r.top + ry * ph, right: page_r.left + (rx + rw) * pw, bottom: page_r.top + (ry + rh) * ph }, 2.0, rgba(250, 204, 21, 0.38));
+                        }
+                        pdf::PdfAnnotation::Underline { x, y, w, h, .. } => {
+                            let (rx, ry, rw, rh) = map_box_to_rot(*x, *y, *w, *h, rot);
+                            let by = page_r.top + (ry + rh) * ph;
+                            c.line(page_r.left + rx * pw, by, page_r.left + (rx + rw) * pw, by, rgba(239, 68, 68, 0.95), 2.2);
+                        }
+                        pdf::PdfAnnotation::Note { x, y, text } => {
+                            let (rx, ry) = map_point_to_rot(*x, *y, rot);
+                            let nx = page_r.left + rx * pw;
+                            let ny = page_r.top + ry * ph;
+                            let nr = Rect { left: nx, top: ny, right: (nx + 18.0).min(page_r.right), bottom: (ny + 18.0).min(page_r.bottom) };
+                            c.fill(nr, 4.0, rgba(250, 204, 21, 0.95));
+                            c.stroke(nr, 4.0, rgba(161, 98, 7, 0.9), 1.0);
+                            if !text.is_empty() {
+                                let tw = (c.text_w(crate::lang::keep(text), f_tiny) + 12.0).clamp(36.0, 180.0);
+                                let tr = Rect { left: nr.right + 4.0, top: nr.top, right: (nr.right + 4.0 + tw).min(page_r.right - 4.0), bottom: nr.top + 18.0 };
+                                if tr.right - tr.left > 24.0 {
+                                    c.fill(tr, 4.0, rgba(24, 22, 38, 0.92));
+                                    c.text(crate::lang::keep(text), f_tiny, Rect { left: tr.left + 4.0, top: tr.top, right: tr.right - 4.0, bottom: tr.bottom }, rgba(254, 240, 138, 1.0));
+                                }
+                            }
+                        }
+                        pdf::PdfAnnotation::Ink { pts, .. } => {
+                            for win in pts.windows(2) {
+                                let (x0, y0) = map_point_to_rot(win[0].0, win[0].1, rot);
+                                let (x1, y1) = map_point_to_rot(win[1].0, win[1].1, rot);
+                                c.line(page_r.left + x0 * pw, page_r.top + y0 * ph, page_r.left + x1 * pw, page_r.top + y1 * ph, rgba(30, 64, 175, 0.95), 2.2);
+                            }
+                        }
+                        pdf::PdfAnnotation::Redact { x, y, w, h } => {
+                            let (rx, ry, rw, rh) = map_box_to_rot(*x, *y, *w, *h, rot);
+                            let rr = Rect { left: page_r.left + rx * pw, top: page_r.top + ry * ph, right: page_r.left + (rx + rw) * pw, bottom: page_r.top + (ry + rh) * ph };
+                            c.fill(rr, 1.0, rgba(0, 0, 0, 1.0));
+                            c.stroke(rr, 1.0, rgba(239, 68, 68, 0.75), 1.0);
+                        }
+                    }
+                }
+            }
+
+            // Live drag preview for active markup/redaction/ink stroke
+            if self.pdf_draw_slot == Some(slot) {
+                match self.pdf_tool {
+                    PdfTool::Ink => {
+                        for win in self.pdf_draw_ink.windows(2) {
+                            let (x0, y0) = map_point_to_rot(win[0].0, win[0].1, rot);
+                            let (x1, y1) = map_point_to_rot(win[1].0, win[1].1, rot);
+                            c.line(page_r.left + x0 * pw, page_r.top + y0 * ph, page_r.left + x1 * pw, page_r.top + y1 * ph, rgba(30, 64, 175, 0.95), 2.2);
+                        }
+                    }
+                    PdfTool::Highlight | PdfTool::Underline | PdfTool::Redact => {
+                        let x0 = self.pdf_draw_start.0.min(self.pdf_draw_cur.0);
+                        let y0 = self.pdf_draw_start.1.min(self.pdf_draw_cur.1);
+                        let rw = (self.pdf_draw_start.0 - self.pdf_draw_cur.0).abs();
+                        let rh = (self.pdf_draw_start.1 - self.pdf_draw_cur.1).abs();
+                        let (rx, ry, bw, bh) = map_box_to_rot(x0, y0, rw, rh, rot);
+                        let rr = Rect { left: page_r.left + rx * pw, top: page_r.top + ry * ph, right: page_r.left + (rx + bw) * pw, bottom: page_r.top + (ry + bh) * ph };
+                        let col = match self.pdf_tool {
+                            PdfTool::Redact => rgba(0, 0, 0, 0.92),
+                            PdfTool::Underline => rgba(239, 68, 68, 0.30),
+                            _ => rgba(250, 204, 21, 0.42),
+                        };
+                        c.fill(rr, 2.0, col);
+                        c.stroke(rr, 2.0, if self.pdf_tool == PdfTool::Redact { rgba(239, 68, 68, 0.9) } else { self.accent }, 1.2);
+                    }
+                    _ => {}
+                }
+            }
+
             // Overlay search match highlights directly on the page!
-            if let Some(words) = self.pdf_words.get(&p) {
+            if let Some(words) = self.pdf_words.get(&src) {
                 for (hi, hit) in self.pdf_hits.iter().enumerate() {
-                    if hit.page_index != p {
+                    if hit.page_index != src {
                         continue;
                     }
                     let is_active = self.pdf_active_hit == Some(hi);
@@ -1855,7 +2609,7 @@ impl AppState {
                     let ring_c = if is_active { rgba(234, 88, 12, 0.90) } else { rgba(217, 119, 6, 0.55) };
                     let end = hit.word_end.min(words.len());
                     for wi in hit.word_start..end {
-                        let wr = self.word_rect_on_screen(page_r, &words[wi]);
+                        let wr = self.word_rect_on_screen(page_r, &words[wi], rot);
                         let hr = Rect { left: wr.left - 1.5, top: wr.top - 1.0, right: wr.right + 1.5, bottom: wr.bottom + 1.0 };
                         c.fill(hr, 3.0, fill_c);
                         if is_active { c.stroke(hr, 3.0, ring_c, 1.2); }
@@ -1863,13 +2617,13 @@ impl AppState {
                 }
                 // Overlay drag-selected text highlights!
                 if let Some(sel) = self.pdf_sel {
-                    if sel.page == p {
+                    if sel.page == src {
                         let rng = sel.range();
                         let end = (*rng.end() + 1).min(words.len());
                         let start = (*rng.start()).min(end);
                         let sel_c = Color { a: 0.34, ..self.accent };
                         for w in &words[start..end] {
-                            let wr = self.word_rect_on_screen(page_r, w);
+                            let wr = self.word_rect_on_screen(page_r, w, rot);
                             c.fill(Rect { left: wr.left - 1.0, top: wr.top - 1.0, right: wr.right + 1.0, bottom: wr.bottom + 1.0 }, 2.5, sel_c);
                         }
                     }
@@ -1886,18 +2640,30 @@ impl AppState {
         // Floating Bottom Status Pill with shortcut & transient feedback indicator
         let name = meta.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let has_transient = !self.status.is_empty();
+        let dirty_tag = if self.pdf_dirty { " · Unsaved*" } else { "" };
+        let (cur_src, _) = self.slot_source(self.pdf_page as usize);
         let pill_txt = if has_transient {
             format!("{}  ·  {}", name, self.status)
+        } else if self.pdf_tool != PdfTool::Select {
+            let tname = match self.pdf_tool {
+                PdfTool::Highlight => "Highlight: drag over page",
+                PdfTool::Underline => "Underline: drag over page",
+                PdfTool::Note => "Note: click page to place sticky note",
+                PdfTool::Ink => "Sign: draw freehand ink on page",
+                PdfTool::Redact => "Redact: drag to permanently blackout on Save",
+                PdfTool::Select => "",
+            };
+            format!("{tname}  ·  Esc Exit{dirty_tag}")
         } else if self.pdf_sel.is_some() {
-            format!("{}  ·  Page {} / {}  ·  Ctrl+C Copy  ·  Esc Clear", name, self.pdf_page + 1, meta.page_count)
+            format!("{}  ·  Page {} / {}  ·  Ctrl+C Copy  ·  Esc Clear", name, self.pdf_page + 1, page_cnt)
         } else if let Some(ai) = self.pdf_active_hit {
-            format!("{}  ·  Match {} / {}  ·  Enter/F3 Next  ·  Page {} / {}", name, ai + 1, self.pdf_hits.len(), self.pdf_page + 1, meta.page_count)
-        } else if self.pdf_ocr_pending.contains(&self.pdf_page) {
-            format!("{}  ·  Page {} / {}  ·  Indexing text…", name, self.pdf_page + 1, meta.page_count)
+            format!("{}  ·  Match {} / {}  ·  Enter/F3 Next  ·  Page {} / {}", name, ai + 1, self.pdf_hits.len(), self.pdf_page + 1, page_cnt)
+        } else if self.pdf_ocr_pending.contains(&cur_src) {
+            format!("{}  ·  Page {} / {}  ·  Indexing text…", name, self.pdf_page + 1, page_cnt)
         } else if view_w >= 640.0 {
-            format!("{}  ·  Page {} / {}  ·  {}  ·  Ctrl+F Search", name, self.pdf_page + 1, meta.page_count, self.zoom_label())
+            format!("{}  ·  Page {} / {}  ·  {}{dirty_tag}  ·  Ctrl+F Search", name, self.pdf_page + 1, page_cnt, self.zoom_label())
         } else {
-            format!("{}  ·  Page {} / {}  ·  {}", name, self.pdf_page + 1, meta.page_count, self.zoom_label())
+            format!("{}  ·  Page {} / {}  ·  {}{dirty_tag}", name, self.pdf_page + 1, page_cnt, self.zoom_label())
         };
         let dot_pad = if has_transient { 12.0 } else { 0.0 };
         let pill_w = (c.text_w(crate::lang::keep(&pill_txt), f_sub) + 28.0 + dot_pad).clamp(160.0, (view_w - 36.0).max(160.0));
@@ -1925,29 +2691,42 @@ impl AppState {
         if !self.pdf_more_open {
             return;
         }
-        let mw = 186.0;
-        let rows = if has_pdf { 2.0 } else { 1.0 };
+        let items: Vec<(Hit, &str)> = if has_pdf {
+            vec![
+                (Hit::PdfSaveEdited, "Save Edited PDF... (Ctrl+S)"),
+                (Hit::PdfFromClipboard, "New from Clipboard (Ctrl+N)"),
+                (Hit::PdfBookmarkToggle, "Bookmark Page (Ctrl+B)"),
+                (Hit::PdfCompress(pdf::CompressPreset::Balanced), "Compress: Balanced"),
+                (Hit::PdfCompress(pdf::CompressPreset::Compact), "Compress: Compact"),
+                (Hit::PdfCompress(pdf::CompressPreset::Small), "Compress: Small"),
+                (Hit::PdfProtect, "Protect with Password..."),
+                (Hit::PdfSplit, "Extract Pages..."),
+                (Hit::PdfMerge, "Merge PDFs..."),
+            ]
+        } else {
+            vec![
+                (Hit::PdfFromClipboard, "New from Clipboard (Ctrl+N)"),
+                (Hit::PdfMerge, "Merge PDFs..."),
+            ]
+        };
+        let mw = 224.0;
         let mr = Rect {
             left: (anchor.right - mw).max(12.0),
             top: anchor.bottom + 6.0,
             right: anchor.right,
-            bottom: anchor.bottom + 14.0 + rows * 32.0,
+            bottom: anchor.bottom + 12.0 + items.len() as f32 * 30.0,
         };
         c.fill(Rect { left: mr.left - 2.0, top: mr.top + 4.0, right: mr.right + 2.0, bottom: mr.bottom + 8.0 }, 11.0, rgba(0, 0, 0, if self.dark { 0.45 } else { 0.14 }));
         c.fill(mr, 9.0, pal.card);
         c.stroke(mr, 9.0, pal.border, 1.0);
         let mut my = mr.top + 4.0;
-        if has_pdf {
-            let r1 = Rect { left: mr.left + 4.0, top: my, right: mr.right - 4.0, bottom: my + 30.0 };
-            if self.hover == Hit::PdfSplit { c.fill(r1, 6.0, pal.control_hov); }
-            c.text("Extract Pages...", f_body, Rect { left: r1.left + 10.0, top: r1.top, right: r1.right - 8.0, bottom: r1.bottom }, pal.text);
-            self.hits.push((r1, Hit::PdfSplit));
-            my += 32.0;
+        for (hit, lbl) in items {
+            let rr = Rect { left: mr.left + 4.0, top: my, right: mr.right - 4.0, bottom: my + 28.0 };
+            if self.hover == hit { c.fill(rr, 6.0, pal.control_hov); }
+            c.text(lbl, f_body, Rect { left: rr.left + 10.0, top: rr.top, right: rr.right - 8.0, bottom: rr.bottom }, pal.text);
+            self.hits.push((rr, hit));
+            my += 30.0;
         }
-        let r2 = Rect { left: mr.left + 4.0, top: my, right: mr.right - 4.0, bottom: my + 30.0 };
-        if self.hover == Hit::PdfMerge { c.fill(r2, 6.0, pal.control_hov); }
-        c.text("Merge PDFs...", f_body, Rect { left: r2.left + 10.0, top: r2.top, right: r2.right - 8.0, bottom: r2.bottom }, pal.text);
-        self.hits.push((r2, Hit::PdfMerge));
     }
 
     fn paint_pdf_ctx_menu(&mut self, c: &Canvas, pal: &Palette, f_body: &Font) {
@@ -2040,18 +2819,21 @@ impl AppState {
             self.draw_button(c, pal, f_btn, Rect { left: lx, top: sy, right: lx + bw, bottom: sy + 30.0 }, "Read text", false, Hit::ScanOcr);
             self.draw_button(c, pal, f_btn, Rect { left: lx + bw + 6.0, top: sy, right: lx + bw * 2.0 + 6.0, bottom: sy + 30.0 }, "Save PDF", false, Hit::ScanSavePdf);
             self.draw_button(c, pal, f_btn, Rect { left: lx + bw * 2.0 + 12.0, top: sy, right: lr, bottom: sy + 30.0 }, "Save PNG", false, Hit::ScanSavePng);
-            sy += 38.0;
-            let nbw = (lr - lx - 12.0) / 3.0;
-            self.draw_button(c, pal, f_btn, Rect { left: lx, top: sy, right: lx + nbw, bottom: sy + 28.0 }, "Prev", false, Hit::ScanPrev);
-            self.draw_button(c, pal, f_btn, Rect { left: lx + nbw + 6.0, top: sy, right: lx + nbw * 2.0 + 6.0, bottom: sy + 28.0 }, "Next", false, Hit::ScanNext);
-            self.draw_button(c, pal, f_btn, Rect { left: lx + nbw * 2.0 + 12.0, top: sy, right: lr, bottom: sy + 28.0 }, "Remove", false, Hit::ScanDeletePage);
+            sy += 36.0;
+            let nbw = (lr - lx - 18.0) / 4.0;
+            self.draw_button(c, pal, f_btn, Rect { left: lx, top: sy, right: lx + nbw, bottom: sy + 28.0 }, "Crop", false, Hit::ScanAutoCrop);
+            self.draw_button(c, pal, f_btn, Rect { left: lx + nbw + 6.0, top: sy, right: lx + nbw * 2.0 + 6.0, bottom: sy + 28.0 }, "Prev", false, Hit::ScanPrev);
+            self.draw_button(c, pal, f_btn, Rect { left: lx + nbw * 2.0 + 12.0, top: sy, right: lx + nbw * 3.0 + 12.0, bottom: sy + 28.0 }, "Next", false, Hit::ScanNext);
+            self.draw_button(c, pal, f_btn, Rect { left: lx + nbw * 3.0 + 18.0, top: sy, right: lr, bottom: sy + 28.0 }, "Del", false, Hit::ScanDeletePage);
             sy += 34.0;
             c.text(&format!("Page {} of {}  ·  ←/→ Switch", self.scan_idx + 1, self.scan_pages.len()), f_sub, Rect { left: lx, top: sy, right: lr, bottom: sy + 18.0 }, pal.sub);
         }
 
         self.draw_status_line(c, pal, f_sub, Rect { left: lx, top: left_r.bottom - 108.0, right: lr, bottom: left_r.bottom - 90.0 });
         c.line(lx, left_r.bottom - 88.0, lr, left_r.bottom - 88.0, pal.border_soft, 1.0);
-        self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 80.0, right: lr, bottom: left_r.bottom - 48.0 }, "Open Picture...", false, Hit::ScanImport);
+        let imp_w = (lr - lx - 8.0) * 0.5;
+        self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 80.0, right: lx + imp_w, bottom: left_r.bottom - 48.0 }, "Open Picture...", false, Hit::ScanImport);
+        self.draw_button(c, pal, f_btn, Rect { left: lx + imp_w + 8.0, top: left_r.bottom - 80.0, right: lr, bottom: left_r.bottom - 48.0 }, "Clipboard", false, Hit::ScanClipboard);
         self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 42.0, right: lr, bottom: left_r.bottom - 12.0 }, "Start Scan", true, Hit::ScanAcquire);
 
         // Preview Well
@@ -2613,6 +3395,22 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let _ = InvalidateRect(Some(h), None, false);
                         return;
                     }
+                    // Dragging PDF markup / redaction / ink stroke
+                    if let Some(draw_slot) = st.pdf_draw_slot {
+                        if let Some((slot, _, nx, ny)) = st.pdf_canvas_point_at(dx, dy) {
+                            if slot == draw_slot {
+                                st.pdf_draw_cur = (nx, ny);
+                                if st.pdf_tool == PdfTool::Ink {
+                                    let push = st.pdf_draw_ink.last().is_none_or(|&(lx, ly)| (lx - nx).hypot(ly - ny) > 0.003);
+                                    if push {
+                                        st.pdf_draw_ink.push((nx, ny));
+                                    }
+                                }
+                                let _ = InvalidateRect(Some(h), None, false);
+                            }
+                        }
+                        return;
+                    }
                     // Dragging PDF text selection
                     if st.pdf_dragging_sel {
                         if let Some((pg, wi)) = st.pdf_word_hit_at(dx, dy, true) {
@@ -2732,8 +3530,44 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 return LRESULT(0);
             }
 
-            // Check PDF drag text selection when clicking directly on PDF canvas
+            // Check PDF markup/redaction/ink or drag text selection when clicking directly on PDF canvas
             if hit == Hit::None && state(|st| st.tab == Tab::Pdf && st.pdf_meta.is_some()) == Some(true) {
+                let tool = state(|st| st.pdf_tool).unwrap_or(PdfTool::Select);
+                if tool == PdfTool::Note {
+                    if let Some((_, src, nx, ny)) = state(|st| st.pdf_canvas_point_at(dx, dy)).flatten() {
+                        if let Some(note) = prompt_text(h, &crate::lang::tr("Sticky Note"), &crate::lang::tr("Note text:"), "").filter(|s| !s.trim().is_empty()) {
+                            state(|st| {
+                                st.pdf_anns.entry(src).or_default().push(pdf::PdfAnnotation::Note { x: nx, y: ny, text: note.trim().to_string() });
+                                st.pdf_dirty = true;
+                                st.flash_status("Note added (Ctrl+S to save)");
+                            });
+                        }
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return LRESULT(0);
+                    }
+                } else if tool != PdfTool::Select {
+                    let started = state(|st| {
+                        st.set_focus(Focus::None);
+                        st.pdf_more_open = false;
+                        if let Some((slot, _, nx, ny)) = st.pdf_canvas_point_at(dx, dy) {
+                            st.pdf_draw_slot = Some(slot);
+                            st.pdf_draw_start = (nx, ny);
+                            st.pdf_draw_cur = (nx, ny);
+                            st.pdf_draw_ink.clear();
+                            if st.pdf_tool == PdfTool::Ink {
+                                st.pdf_draw_ink.push((nx, ny));
+                            }
+                            SetCapture(h);
+                            true
+                        } else {
+                            false
+                        }
+                    }).unwrap_or(false);
+                    if started {
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return LRESULT(0);
+                    }
+                }
                 state(|st| {
                     st.set_focus(Focus::None);
                     st.pdf_more_open = false;
@@ -2755,7 +3589,37 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONUP => {
             let was = state(|st| {
-                let w = st.pdf_dragging_sel || st.pdf_dragging_sb;
+                let mut w = st.pdf_dragging_sel || st.pdf_dragging_sb;
+                if let Some(slot) = st.pdf_draw_slot.take() {
+                    w = true;
+                    let (src, _) = st.slot_source(slot);
+                    match st.pdf_tool {
+                        PdfTool::Ink => {
+                            if st.pdf_draw_ink.len() >= 2 {
+                                let pts = std::mem::take(&mut st.pdf_draw_ink);
+                                st.pdf_anns.entry(src).or_default().push(pdf::PdfAnnotation::Ink { pts, color: 0x001E_40AF });
+                                st.pdf_dirty = true;
+                            }
+                        }
+                        PdfTool::Highlight | PdfTool::Underline | PdfTool::Redact => {
+                            let x0 = st.pdf_draw_start.0.min(st.pdf_draw_cur.0);
+                            let y0 = st.pdf_draw_start.1.min(st.pdf_draw_cur.1);
+                            let rw = (st.pdf_draw_start.0 - st.pdf_draw_cur.0).abs();
+                            let rh = (st.pdf_draw_start.1 - st.pdf_draw_cur.1).abs();
+                            if rw > 0.008 && rh > 0.005 {
+                                let ann = match st.pdf_tool {
+                                    PdfTool::Highlight => pdf::PdfAnnotation::Highlight { x: x0, y: y0, w: rw, h: rh, color: 0x00FA_CC15 },
+                                    PdfTool::Underline => pdf::PdfAnnotation::Underline { x: x0, y: y0, w: rw, h: rh, color: 0x00EF_4444 },
+                                    _ => pdf::PdfAnnotation::Redact { x: x0, y: y0, w: rw, h: rh },
+                                };
+                                st.pdf_anns.entry(src).or_default().push(ann);
+                                st.pdf_dirty = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                    st.pdf_draw_ink.clear();
+                }
                 st.pdf_dragging_sel = false;
                 st.pdf_dragging_sb = false;
                 w
@@ -2770,7 +3634,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             state(|st| {
                 let (dx, dy) = (px / st.scale, py / st.scale);
-                if st.tab == Tab::Pdf && st.pdf_meta.is_some() && dy > chrome::TITLE_H + 40.0 {
+                if st.tab == Tab::Pdf && st.pdf_meta.is_some() && dy > chrome::TITLE_H + 40.0 + st.pdf_subbar_h() {
                     st.pdf_more_open = false;
                     st.pdf_ctx = Some((dx, dy));
                 }
@@ -2881,6 +3745,31 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         st.pdf_more_open = false;
                         st.pdf_ctx = None;
                         st.pdf_sel = None;
+                        st.pdf_tool = PdfTool::Select;
+                        st.pdf_draw_slot = None;
+                        st.pdf_draw_ink.clear();
+                    });
+                    Hit::None
+                }
+                VIRTUAL_KEY(0x4E) if ctrl && pdf => Hit::PdfFromClipboard,
+                VIRTUAL_KEY(0x4E) if ctrl && cur_tab == Tab::Scanner => Hit::ScanClipboard,
+                VIRTUAL_KEY(0x53) if ctrl && pdf => Hit::PdfSaveEdited,
+                VIRTUAL_KEY(0x42) if ctrl && pdf => Hit::PdfBookmarkToggle,
+                VIRTUAL_KEY(0x57) if ctrl && pdf => {
+                    state(|st| {
+                        if !st.pdf_tabs.is_empty() {
+                            let idx = st.pdf_tab_idx;
+                            st.close_pdf_tab(idx);
+                        }
+                    });
+                    Hit::None
+                }
+                VK_TAB if ctrl && pdf => {
+                    state(|st| {
+                        if st.pdf_tabs.len() > 1 {
+                            let next = (st.pdf_tab_idx + 1) % st.pdf_tabs.len();
+                            st.switch_pdf_tab(next);
+                        }
                     });
                     Hit::None
                 }
@@ -2993,7 +3882,17 @@ fn written((pages, pictures): pdf::Written) -> String {
 }
 
 fn handle_click(h: HWND, hit: Hit) {
-    if !matches!(hit, Hit::PdfMoreToggle | Hit::PdfSplit | Hit::PdfMerge) {
+    if !matches!(
+        hit,
+        Hit::PdfMoreToggle
+            | Hit::PdfSplit
+            | Hit::PdfMerge
+            | Hit::PdfSaveEdited
+            | Hit::PdfFromClipboard
+            | Hit::PdfBookmarkToggle
+            | Hit::PdfCompress(_)
+            | Hit::PdfProtect
+    ) {
         state(|st| st.pdf_more_open = false);
     }
     if !matches!(hit, Hit::PdfSearchBox | Hit::PdfSearchRun | Hit::PdfSearchClear | Hit::PdfMatchPrev | Hit::PdfMatchNext | Hit::QrFocus(_)) {
@@ -3029,6 +3928,188 @@ fn handle_click(h: HWND, hit: Hit) {
             if let Some(p) = img::open_file_dialog(h, "PDF files (*.pdf)", "*.pdf") {
                 state(|st| st.open_pdf(p, None));
             }
+        }
+        Hit::PdfTabSelect(idx) => { state(|st| st.switch_pdf_tab(idx)); }
+        Hit::PdfTabClose(idx) => { state(|st| st.close_pdf_tab(idx)); }
+        Hit::PdfFromClipboard => {
+            state(|st| st.pdf_more_open = false);
+            match pdf::clipboard_image_bgra() {
+                Ok(im) => {
+                    let dir = std::env::temp_dir().join("AetherRS");
+                    let _ = std::fs::create_dir_all(&dir);
+                    let tmp = dir.join(format!(
+                        "clipboard-{}.pdf",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs())
+                    ));
+                    match pdf::write_images_as_pdf(&[im], &tmp) {
+                        Ok(()) => {
+                            state(|st| {
+                                st.tab = Tab::Pdf;
+                                st.open_pdf(tmp, None);
+                                st.flash_status("Created PDF from clipboard");
+                            });
+                        }
+                        Err(e) => { state(|st| st.flash_status(e)); }
+                    }
+                }
+                Err(e) => { state(|st| st.flash_status(e)); }
+            }
+        }
+        Hit::PdfViewModeBtn(vm) => {
+            state(|st| {
+                st.pdf_view_mode = vm;
+                let pg = st.pdf_page;
+                st.jump_to_page(pg);
+            });
+        }
+        Hit::PdfToolBtn(tool) => {
+            state(|st| {
+                st.pdf_tool = if st.pdf_tool == tool && tool != PdfTool::Select { PdfTool::Select } else { tool };
+                st.pdf_sel = None;
+                st.pdf_draw_slot = None;
+                st.pdf_draw_ink.clear();
+            });
+        }
+        Hit::PdfSaveEdited => {
+            state(|st| st.pdf_more_open = false);
+            let Some((m, order, anns)) = state(|st| {
+                let m = st.pdf_meta.clone()?;
+                let mut ord = st.pdf_order.clone();
+                if ord.is_empty() {
+                    ord = (0..m.page_count).map(|p| (p, 0)).collect();
+                }
+                let global_deg = (st.pdf_rot as u16) * 90;
+                if global_deg != 0 {
+                    for (_, deg) in &mut ord {
+                        *deg = (*deg + global_deg) % 360;
+                    }
+                }
+                Some((m, ord, st.pdf_anns.clone()))
+            }).flatten() else { return };
+            let stem = m.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Document".into());
+            if let Some(out) = img::save_file_dialog(h, &format!("{stem} (Edited).pdf"), "PDF files (*.pdf)", "*.pdf") {
+                state(|st| {
+                    st.status = "Saving edited PDF...".into();
+                    st.pdf_dirty = false;
+                    st.spawn_job(move || Msg::PdfOpDone(pdf::save_edited_pdf(&m, &order, &anns, &out).map(written)));
+                });
+            }
+        }
+        Hit::PdfCompress(preset) => {
+            state(|st| st.pdf_more_open = false);
+            let Some(m) = state(|st| st.pdf_meta.clone()).flatten() else { return };
+            let stem = m.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Document".into());
+            if let Some(out) = img::save_file_dialog(h, &format!("{stem} (Compressed).pdf"), "PDF files (*.pdf)", "*.pdf") {
+                state(|st| {
+                    st.status = format!("Compressing ({})...", preset.label());
+                    st.spawn_job(move || {
+                        Msg::PdfOpDone(pdf::compress_pdf(&m, preset, &out).map(|(old_b, new_b)| {
+                            format!(
+                                "Compressed {} → {}",
+                                aether_core::fmt::fmt_bytes(old_b),
+                                aether_core::fmt::fmt_bytes(new_b),
+                            )
+                        }))
+                    });
+                });
+            }
+        }
+        Hit::PdfProtect => {
+            state(|st| st.pdf_more_open = false);
+            let Some(m) = state(|st| st.pdf_meta.clone()).flatten() else { return };
+            let Some(pw) = prompt_text(h, &crate::lang::tr("Protect PDF"), &crate::lang::tr("Set password to encrypt this PDF:"), "").filter(|s| !s.is_empty()) else { return };
+            let stem = m.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Document".into());
+            if let Some(out) = img::save_file_dialog(h, &format!("{stem} (Protected).pdf"), "PDF files (*.pdf)", "*.pdf") {
+                state(|st| {
+                    st.status = "Encrypting PDF...".into();
+                    st.spawn_job(move || Msg::PdfOpDone(pdf::encrypt_pdf_file(&m, &pw, &out).map(|()| "PDF encrypted with password".into())));
+                });
+            }
+        }
+        Hit::PdfBookmarkToggle => {
+            state(|st| {
+                st.pdf_more_open = false;
+                let (src, _) = st.slot_source(st.pdf_page as usize);
+                if st.pdf_bookmarks.remove(&src) {
+                    st.flash_status("Bookmark removed");
+                } else {
+                    st.pdf_bookmarks.insert(src);
+                    st.flash_status(format!("Bookmarked page {}", st.pdf_page + 1));
+                }
+            });
+        }
+        Hit::PdfPageUp(slot) => {
+            state(|st| {
+                if slot > 0 && slot < st.pdf_order.len() {
+                    st.pdf_order.swap(slot - 1, slot);
+                    st.pdf_page = (slot - 1) as u32;
+                    st.pdf_dirty = true;
+                }
+            });
+        }
+        Hit::PdfPageDown(slot) => {
+            state(|st| {
+                if slot + 1 < st.pdf_order.len() {
+                    st.pdf_order.swap(slot, slot + 1);
+                    st.pdf_page = (slot + 1) as u32;
+                    st.pdf_dirty = true;
+                }
+            });
+        }
+        Hit::PdfPageRot(slot) => {
+            state(|st| {
+                if let Some((_, deg)) = st.pdf_order.get_mut(slot) {
+                    *deg = (*deg + 90) % 360;
+                    st.pdf_dirty = true;
+                }
+            });
+        }
+        Hit::PdfPageDel(slot) => {
+            state(|st| {
+                if st.pdf_order.len() <= 1 {
+                    st.flash_status("Cannot delete the last page");
+                } else if slot < st.pdf_order.len() {
+                    st.pdf_order.remove(slot);
+                    if st.pdf_page as usize >= st.pdf_order.len() {
+                        st.pdf_page = st.pdf_order.len().saturating_sub(1) as u32;
+                    }
+                    st.pdf_dirty = true;
+                }
+            });
+        }
+        Hit::PdfPageStar(slot) => {
+            state(|st| {
+                let (src, _) = st.slot_source(slot);
+                if !st.pdf_bookmarks.remove(&src) {
+                    st.pdf_bookmarks.insert(src);
+                }
+            });
+        }
+        Hit::PdfOutlineJump(idx) => {
+            state(|st| {
+                if let Some(pg) = st.pdf_outline.get(idx).map(|e| e.page as u32) {
+                    let slot = st.slot_for_source(pg) as u32;
+                    st.jump_to_page(slot);
+                }
+            });
+        }
+        Hit::PdfAnnRemove(src_pg, idx) => {
+            state(|st| {
+                if let Some(v) = st.pdf_anns.get_mut(&src_pg) {
+                    if idx < v.len() {
+                        v.remove(idx);
+                        st.pdf_dirty = true;
+                    }
+                }
+            });
+        }
+        Hit::PdfGridPick(slot) => {
+            state(|st| {
+                st.pdf_view_mode = PdfViewMode::Single;
+                st.jump_to_page(slot as u32);
+            });
         }
         Hit::PdfPrevPage => { state(|st| st.jump_to_page(st.pdf_page.saturating_sub(1))); }
         Hit::PdfNextPage => { state(|st| st.jump_to_page(st.pdf_page + 1)); }
@@ -3166,6 +4247,46 @@ fn handle_click(h: HWND, hit: Hit) {
                         }
                     });
                 });
+            }
+        }
+        Hit::ScanClipboard => {
+            match pdf::clipboard_image_bgra() {
+                Ok(im) => {
+                    match img::Sheet::new(&im) {
+                        Ok(sheet) => {
+                            state(|st| {
+                                st.scan_pages.push(Arc::new(sheet));
+                                st.scan_idx = st.scan_pages.len() - 1;
+                                st.flash_status("Added page from clipboard");
+                            });
+                        }
+                        Err(e) => { state(|st| st.flash_status(e)); }
+                    }
+                }
+                Err(e) => { state(|st| st.flash_status(e)); }
+            }
+        }
+        Hit::ScanAutoCrop => {
+            let page = state(|st| st.scan_pages.get(st.scan_idx).cloned()).flatten();
+            if let Some(sheet) = page {
+                match sheet.full() {
+                    Ok(full) => {
+                        let cropped = scanner::auto_crop_document(&full);
+                        let changed = cropped.w != full.w || cropped.h != full.h;
+                        match img::Sheet::new(&cropped) {
+                            Ok(new_sheet) => {
+                                state(|st| {
+                                    if let Some(slot) = st.scan_pages.get_mut(st.scan_idx) {
+                                        *slot = Arc::new(new_sheet);
+                                    }
+                                    st.flash_status(if changed { "Auto-cropped document edges" } else { "Edges already clean" });
+                                });
+                            }
+                            Err(e) => { state(|st| st.flash_status(e)); }
+                        }
+                    }
+                    Err(e) => { state(|st| st.flash_status(e)); }
+                }
             }
         }
         Hit::ScanPrev => { state(|st| st.scan_idx = st.scan_idx.saturating_sub(1)); }
@@ -3508,6 +4629,19 @@ pub fn run() -> i32 {
         pdf_searching: false,
         pdf_busy: false,
         pdf_locked: None,
+        pdf_tabs: Vec::new(),
+        pdf_tab_idx: 0,
+        pdf_view_mode: PdfViewMode::Single,
+        pdf_tool: PdfTool::Select,
+        pdf_order: Vec::new(),
+        pdf_outline: Vec::new(),
+        pdf_bookmarks: HashSet::new(),
+        pdf_anns: HashMap::new(),
+        pdf_dirty: false,
+        pdf_draw_slot: None,
+        pdf_draw_start: (0.0, 0.0),
+        pdf_draw_cur: (0.0, 0.0),
+        pdf_draw_ink: Vec::new(),
         pdf_sel: None,
         pdf_dragging_sel: false,
         pdf_sb_track: Rect::default(),

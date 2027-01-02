@@ -121,6 +121,17 @@ pub(super) fn pressed(h: HWND, x: i32, y: i32) {
                 v.tip = None;
                 SetCapture(h);
                 v.redraw();
+            } else if v.edit_mode && v.edit_instant_alpha_pick {
+                if let Some(ir) = v.img_screen_rect() {
+                    if x as f32 >= ir.left && x as f32 <= ir.right && y as f32 >= ir.top && y as f32 <= ir.bottom {
+                        let nx = ((x as f32 - ir.left) / (ir.right - ir.left).max(1.0)).clamp(0.0, 1.0);
+                        let ny = ((y as f32 - ir.top) / (ir.bottom - ir.top).max(1.0)).clamp(0.0, 1.0);
+                        v.edit_params.instant_alpha_seed = Some((nx, ny));
+                        v.edit_dirty_bmp = true;
+                        v.say("Instant Alpha applied (adjust Tolerance or click another color)");
+                        return;
+                    }
+                }
             } else if v.edit_mode && v.edit_tab == super::edit::EditTab::Crop {
                 if let Some(handle) = v.crop_handle_at(x as f32, y as f32) {
                     let orig = v.edit_params.crop_norm;
@@ -179,7 +190,7 @@ pub(super) fn released(h: HWND, x: i32, y: i32) {
 
 /// What was pressed and released at the same place; `r` is where it is drawn, so a menu opens below it.
 fn clicked(h: HWND, hit: Hit, r: Option<D2D_RECT_F>) {
-    if in_gallery(h, hit) || in_editor(hit) {
+    if in_gallery(h, hit) || in_editor(h, hit) {
         return;
     }
         let at = r.map(|r| {
@@ -307,15 +318,54 @@ fn in_gallery(h: HWND, hit: Hit) -> bool {
     true
 }
 
-/// A click in the editor; false when it was something else.
-fn in_editor(hit: Hit) -> bool {
+/// A click in the editor or frame/layer bar; false when it was something else.
+fn in_editor(h: HWND, hit: Hit) -> bool {
     match hit {
+        Hit::AnimToggle => {
+            with(|v| v.toggle_anim_pause());
+        }
+        Hit::AnimPrev => {
+            with(|v| v.step_frame_or_layer(-1));
+        }
+        Hit::AnimNext => {
+            with(|v| v.step_frame_or_layer(1));
+        }
+        Hit::ExportFrame => {
+            let payload = with(|v| {
+                let d = v.shown()?.clone();
+                let stem = std::path::Path::new(&d.path)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "frame".into());
+                if d.anim.len() > 1 {
+                    let idx = v.anim_idx % d.anim.len();
+                    Some((format!("{stem}_frame{}.png", idx + 1), d.anim[idx].0.clone(), d.w, d.h))
+                } else if d.layers.len() > 1 {
+                    let idx = v.layer_idx % d.layers.len();
+                    let (ref lbl, lw, lh, ref px) = d.layers[idx];
+                    let safe = lbl.replace('×', "x");
+                    Some((format!("{stem}_{safe}.png"), px.clone(), lw, lh))
+                } else {
+                    None
+                }
+            })
+            .flatten();
+            if let Some((def_name, px, w, h_px)) = payload {
+                if let Some(out) = actions::save_file_dialog(h, &def_name, "PNG image (*.png)", "*.png", "png") {
+                    match super::save::write_png(&out, &px, w, h_px) {
+                        Ok(()) => say("Exported frame / layer as PNG"),
+                        Err(e) => say(&e),
+                    }
+                }
+            }
+        }
         Hit::EditCancel => {
             with(|v| v.exit_edit());
         }
         Hit::EditReset => {
             with(|v| {
                 v.edit_params = super::edit::EditParams::default();
+                v.edit_instant_alpha_pick = false;
                 v.edit_dirty_bmp = true;
                 v.layout_zoom();
                 v.say("Edits reset");
@@ -325,6 +375,9 @@ fn in_editor(hit: Hit) -> bool {
             with(|v| {
                 v.edit_tab = tab;
                 v.edit_panel_scroll = 0.0;
+                if tab != super::edit::EditTab::Export {
+                    v.edit_instant_alpha_pick = false;
+                }
                 v.redraw();
             });
         }
@@ -362,9 +415,118 @@ fn in_editor(hit: Hit) -> bool {
                 }
             });
         }
+        Hit::EditCropShape(shape) => {
+            with(|v| {
+                v.edit_params.crop_shape = shape;
+                v.redraw();
+            });
+        }
+        Hit::EditAutoLevels => {
+            with(|v| {
+                if let Some(d) = v.cur.clone() {
+                    let src_px = if d.anim.len() > 1 {
+                        &d.anim[v.anim_idx % d.anim.len()].0
+                    } else {
+                        &d.px
+                    };
+                    super::edit::auto_levels(&mut v.edit_params, src_px);
+                    v.edit_dirty_bmp = true;
+                    v.say("Auto Levels applied");
+                }
+            });
+        }
+        Hit::EditRemoveBg => {
+            with(|v| {
+                v.edit_params.remove_bg = !v.edit_params.remove_bg;
+                v.edit_instant_alpha_pick = false;
+                v.edit_dirty_bmp = true;
+                if v.edit_params.remove_bg {
+                    v.export_fmt = super::save::ExportFormat::Png;
+                    v.say("Background removed (saves as transparent PNG)");
+                } else {
+                    v.say("Background restored");
+                }
+            });
+        }
+        Hit::EditInstantAlpha => {
+            with(|v| {
+                v.edit_instant_alpha_pick = !v.edit_instant_alpha_pick;
+                if v.edit_instant_alpha_pick {
+                    v.export_fmt = super::save::ExportFormat::Png;
+                    v.say("Click any background color on the photo to erase");
+                } else {
+                    v.redraw();
+                }
+            });
+        }
+        Hit::EditClearCutout => {
+            with(|v| {
+                v.edit_params.remove_bg = false;
+                v.edit_params.instant_alpha_seed = None;
+                v.edit_instant_alpha_pick = false;
+                v.edit_dirty_bmp = true;
+                v.say("Cutout cleared");
+            });
+        }
+        Hit::EditExportFmt(fmt) => {
+            with(|v| {
+                v.export_fmt = fmt;
+                v.redraw();
+            });
+        }
+        Hit::EditExportUnit(u) => {
+            with(|v| {
+                v.export_unit = u;
+                v.redraw();
+            });
+        }
+        Hit::EditExportDpi(dpi) => {
+            with(|v| {
+                v.export_dpi = dpi;
+                v.redraw();
+            });
+        }
+        Hit::EditExportScale(pct) => {
+            with(|v| {
+                v.export_scale_pct = pct;
+                v.redraw();
+            });
+        }
+        Hit::EditExportRun => {
+            let req = with(|v| {
+                let p = v.path()?.to_string();
+                let orient = v.shown()?.orient;
+                Some((p, orient, v.edit_params.clone(), v.export_fmt, v.export_scale_pct))
+            })
+            .flatten();
+            if let Some((p, orient, params, fmt, scale_pct)) = req {
+                let stem = std::path::Path::new(&p)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "photo".into());
+                let def_name = format!("{stem}_export.{}", fmt.ext());
+                let (flbl, fspec) = fmt.filter();
+                if let Some(out) = actions::save_file_dialog(h, &def_name, flbl, fspec, fmt.ext()) {
+                    match super::edit::render_edited_full(&p, orient, &params).and_then(|(px, w, h_px)| {
+                        let tw = ((w as f32 * scale_pct as f32 / 100.0).round() as u32).max(1);
+                        let th = ((h_px as f32 * scale_pct as f32 / 100.0).round() as u32).max(1);
+                        super::save::export_pbgra(&out, &px, w, h_px, tw, th, fmt, params.export_quality as u8)
+                            .map(|()| (tw, th))
+                    }) {
+                        Ok((tw, th)) => say(&format!("Exported {} ({tw}×{th})", fmt.label())),
+                        Err(e) => say(&e),
+                    }
+                }
+            }
+        }
         Hit::EditSliderReset(key) => {
             with(|v| {
-                let def = if key == super::edit::AdjustKey::FilterIntensity { 100 } else { 0 };
+                let def = match key {
+                    super::edit::AdjustKey::FilterIntensity => 100,
+                    super::edit::AdjustKey::AlphaTolerance => 28,
+                    super::edit::AdjustKey::ExportQuality => 90,
+                    _ => 0,
+                };
                 v.edit_params.set(key, def);
                 v.edit_dirty_bmp = true;
                 v.redraw();

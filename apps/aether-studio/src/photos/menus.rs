@@ -21,6 +21,10 @@ pub(super) fn gallery_menu(h: HWND, pt: POINT, gi: Option<usize>) {
     const G_REFRESH: u32 = 210;
     const G_ADD_DIR: u32 = 211;
     const G_OPEN_FILE: u32 = 212;
+    const G_CLIPBOARD: u32 = 213;
+    const G_BATCH_PNG: u32 = 214;
+    const G_BATCH_JPG: u32 = 215;
+    const G_BATCH_PDF: u32 = 216;
 
     let item_info = gi.and_then(|idx| {
         with(|v| {
@@ -52,11 +56,16 @@ pub(super) fn gallery_menu(h: HWND, pt: POINT, gi: Option<usize>) {
             add(G_FOLDER, "Show in folder");
             add(G_OPEN_WITH, "Open with...");
             sep();
+            add(G_BATCH_PNG, "Batch export selected to PNG");
+            add(G_BATCH_JPG, "Batch export selected to JPG");
+            add(G_BATCH_PDF, "Batch export selected to PDF");
+            sep();
             add(G_DEL, "Delete");
         } else {
             add(G_REFRESH, "Refresh gallery");
             add(G_ADD_DIR, "Add folder...");
             add(G_OPEN_FILE, "Open picture...");
+            add(G_CLIPBOARD, "New from Clipboard\tCtrl+N");
         }
         let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN, pt.x, pt.y, None, h, None);
         let _ = DestroyMenu(m);
@@ -136,6 +145,18 @@ pub(super) fn gallery_menu(h: HWND, pt: POINT, gi: Option<usize>) {
             G_OPEN_FILE => {
                 command(h, C_OPEN, None);
             }
+            G_CLIPBOARD => {
+                command(h, C_NEW_CLIPBOARD, None);
+            }
+            G_BATCH_PNG => {
+                command(h, C_BATCH_PNG, None);
+            }
+            G_BATCH_JPG => {
+                command(h, C_BATCH_JPG, None);
+            }
+            G_BATCH_PDF => {
+                command(h, C_BATCH_PDF, None);
+            }
             _ => {}
         }
     }
@@ -156,6 +177,7 @@ pub(super) fn menu(h: HWND, pt: POINT, more: bool) {
         };
         if more {
             add(C_OPEN, "Open...\tCtrl+O", true);
+            add(C_NEW_CLIPBOARD, "New from Clipboard\tCtrl+N", true);
             sep();
         }
         add(C_COPY, "Copy\tCtrl+C", has);
@@ -167,6 +189,10 @@ pub(super) fn menu(h: HWND, pt: POINT, more: bool) {
         add(C_SHOW_FOLDER, "Show in folder", has);
         add(C_OPEN_WITH, "Open with...", has);
         add(C_EDIT, "Edit\tCtrl+E", has);
+        add(C_EXPORT_OPEN, "Resize, Cutout & Convert...", shown);
+        add(C_BATCH_JPG, "Batch export folder to JPG...", has);
+        add(C_BATCH_PNG, "Batch export folder to PNG...", has);
+        add(C_BATCH_PDF, "Batch export folder to PDF...", has);
         add(C_PRINT, "Print\tCtrl+P", has);
         sep();
         let has_rot = with(|v| v.rot != 0).unwrap_or(false);

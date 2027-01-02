@@ -6,12 +6,17 @@ use std::mem::ManuallyDrop;
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND};
 use windows::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, IWICColorContext, IWICImagingFactory, WICColorContextExifColorSpace,
+    WICColorContextProfile, WICDecodeMetadataCacheOnDemand,
+};
 use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoTaskMemFree, IDataObject, CLSCTX_ALL, CLSCTX_INPROC_SERVER, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
     STGMEDIUM_0, TYMED_HGLOBAL,
 };
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{OleFlushClipboard, OleSetClipboard};
 use windows::Win32::UI::Controls::{
     TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW,
@@ -22,10 +27,11 @@ use windows::Win32::UI::Shell::PropertiesSystem::{
     PDFF_DEFAULT,
 };
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, FileOperation, IFileOpenDialog, IFileOperation, IShellItem, ILClone, ILFindLastID, ILFree, ILRemoveLastID,
-    SHCreateDataObject, SHCreateItemFromParsingName, SHOpenFolderAndSelectItems, SHOpenWithDialog, SHParseDisplayName,
-    ShellExecuteW, FOFX_RECYCLEONDELETE, FOF_WANTNUKEWARNING, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, OAIF_ALLOW_REGISTRATION,
-    OAIF_EXEC, OPENASINFO, SIGDN_FILESYSPATH,
+    FileOpenDialog, FileOperation, FileSaveDialog, IFileOpenDialog, IFileOperation, IFileSaveDialog, IShellItem,
+    ILClone, ILFindLastID, ILFree, ILRemoveLastID, SHCreateDataObject, SHCreateItemFromParsingName,
+    SHOpenFolderAndSelectItems, SHOpenWithDialog, SHParseDisplayName, ShellExecuteW, FOFX_RECYCLEONDELETE,
+    FOF_WANTNUKEWARNING, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO,
+    SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER, SW_SHOWNORMAL,
@@ -438,8 +444,231 @@ fn shown(st: &IPropertyStore, name: &str) -> Option<String> {
     }
 }
 
-/// "File information" rows: (label, value). `dims` is the displayed size (after rotation).
-pub fn file_info(path: &str, dims: Option<(u32, u32)>) -> Vec<(String, String)> {
+/// Save As file dialog for Export / Convert / Frame Export.
+pub fn save_file_dialog(h: HWND, default_name: &str, filter_name: &str, filter_spec: &str, default_ext: &str) -> Option<String> {
+    let fname_w = HSTRING::from(default_name);
+    let flbl_w = HSTRING::from(filter_name);
+    let fspec_w = HSTRING::from(filter_spec);
+    let fext_w = HSTRING::from(default_ext);
+    // SAFETY: COM STA on the UI thread; HSTRINGs outlive the modal Show call.
+    unsafe {
+        let dlg: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let filt = [COMDLG_FILTERSPEC { pszName: PCWSTR(flbl_w.as_ptr()), pszSpec: PCWSTR(fspec_w.as_ptr()) }];
+        let _ = dlg.SetFileTypes(&filt);
+        let _ = dlg.SetDefaultExtension(&fext_w);
+        let _ = dlg.SetFileName(&fname_w);
+        let _ = dlg.SetTitle(w!("Export picture"));
+        dlg.Show(Some(h)).ok()?;
+        let it = dlg.GetResult().ok()?;
+        Some(pwstr_take(it.GetDisplayName(SIGDN_FILESYSPATH).ok()?))
+    }
+}
+
+/// Read an image (`CF_DIBV5` or `CF_DIB`) from the Windows clipboard and write it as a PNG into `%TEMP%\AetherRS\`.
+pub fn clipboard_to_temp_png() -> Result<String, String> {
+    const CF_DIB_U32: u32 = 8;
+    const CF_DIBV5_U32: u32 = 17;
+    let (px, w, h) = unsafe {
+        // SAFETY: OpenClipboard / GlobalLock / GlobalUnlock / CloseClipboard paired on calling thread.
+        if OpenClipboard(None).is_err() {
+            return Err("Could not open clipboard".into());
+        }
+        let handle = GetClipboardData(CF_DIBV5_U32).or_else(|_| GetClipboardData(CF_DIB_U32));
+        let Ok(hnd) = handle else {
+            let _ = CloseClipboard();
+            return Err("No image found on clipboard".into());
+        };
+        let hg = HGLOBAL(hnd.0);
+        let total = GlobalSize(hg);
+        let ptr = GlobalLock(hg) as *const u8;
+        if ptr.is_null() || total < std::mem::size_of::<BITMAPINFOHEADER>() {
+            if !ptr.is_null() {
+                let _ = GlobalUnlock(hg);
+            }
+            let _ = CloseClipboard();
+            return Err("Clipboard image is empty".into());
+        }
+        let bytes = std::slice::from_raw_parts(ptr, total);
+        let hdr = *(ptr as *const BITMAPINFOHEADER);
+        let w = hdr.biWidth.unsigned_abs();
+        let h_px = hdr.biHeight.unsigned_abs();
+        let top_down = hdr.biHeight < 0;
+        let bpp = hdr.biBitCount;
+        let hdr_sz = hdr.biSize as usize;
+        let mask_extra = if hdr.biCompression == 3 && hdr_sz == 40 { 12 } else { 0 };
+        let clr_used = if hdr.biClrUsed > 0 { hdr.biClrUsed as usize * 4 } else { 0 };
+        let offset = hdr_sz + mask_extra + clr_used;
+        let res: Result<(Vec<u8>, u32, u32), String> = if w == 0 || h_px == 0 || w > 12_000 || h_px > 12_000 || !matches!(bpp, 24 | 32) {
+            Err("Unsupported clipboard image format".into())
+        } else {
+            let stride = ((w as usize * bpp as usize + 31) / 32) * 4;
+            if offset + stride * h_px as usize > bytes.len() {
+                Err("Clipboard image data is truncated".into())
+            } else {
+                let mut out = vec![0u8; (w as usize) * (h_px as usize) * 4];
+                for y in 0..h_px as usize {
+                    let sy = if top_down { y } else { h_px as usize - 1 - y };
+                    let row = &bytes[offset + sy * stride..offset + (sy + 1) * stride];
+                    let dst = &mut out[y * (w as usize) * 4..(y + 1) * (w as usize) * 4];
+                    if bpp == 32 {
+                        for x in 0..w as usize {
+                            let b = row[x * 4];
+                            let g = row[x * 4 + 1];
+                            let r = row[x * 4 + 2];
+                            dst[x * 4] = b;
+                            dst[x * 4 + 1] = g;
+                            dst[x * 4 + 2] = r;
+                            dst[x * 4 + 3] = 255;
+                        }
+                    } else {
+                        for x in 0..w as usize {
+                            dst[x * 4] = row[x * 3];
+                            dst[x * 4 + 1] = row[x * 3 + 1];
+                            dst[x * 4 + 2] = row[x * 3 + 2];
+                            dst[x * 4 + 3] = 255;
+                        }
+                    }
+                }
+                Ok((out, w, h_px))
+            }
+        };
+        let _ = GlobalUnlock(hg);
+        let _ = CloseClipboard();
+        res?
+    };
+    let dir = std::env::temp_dir().join("AetherRS");
+    let _ = std::fs::create_dir_all(&dir);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let out = dir.join(format!("clipboard_{ts}.png")).to_string_lossy().into_owned();
+    super::save::write_png(&out, &px, w, h)?;
+    Ok(out)
+}
+
+/// Extract embedded ICC color profile description or EXIF color space via WIC.
+fn read_color_profile(path: &str) -> Option<String> {
+    // SAFETY: local WIC factory and decoder read-only metadata probe.
+    unsafe {
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let dec = f
+            .CreateDecoderFromFilename(
+                &HSTRING::from(path),
+                None,
+                windows::Win32::Foundation::GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )
+            .ok()?;
+        let frame = dec.GetFrame(0).ok()?;
+        let mut n = 0u32;
+        if frame.GetColorContexts(&mut [], &mut n).is_err() || n == 0 || n > 8 {
+            return None;
+        }
+        let mut ctx: Vec<Option<IWICColorContext>> = (0..n).map(|_| f.CreateColorContext().ok()).collect();
+        if !ctx.iter().all(Option::is_some) || frame.GetColorContexts(&mut ctx, &mut n).is_err() {
+            return None;
+        }
+        for c in ctx.into_iter().flatten() {
+            let Ok(kind) = c.GetType() else { continue };
+            if kind == WICColorContextExifColorSpace {
+                if let Ok(cs) = c.GetExifColorSpace() {
+                    return Some(match cs {
+                        1 => "sRGB IEC61966-2.1".into(),
+                        2 => "Adobe RGB (1998)".into(),
+                        _ => format!("EXIF Color Space ({cs})"),
+                    });
+                }
+            } else if kind == WICColorContextProfile {
+                let mut need = 0u32;
+                let _ = c.GetProfileBytes(&mut [], &mut need);
+                if (128..=512 * 1024).contains(&need) {
+                    let mut buf = vec![0u8; need as usize];
+                    if c.GetProfileBytes(&mut buf, &mut need).is_ok() {
+                        if let Some(desc) = parse_icc_desc(&buf) {
+                            return Some(desc);
+                        }
+                        return Some(format!("Embedded ICC ({} KB)", need.div_ceil(1024)));
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+fn parse_icc_desc(icc: &[u8]) -> Option<String> {
+    if icc.len() < 132 {
+        return None;
+    }
+    let tag_count = u32::from_be_bytes([icc[128], icc[129], icc[130], icc[131]]) as usize;
+    let mut pos = 132usize;
+    for _ in 0..tag_count.min(64) {
+        if pos + 12 > icc.len() {
+            break;
+        }
+        let sig = &icc[pos..pos + 4];
+        let off = u32::from_be_bytes([icc[pos + 4], icc[pos + 5], icc[pos + 6], icc[pos + 7]]) as usize;
+        let sz = u32::from_be_bytes([icc[pos + 8], icc[pos + 9], icc[pos + 10], icc[pos + 11]]) as usize;
+        pos += 12;
+        if sig == b"desc" && off + 12 <= icc.len() && off + sz <= icc.len() {
+            let kind = &icc[off..off + 4];
+            if kind == b"desc" && off + 12 <= icc.len() {
+                let n = u32::from_be_bytes([icc[off + 8], icc[off + 9], icc[off + 10], icc[off + 11]]) as usize;
+                let end = (off + 12 + n.saturating_sub(1)).min(off + sz);
+                if end > off + 12 {
+                    let s = String::from_utf8_lossy(&icc[off + 12..end]).trim().to_string();
+                    if !s.is_empty() {
+                        return Some(s);
+                    }
+                }
+            } else if kind == b"mluc" && off + 28 <= icc.len() {
+                let rec_len = u32::from_be_bytes([icc[off + 20], icc[off + 21], icc[off + 22], icc[off + 23]]) as usize;
+                let rec_off = u32::from_be_bytes([icc[off + 24], icc[off + 25], icc[off + 26], icc[off + 27]]) as usize;
+                let start = off + rec_off;
+                let end = (start + rec_len).min(off + sz);
+                if end > start && (end - start) >= 2 {
+                    let u16s: Vec<u16> = icc[start..end].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+                    let s = String::from_utf16_lossy(&u16s).trim().to_string();
+                    if !s.is_empty() {
+                        return Some(s);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_gps_coord(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    if let Ok(v) = s.replace(',', ".").parse::<f64>() {
+        return v.is_finite().then_some(v);
+    }
+    let sign = if s.ends_with('S') || s.ends_with('s') || s.ends_with('W') || s.ends_with('w') || s.starts_with('-') {
+        -1.0
+    } else {
+        1.0
+    };
+    let nums: Vec<f64> = s
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter(|t| !t.is_empty())
+        .filter_map(|t| t.parse::<f64>().ok())
+        .collect();
+    match nums.as_slice() {
+        [d] => Some(sign * *d),
+        [d, m] => Some(sign * (*d + *m / 60.0)),
+        [d, m, sec, ..] => Some(sign * (*d + *m / 60.0 + *sec / 3600.0)),
+        _ => None,
+    }
+}
+
+pub struct PhotoMetaInfo {
+    pub rows: Vec<(String, String)>,
+    pub gps: Option<(f64, f64)>,
+}
+
+/// Full inspector metadata including camera, lens, EXIF exposure, ICC color profile, frames/layers, and GPS coordinates.
+pub fn file_info_full(path: &str, dims: Option<(u32, u32)>, frames: u32, layers: usize) -> PhotoMetaInfo {
     let mut rows: Vec<(String, String)> = Vec::new();
     let mut add = |l: &str, v: Option<String>| {
         if let Some(v) = v {
@@ -456,8 +685,14 @@ pub fn file_info(path: &str, dims: Option<(u32, u32)>) -> Vec<(String, String)> 
         let mp = w as f64 * h as f64 / 1_000_000.0;
         add("Dimensions", Some(if mp >= 0.1 { format!("{w} x {h} ({mp:.1} MP)") } else { format!("{w} x {h}") }));
     }
+    if layers > 1 {
+        add("Layers", Some(format!("{layers} resolutions")));
+    } else if frames > 1 {
+        add("Frames", Some(format!("{frames} animation frames")));
+    }
     add("Size", get("System.Size"));
     add("Type", get("System.ItemTypeText"));
+    add("Color profile", read_color_profile(path));
     let make = get("System.Photo.CameraManufacturer");
     let model = get("System.Photo.CameraModel");
     let camera = match (make, model) {
@@ -466,12 +701,30 @@ pub fn file_info(path: &str, dims: Option<(u32, u32)>) -> Vec<(String, String)> 
         (a, b) => a.or(b),
     };
     add("Camera", camera);
+    add("Lens", get("System.Photo.LensModel"));
     add("F-stop", get("System.Photo.FNumber"));
     add("Exposure time", get("System.Photo.ExposureTime"));
     add("ISO speed", get("System.Photo.ISOSpeed"));
     add("Focal length", get("System.Photo.FocalLength"));
     add("Flash", get("System.Photo.Flash"));
+    let gps = get("System.GPS.LatitudeDecimal")
+        .or_else(|| get("System.GPS.Latitude"))
+        .and_then(|a| parse_gps_coord(&a))
+        .zip(
+            get("System.GPS.LongitudeDecimal")
+                .or_else(|| get("System.GPS.Longitude"))
+                .and_then(|b| parse_gps_coord(&b)),
+        )
+        .filter(|&(lat, lon)| (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) && (lat != 0.0 || lon != 0.0));
+    if let Some((lat, lon)) = gps {
+        add("GPS", Some(format!("{lat:.5}°, {lon:.5}°")));
+    }
     let folder = std::path::Path::new(path).parent().map(|p| p.to_string_lossy().into_owned());
     add("Folder", folder);
-    rows
+    PhotoMetaInfo { rows, gps }
+}
+
+/// "File information" rows: (label, value). `dims` is the displayed size (after rotation).
+pub fn file_info(path: &str, dims: Option<(u32, u32)>) -> Vec<(String, String)> {
+    file_info_full(path, dims, 1, 0).rows
 }

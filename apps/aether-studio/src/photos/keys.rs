@@ -42,6 +42,8 @@ pub(super) fn key_cmd(vk: u16, ctrl: bool, shift: bool) -> Option<u32> {
             }
         }
         VK_T if shift => C_OCR,
+        VK_N => C_NEW_CLIPBOARD,
+        VK_V if shift => C_NEW_CLIPBOARD,
         VK_O => C_OPEN,
         VK_P => C_PRINT,
         VK_E => C_EDIT,

@@ -7,11 +7,23 @@ use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use windows::core::HSTRING;
+use windows::core::{w, HSTRING, PWSTR};
 use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Storage::StorageFile;
 use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
 use windows::UI::Color as UiColor;
+use windows::Win32::Foundation::{GENERIC_WRITE, HGLOBAL};
+use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR,
+    GUID_WICPixelFormat32bppBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
+    WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom,
+};
+use windows::Win32::System::Com::StructuredStorage::PROPBAG2;
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 
 use super::img::{self, BgraImage};
@@ -525,6 +537,427 @@ fn compose(from: &[PdfMeta], wanted: &[(usize, u32)], out: &Path) -> Result<Writ
         f.finish().map_err(|e| write_error(&e))
     })?;
     Ok((n, true))
+}
+
+/// Per-page markup / redaction entry in normalized `[0.0, 1.0]` unrotated page coordinates.
+#[derive(Clone, Debug)]
+pub enum PdfAnnotation {
+    Highlight { x: f32, y: f32, w: f32, h: f32, color: u32 },
+    Underline { x: f32, y: f32, w: f32, h: f32, color: u32 },
+    Note { x: f32, y: f32, text: String },
+    Ink { pts: Vec<(f32, f32)>, color: u32 },
+    /// Permanent redaction box: burns opaque black pixels over underlying content on save.
+    Redact { x: f32, y: f32, w: f32, h: f32 },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CompressPreset {
+    Balanced,
+    Compact,
+    Small,
+}
+
+impl CompressPreset {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "Balanced (150 DPI)",
+            Self::Compact => "Compact (110 DPI)",
+            Self::Small => "Small (85 DPI)",
+        }
+    }
+
+    fn params(self) -> (u32, f32) {
+        match self {
+            Self::Balanced => (1400, 0.76),
+            Self::Compact => (1050, 0.58),
+            Self::Small => (800, 0.42),
+        }
+    }
+}
+
+/// Extract PDF Table of Contents (`/Outlines`) entries via pure-Rust `pdfcopy`.
+pub fn extract_outline(path: &Path) -> Vec<pdfcopy::OutlineEntry> {
+    let Ok(meta) = std::fs::metadata(path) else { return Vec::new() };
+    if meta.len() > 300 << 20 {
+        return Vec::new();
+    }
+    let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
+    let Ok(parsed) = pdfcopy::Pdf::read(bytes) else { return Vec::new() };
+    pdfcopy::extract_outline(&parsed)
+}
+
+/// Encode `BgraImage` to JPEG bytes with configurable quality (`0.1..=1.0`) via built-in Windows WIC.
+fn encode_jpeg_quality(im: &BgraImage, quality: f32) -> Result<Vec<u8>, String> {
+    if im.w == 0 || im.h == 0 {
+        return Err("Empty image".into());
+    }
+    let mut raw = Vec::with_capacity(im.px.len() * 4);
+    for &p in &im.px {
+        raw.extend_from_slice(&p.to_le_bytes());
+    }
+    let tmp = std::env::temp_dir().join(format!(
+        "aether-jpg-{}-{}.jpg",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let res: windows::core::Result<()> = (|| unsafe {
+        // SAFETY: COM apartment initialization + WIC objects scoped to this call.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let bmp = f.CreateBitmapFromMemory(im.w, im.h, &GUID_WICPixelFormat32bppBGRA, im.w * 4, &raw)?;
+        let st = f.CreateStream()?;
+        st.InitializeFromFilename(&HSTRING::from(tmp.as_os_str()), GENERIC_WRITE.0)?;
+        let enc = f.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+        enc.Initialize(&st, WICBitmapEncoderNoCache)?;
+        let (mut frame, mut bag) = (None, None);
+        enc.CreateNewFrame(&mut frame, &mut bag)?;
+        let frame = frame.ok_or_else(windows::core::Error::empty)?;
+        if let Some(ref b) = bag {
+            let p = PROPBAG2 {
+                pstrName: PWSTR(w!("ImageQuality").0 as *mut _),
+                ..Default::default()
+            };
+            let _ = b.Write(1, &p, &VARIANT::from(quality.clamp(0.15, 0.98)));
+        }
+        frame.Initialize(bag.as_ref())?;
+        frame.SetSize(im.w, im.h)?;
+        let mut fmt = GUID_WICPixelFormat24bppBGR;
+        frame.SetPixelFormat(&mut fmt)?;
+        let cv = f.CreateFormatConverter()?;
+        cv.Initialize(&bmp, &fmt, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        frame.WriteSource(&cv, std::ptr::null())?;
+        frame.Commit()?;
+        enc.Commit()
+    })();
+    let out = res
+        .map_err(|_| "Could not compress PDF page".to_string())
+        .and_then(|()| std::fs::read(&tmp).map_err(|e| write_error(&e)));
+    let _ = std::fs::remove_file(&tmp);
+    out
+}
+
+fn rotate_bgra_local(src: &BgraImage, steps: u8) -> BgraImage {
+    let steps = steps % 4;
+    if steps == 0 || src.w == 0 || src.h == 0 {
+        return src.clone();
+    }
+    let (sw, sh) = (src.w as usize, src.h as usize);
+    let (dw, dh) = if steps % 2 == 1 { (sh, sw) } else { (sw, sh) };
+    let mut out = vec![0u32; dw * dh];
+    for y in 0..sh {
+        let row = y * sw;
+        for x in 0..sw {
+            let (nx, ny) = match steps {
+                1 => (sh - 1 - y, x),
+                2 => (sw - 1 - x, sh - 1 - y),
+                _ => (y, sw - 1 - x),
+            };
+            out[ny * dw + nx] = src.px[row + x];
+        }
+    }
+    BgraImage { w: dw as u32, h: dh as u32, px: out }
+}
+
+fn blend_px(dst: u32, color: u32, alpha: f32) -> u32 {
+    let a = alpha.clamp(0.0, 1.0);
+    let inv = 1.0 - a;
+    let dr = ((dst >> 16) & 0xFF) as f32;
+    let dg = ((dst >> 8) & 0xFF) as f32;
+    let db = (dst & 0xFF) as f32;
+    let sr = ((color >> 16) & 0xFF) as f32;
+    let sg = ((color >> 8) & 0xFF) as f32;
+    let sb = (color & 0xFF) as f32;
+    let r = (sr * a + dr * inv).round().clamp(0.0, 255.0) as u32;
+    let g = (sg * a + dg * inv).round().clamp(0.0, 255.0) as u32;
+    let b = (sb * a + db * inv).round().clamp(0.0, 255.0) as u32;
+    0xFF00_0000 | (r << 16) | (g << 8) | b
+}
+
+fn burn_annotations(im: &mut BgraImage, anns: &[PdfAnnotation]) {
+    let (w, h) = (im.w as i32, im.h as i32);
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let fill_box = |px: &mut [u32], x0: i32, y0: i32, x1: i32, y1: i32, col: u32, alpha: f32| {
+        let lx = x0.clamp(0, w);
+        let rx = x1.clamp(0, w);
+        let ty = y0.clamp(0, h);
+        let by = y1.clamp(0, h);
+        for y in ty..by {
+            let row = (y * w) as usize;
+            for x in lx..rx {
+                let idx = row + x as usize;
+                px[idx] = if alpha >= 0.999 { 0xFF00_0000 | (col & 0x00FF_FFFF) } else { blend_px(px[idx], col, alpha) };
+            }
+        }
+    };
+    let draw_seg = |px: &mut [u32], x0: f32, y0: f32, x1: f32, y1: f32, rad: i32, col: u32| {
+        let dist = ((x1 - x0).hypot(y1 - y0)).max(1.0);
+        let steps = dist.ceil() as i32;
+        for s in 0..=steps {
+            let t = s as f32 / steps.max(1) as f32;
+            let cx = (x0 + (x1 - x0) * t).round() as i32;
+            let cy = (y0 + (y1 - y0) * t).round() as i32;
+            fill_box(px, cx - rad, cy - rad, cx + rad + 1, cy + rad + 1, col, 1.0);
+        }
+    };
+
+    for ann in anns {
+        match ann {
+            PdfAnnotation::Highlight { x, y, w: rw, h: rh, color } => {
+                fill_box(
+                    &mut im.px,
+                    (*x * w as f32) as i32,
+                    (*y * h as f32) as i32,
+                    ((*x + *rw) * w as f32) as i32,
+                    ((*y + *rh) * h as f32) as i32,
+                    *color,
+                    0.34,
+                );
+            }
+            PdfAnnotation::Underline { x, y, w: rw, h: rh, color } => {
+                let by = ((*y + *rh) * h as f32) as i32;
+                let thick = (h / 320).clamp(2, 5);
+                fill_box(
+                    &mut im.px,
+                    (*x * w as f32) as i32,
+                    by - thick,
+                    ((*x + *rw) * w as f32) as i32,
+                    by,
+                    *color,
+                    0.95,
+                );
+            }
+            PdfAnnotation::Note { x, y, .. } => {
+                let nx = (*x * w as f32) as i32;
+                let ny = (*y * h as f32) as i32;
+                let sz = (w / 44).clamp(16, 32);
+                fill_box(&mut im.px, nx, ny, nx + sz, ny + sz, 0x00FACC15, 0.96);
+                fill_box(&mut im.px, nx + 4, ny + sz / 3, nx + sz - 4, ny + sz / 3 + 2, 0x00422006, 0.9);
+                fill_box(&mut im.px, nx + 4, ny + (sz * 2) / 3, nx + sz - 7, ny + (sz * 2) / 3 + 2, 0x00422006, 0.9);
+            }
+            PdfAnnotation::Ink { pts, color } => {
+                let rad = (w / 520).clamp(1, 3);
+                for win in pts.windows(2) {
+                    draw_seg(
+                        &mut im.px,
+                        win[0].0 * w as f32,
+                        win[0].1 * h as f32,
+                        win[1].0 * w as f32,
+                        win[1].1 * h as f32,
+                        rad,
+                        *color,
+                    );
+                }
+            }
+            PdfAnnotation::Redact { x, y, w: rw, h: rh } => {
+                // Permanently overwrite underlying page pixels with solid opaque black.
+                fill_box(
+                    &mut im.px,
+                    (*x * w as f32) as i32,
+                    (*y * h as f32) as i32,
+                    ((*x + *rw) * w as f32) as i32,
+                    ((*y + *rh) * h as f32) as i32,
+                    0x0000_0000,
+                    1.0,
+                );
+            }
+        }
+    }
+}
+
+/// Save edited PDF (reordered/deleted/permanently rotated pages, plus optional markups & permanent redactions).
+/// Uses lossless `pdfcopy::write_with_ops` whenever no annotations/redactions need to be baked onto pixels.
+pub fn save_edited_pdf(
+    meta: &PdfMeta,
+    order: &[(u32, u16)],
+    annotations: &HashMap<u32, Vec<PdfAnnotation>>,
+    out: &Path,
+) -> Result<Written, String> {
+    if order.is_empty() {
+        return Err("Cannot save a PDF with zero pages".into());
+    }
+    let has_marks = order
+        .iter()
+        .any(|(pg, _)| annotations.get(pg).is_some_and(|v| !v.is_empty()));
+
+    if !has_marks {
+        let lossless = safely(out, |to| {
+            if std::fs::metadata(&meta.path).map_or(true, |d| d.len() > 600 << 20) {
+                return Err("too large to be held in memory".into());
+            }
+            let parsed = pdfcopy::Pdf::read(std::fs::read(&meta.path).map_err(|_| "unreadable")?)?;
+            if parsed.count() != meta.page_count as usize {
+                return Err("another number of pages".into());
+            }
+            let specs: Vec<pdfcopy::PageSpec> = order
+                .iter()
+                .map(|&(page, rotate_delta)| pdfcopy::PageSpec { file: 0, page: page as usize, rotate_delta })
+                .collect();
+            pdfcopy::write_with_ops(&[parsed], &specs, to)?;
+            let doc = open_pdf_doc(to, None)?;
+            if doc.PageCount().ok() != Some(order.len() as u32) {
+                return Err("the copy is not complete".into());
+            }
+            Ok(())
+        });
+        if lossless.is_ok() {
+            return Ok((order.len() as u32, false));
+        }
+    }
+
+    safely(out, |to| {
+        let mut f = PictureFile::new(to).map_err(|e| write_error(&e))?;
+        let doc = open_pdf_doc(&meta.path, meta.password.as_deref())?;
+        for &(page, rot_deg) in order {
+            let (mut im, mut wide, mut high) = render_doc_page(&doc, page, 1650)?;
+            if let Some(anns) = annotations.get(&page) {
+                burn_annotations(&mut im, anns);
+            }
+            let steps = ((rot_deg / 90) % 4) as u8;
+            if steps != 0 {
+                im = rotate_bgra_local(&im, steps);
+                if steps % 2 == 1 {
+                    std::mem::swap(&mut wide, &mut high);
+                }
+            }
+            f.add(&img::encode_jpeg_bytes(&im)?, im.w, im.h, wide, high).map_err(|e| write_error(&e))?;
+        }
+        f.finish().map_err(|e| write_error(&e))
+    })?;
+    Ok((order.len() as u32, true))
+}
+
+/// Compress PDF file size using the chosen DPI / JPEG quality preset. Returns `(old_bytes, new_bytes)`.
+pub fn compress_pdf(meta: &PdfMeta, preset: CompressPreset, out: &Path) -> Result<(u64, u64), String> {
+    let old_bytes = std::fs::metadata(&meta.path).map_or(0, |m| m.len());
+    let (max_side, quality) = preset.params();
+    safely(out, |to| {
+        let mut f = PictureFile::new(to).map_err(|e| write_error(&e))?;
+        let doc = open_pdf_doc(&meta.path, meta.password.as_deref())?;
+        for page in 0..meta.page_count {
+            let (im, wide, high) = render_doc_page(&doc, page, max_side)?;
+            let jpg = encode_jpeg_quality(&im, quality)?;
+            f.add(&jpg, im.w, im.h, wide, high).map_err(|e| write_error(&e))?;
+        }
+        f.finish().map_err(|e| write_error(&e))
+    })?;
+    let new_bytes = std::fs::metadata(out).map_or(0, |m| m.len());
+    Ok((old_bytes, new_bytes))
+}
+
+/// Protect a PDF with a user password using ISO 32000-1 RC4-128 encryption.
+pub fn encrypt_pdf_file(meta: &PdfMeta, user_pw: &str, out: &Path) -> Result<(), String> {
+    if user_pw.is_empty() {
+        return Err("Password cannot be empty".into());
+    }
+    let src_bytes = std::fs::read(&meta.path).map_err(|e| write_error(&e))?;
+    let encrypted = match pdfcopy::encrypt_pdf_rc4_128(&src_bytes, user_pw, user_pw) {
+        Ok(b) => b,
+        Err(_) => {
+            // Source was already encrypted or uses compressed xref streams: normalize via raster PDF first.
+            let tmp = std::env::temp_dir().join(format!("aether-norm-{}.pdf", std::process::id()));
+            let _ = save_edited_pdf(
+                meta,
+                &(0..meta.page_count).map(|p| (p, 0)).collect::<Vec<_>>(),
+                &HashMap::new(),
+                &tmp,
+            )?;
+            let norm_bytes = std::fs::read(&tmp).map_err(|e| write_error(&e))?;
+            let _ = std::fs::remove_file(&tmp);
+            pdfcopy::encrypt_pdf_rc4_128(&norm_bytes, user_pw, user_pw)?
+        }
+    };
+    safely(out, |to| std::fs::write(to, &encrypted).map_err(|e| write_error(&e)))
+}
+
+/// Convert one or more BGRA images (e.g., clipboard screenshot or dropped images) into a clean PDF.
+pub fn write_images_as_pdf(images: &[BgraImage], out: &Path) -> Result<(), String> {
+    if images.is_empty() {
+        return Err("No images to convert".into());
+    }
+    safely(out, |to| {
+        let mut f = PictureFile::new(to).map_err(|e| write_error(&e))?;
+        for im in images {
+            let wide = if im.w > im.h { 842.0 } else { 595.0 };
+            let high = wide * f64::from(im.h.max(1)) / f64::from(im.w.max(1));
+            f.add(&img::encode_jpeg_bytes(im)?, im.w, im.h, wide, high).map_err(|e| write_error(&e))?;
+        }
+        f.finish().map_err(|e| write_error(&e))
+    })
+}
+
+/// Read an image (`CF_DIBV5` or `CF_DIB`) from the Windows clipboard into a `BgraImage`.
+pub fn clipboard_image_bgra() -> Result<BgraImage, String> {
+    const CF_DIB: u32 = 8;
+    const CF_DIBV5: u32 = 17;
+    // SAFETY: OpenClipboard / GlobalLock / GlobalUnlock / CloseClipboard balanced cleanly on the calling thread.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return Err("Could not open clipboard".into());
+        }
+        let handle = GetClipboardData(CF_DIBV5).or_else(|_| GetClipboardData(CF_DIB));
+        let Ok(h) = handle else {
+            let _ = CloseClipboard();
+            return Err("No image found in clipboard".into());
+        };
+        let hg = HGLOBAL(h.0);
+        let total = GlobalSize(hg);
+        let ptr = GlobalLock(hg) as *const u8;
+        if ptr.is_null() || total < std::mem::size_of::<BITMAPINFOHEADER>() {
+            if !ptr.is_null() {
+                let _ = GlobalUnlock(hg);
+            }
+            let _ = CloseClipboard();
+            return Err("Clipboard image data is empty".into());
+        }
+        let bytes = std::slice::from_raw_parts(ptr, total);
+        let hdr = *(ptr as *const BITMAPINFOHEADER);
+        let w = hdr.biWidth.unsigned_abs();
+        let h_px = hdr.biHeight.unsigned_abs();
+        let top_down = hdr.biHeight < 0;
+        let bpp = hdr.biBitCount;
+        let header_sz = hdr.biSize as usize;
+        let mask_extra = if hdr.biCompression == 3 && header_sz == 40 { 12 } else { 0 };
+        let clr_used = if hdr.biClrUsed > 0 { hdr.biClrUsed as usize * 4 } else { 0 };
+        let offset = header_sz + mask_extra + clr_used;
+        let parsed = if w == 0 || h_px == 0 || w > 12_000 || h_px > 12_000 || !matches!(bpp, 24 | 32) {
+            Err("Unsupported clipboard image format".into())
+        } else {
+            let row_stride = ((w as usize * bpp as usize + 31) / 32) * 4;
+            if offset + row_stride * h_px as usize > bytes.len() {
+                Err("Clipboard image is truncated".into())
+            } else {
+                let mut px = vec![0u32; (w as usize) * (h_px as usize)];
+                for y in 0..h_px as usize {
+                    let src_y = if top_down { y } else { h_px as usize - 1 - y };
+                    let row = &bytes[offset + src_y * row_stride..offset + (src_y + 1) * row_stride];
+                    let dst_row = y * w as usize;
+                    if bpp == 32 {
+                        for x in 0..w as usize {
+                            let b = row[x * 4] as u32;
+                            let g = row[x * 4 + 1] as u32;
+                            let r = row[x * 4 + 2] as u32;
+                            px[dst_row + x] = 0xFF00_0000 | (r << 16) | (g << 8) | b;
+                        }
+                    } else {
+                        for x in 0..w as usize {
+                            let b = row[x * 3] as u32;
+                            let g = row[x * 3 + 1] as u32;
+                            let r = row[x * 3 + 2] as u32;
+                            px[dst_row + x] = 0xFF00_0000 | (r << 16) | (g << 8) | b;
+                        }
+                    }
+                }
+                Ok(BgraImage { w, h: h_px, px })
+            }
+        };
+        let _ = GlobalUnlock(hg);
+        let _ = CloseClipboard();
+        parsed
+    }
 }
 
 /// The pages themselves. Windows has to count the same pages before and after, or it is not used.

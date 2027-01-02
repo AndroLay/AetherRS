@@ -16,6 +16,13 @@ pub enum EditTab {
     Crop,
     Adjust,
     Filter,
+    Export,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CropShape {
+    Rect,
+    Ellipse,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -28,9 +35,13 @@ pub enum AdjustKey {
     Saturation,
     Warmth,
     Tint,
+    Sepia,
+    Sharpness,
     Vignette,
     FilterIntensity,
     Straighten,
+    AlphaTolerance,
+    ExportQuality,
 }
 
 pub const ADJUST_ROWS: &[(AdjustKey, &str, i32, i32)] = &[
@@ -42,6 +53,8 @@ pub const ADJUST_ROWS: &[(AdjustKey, &str, i32, i32)] = &[
     (AdjustKey::Saturation, "Saturation", -100, 100),
     (AdjustKey::Warmth, "Warmth", -100, 100),
     (AdjustKey::Tint, "Tint", -100, 100),
+    (AdjustKey::Sepia, "Sepia", 0, 100),
+    (AdjustKey::Sharpness, "Sharpness", 0, 100),
     (AdjustKey::Vignette, "Vignette", 0, 100),
 ];
 
@@ -49,6 +62,8 @@ pub const ADJUST_ROWS: &[(AdjustKey, &str, i32, i32)] = &[
 pub fn slider_of(key: AdjustKey) -> (&'static str, i32, i32) {
     match key {
         AdjustKey::Straighten => ("Straighten (\u{00B0})", -45, 45),
+        AdjustKey::AlphaTolerance => ("Tolerance", 5, 80),
+        AdjustKey::ExportQuality => ("Quality (%)", 40, 100),
         _ => ADJUST_ROWS.iter().find(|r| r.0 == key).map_or(("Strength", 0, 100), |r| (r.1, r.2, r.3)),
     }
 }
@@ -85,6 +100,8 @@ pub struct EditParams {
     pub saturation: i32,
     pub warmth: i32,
     pub tint: i32,
+    pub sepia: i32,
+    pub sharpness: i32,
     pub vignette: i32,
     pub filter: usize,
     pub filter_intensity: i32,
@@ -96,8 +113,15 @@ pub struct EditParams {
     /// Strip EXIF / GPS metadata on save (WIC re-encode writes clean pixels without GPS tags).
     pub strip_exif: bool,
     pub crop_preset: usize,
+    pub crop_shape: CropShape,
     /// Normalized crop box `[left, top, right, bottom]` in `0.0..=1.0` of the displayed (rotated/flipped) image.
     pub crop_norm: [f32; 4],
+    /// 1-click subject cutout (removes border-connected backdrop to transparent PNG).
+    pub remove_bg: bool,
+    /// Instant Alpha flood-fill seed `(nx, ny)` in `[0.0, 1.0]` normalized image coords.
+    pub instant_alpha_seed: Option<(f32, f32)>,
+    pub alpha_tolerance: i32,
+    pub export_quality: i32,
 }
 
 impl Default for EditParams {
@@ -111,6 +135,8 @@ impl Default for EditParams {
             saturation: 0,
             warmth: 0,
             tint: 0,
+            sepia: 0,
+            sharpness: 0,
             vignette: 0,
             filter: 0,
             filter_intensity: 100,
@@ -120,7 +146,12 @@ impl Default for EditParams {
             straighten: 0,
             strip_exif: true,
             crop_preset: 0,
+            crop_shape: CropShape::Rect,
             crop_norm: [0.0, 0.0, 1.0, 1.0],
+            remove_bg: false,
+            instant_alpha_seed: None,
+            alpha_tolerance: 28,
+            export_quality: 90,
         }
     }
 }
@@ -135,13 +166,22 @@ impl EditParams {
             || self.saturation != 0
             || self.warmth != 0
             || self.tint != 0
+            || self.sepia != 0
+            || self.sharpness != 0
             || self.vignette != 0
             || self.straighten != 0
+            || self.remove_bg
+            || self.instant_alpha_seed.is_some()
             || (self.filter != 0 && self.filter_intensity > 0)
     }
 
+    pub fn needs_alpha_png(&self) -> bool {
+        self.crop_shape == CropShape::Ellipse || self.remove_bg || self.instant_alpha_seed.is_some()
+    }
+
     pub fn has_crop(&self) -> bool {
-        self.crop_norm[0] > 0.002
+        self.crop_shape == CropShape::Ellipse
+            || self.crop_norm[0] > 0.002
             || self.crop_norm[1] > 0.002
             || self.crop_norm[2] < 0.998
             || self.crop_norm[3] < 0.998
@@ -161,9 +201,13 @@ impl EditParams {
             AdjustKey::Saturation => self.saturation,
             AdjustKey::Warmth => self.warmth,
             AdjustKey::Tint => self.tint,
+            AdjustKey::Sepia => self.sepia,
+            AdjustKey::Sharpness => self.sharpness,
             AdjustKey::Vignette => self.vignette,
             AdjustKey::FilterIntensity => self.filter_intensity,
             AdjustKey::Straighten => self.straighten,
+            AdjustKey::AlphaTolerance => self.alpha_tolerance,
+            AdjustKey::ExportQuality => self.export_quality,
         }
     }
 
@@ -177,9 +221,13 @@ impl EditParams {
             AdjustKey::Saturation => self.saturation = val.clamp(-100, 100),
             AdjustKey::Warmth => self.warmth = val.clamp(-100, 100),
             AdjustKey::Tint => self.tint = val.clamp(-100, 100),
+            AdjustKey::Sepia => self.sepia = val.clamp(0, 100),
+            AdjustKey::Sharpness => self.sharpness = val.clamp(0, 100),
             AdjustKey::Vignette => self.vignette = val.clamp(0, 100),
             AdjustKey::FilterIntensity => self.filter_intensity = val.clamp(0, 100),
             AdjustKey::Straighten => self.straighten = val.clamp(-45, 45),
+            AdjustKey::AlphaTolerance => self.alpha_tolerance = val.clamp(5, 80),
+            AdjustKey::ExportQuality => self.export_quality = val.clamp(40, 100),
         }
     }
 
@@ -337,6 +385,7 @@ pub fn apply_edits_pbgra(src: &[u8], w: u32, h: u32, p: &EditParams) -> Vec<u8> 
     let sat = 1.0 + p.saturation as f32 / 100.0;
     let warmth = p.warmth as f32 / 100.0 * 0.16;
     let tint = p.tint as f32 / 100.0 * 0.14;
+    let sepia = (p.sepia as f32 / 100.0).clamp(0.0, 1.0);
     let vig = p.vignette as f32 / 100.0 * 0.72;
     let f_amt = if p.filter == 0 { 0.0 } else { (p.filter_intensity as f32 / 100.0).clamp(0.0, 1.0) };
 
@@ -422,6 +471,16 @@ pub fn apply_edits_pbgra(src: &[u8], w: u32, h: u32, p: &EditParams) -> Vec<u8> 
                 r = l + (r - l) * sat;
                 g = l + (g - l) * sat;
                 b = l + (b - l) * sat;
+            }
+
+            // Sepia tone slider
+            if sepia > 0.0 {
+                let sr = (0.393 * r + 0.769 * g + 0.189 * b).min(1.0);
+                let sg = (0.349 * r + 0.686 * g + 0.168 * b).min(1.0);
+                let sb = (0.272 * r + 0.534 * g + 0.131 * b).min(1.0);
+                r += (sr - r) * sepia;
+                g += (sg - g) * sepia;
+                b += (sb - b) * sepia;
             }
 
             // Filter Presets (blended by filter_intensity)
@@ -527,8 +586,296 @@ pub fn apply_edits_pbgra(src: &[u8], w: u32, h: u32, p: &EditParams) -> Vec<u8> 
             out[idx + 3] = a_u8;
         }
     }
+    if p.sharpness > 0 {
+        out = apply_sharpness_pbgra(&out, w, h, p.sharpness);
+    }
     if p.straighten != 0 {
-        return rotate_straighten_pbgra(&out, w, h, p.straighten);
+        out = rotate_straighten_pbgra(&out, w, h, p.straighten);
+    }
+    if p.remove_bg {
+        out = remove_background_pbgra(&out, w, h, p.alpha_tolerance.clamp(12, 75) as u8);
+    }
+    if let Some((nx, ny)) = p.instant_alpha_seed {
+        out = instant_alpha_pbgra(&out, w, h, nx, ny, p.alpha_tolerance.clamp(5, 80) as u8);
+    }
+    out
+}
+
+/// Compute 64-bin `(R, G, B, Luma)` histogram of a premultiplied BGRA image for live Adjust Color visualization.
+pub fn compute_histogram(src: &[u8]) -> ([u32; 64], [u32; 64], [u32; 64], [u32; 64]) {
+    let (mut hr, mut hg, mut hb, mut hl) = ([0u32; 64], [0u32; 64], [0u32; 64], [0u32; 64]);
+    let total = src.len() / 4;
+    if total == 0 {
+        return (hr, hg, hb, hl);
+    }
+    let step = (total / 16_384).max(1);
+    for i in (0..total).step_by(step) {
+        let p = &src[i * 4..i * 4 + 4];
+        let a = p[3] as u32;
+        if a < 16 {
+            continue;
+        }
+        let (b, g, r) = if a == 255 {
+            (p[0], p[1], p[2])
+        } else {
+            (
+                ((p[0] as u32 * 255) / a).min(255) as u8,
+                ((p[1] as u32 * 255) / a).min(255) as u8,
+                ((p[2] as u32 * 255) / a).min(255) as u8,
+            )
+        };
+        let l = ((77 * r as u32 + 150 * g as u32 + 29 * b as u32) >> 8).min(255) as usize;
+        hr[(r as usize) >> 2] += 1;
+        hg[(g as usize) >> 2] += 1;
+        hb[(b as usize) >> 2] += 1;
+        hl[l >> 2] += 1;
+    }
+    (hr, hg, hb, hl)
+}
+
+/// 1-click Auto Levels: analyze 2nd/98th luminance percentiles and set balanced Exposure, Contrast, Shadows & Highlights.
+pub fn auto_levels(params: &mut EditParams, src: &[u8]) {
+    let (_, _, _, hl) = compute_histogram(src);
+    let total: u32 = hl.iter().sum();
+    if total < 32 {
+        return;
+    }
+    let lo_t = (total as f32 * 0.02) as u32;
+    let hi_t = (total as f32 * 0.98) as u32;
+    let mut acc = 0u32;
+    let mut p02 = 0usize;
+    let mut p98 = 63usize;
+    for (i, &c) in hl.iter().enumerate() {
+        acc += c;
+        if acc >= lo_t {
+            p02 = i;
+            break;
+        }
+    }
+    acc = 0;
+    for (i, &c) in hl.iter().enumerate() {
+        acc += c;
+        if acc >= hi_t {
+            p98 = i;
+            break;
+        }
+    }
+    let lo = p02 as f32 / 63.0;
+    let hi = p98 as f32 / 63.0;
+    let span = (hi - lo).max(0.18);
+    let mid = (lo + hi) * 0.5;
+    params.exposure = (((0.50 - mid) * 70.0).round() as i32).clamp(-35, 35);
+    params.contrast = (((0.88 - span) * 65.0).round() as i32).clamp(-20, 48);
+    params.shadows = if lo < 0.06 { 18 } else { 0 };
+    params.highlights = if hi > 0.95 { -16 } else { 0 };
+    params.saturation = params.saturation.max(8);
+}
+
+/// 3x3 unsharp-mask sharpening (`amount` in `0..=100`).
+pub fn apply_sharpness_pbgra(src: &[u8], w: u32, h: u32, amount: i32) -> Vec<u8> {
+    let amt = (amount.clamp(0, 100) as f32 / 100.0) * 1.45;
+    if amt <= 0.001 || w < 3 || h < 3 {
+        return src.to_vec();
+    }
+    let mut out = src.to_vec();
+    let ws = w as usize;
+    let hs = h as usize;
+    for y in 1..hs - 1 {
+        for x in 1..ws - 1 {
+            let i = (y * ws + x) * 4;
+            let a = src[i + 3];
+            if a == 0 {
+                continue;
+            }
+            let up = ((y - 1) * ws + x) * 4;
+            let dn = ((y + 1) * ws + x) * 4;
+            let lf = (y * ws + (x - 1)) * 4;
+            let rt = (y * ws + (x + 1)) * 4;
+            for c in 0..3 {
+                let center = src[i + c] as f32;
+                let blur = (src[up + c] as f32 + src[dn + c] as f32 + src[lf + c] as f32 + src[rt + c] as f32) * 0.25;
+                let sharp = center + (center - blur) * amt;
+                out[i + c] = sharp.clamp(0.0, a as f32) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Apply smooth anti-aliased ellipse alpha mask across the cropped image bounds.
+pub fn apply_ellipse_mask_pbgra(px: &mut [u8], w: u32, h: u32) {
+    if w < 2 || h < 2 || px.len() < (w as usize) * (h as usize) * 4 {
+        return;
+    }
+    let cx = w as f32 * 0.5;
+    let cy = h as f32 * 0.5;
+    let rx = (w as f32 * 0.5).max(1.0);
+    let ry = (h as f32 * 0.5).max(1.0);
+    let aa = 1.5 / rx.min(ry);
+    for y in 0..h {
+        let dy = (y as f32 + 0.5 - cy) / ry;
+        let dy2 = dy * dy;
+        let row = (y as usize) * (w as usize) * 4;
+        for x in 0..w {
+            let dx = (x as f32 + 0.5 - cx) / rx;
+            let dist = (dx * dx + dy2).sqrt();
+            if dist >= 1.0 + aa {
+                let i = row + (x as usize) * 4;
+                px[i..i + 4].fill(0);
+            } else if dist > 1.0 - aa {
+                let k = ((1.0 + aa - dist) / (2.0 * aa)).clamp(0.0, 1.0);
+                let i = row + (x as usize) * 4;
+                for c in 0..4 {
+                    px[i + c] = ((px[i + c] as f32) * k + 0.5) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// 1-click Remove Background: border-seeded BFS color-similarity cutout with soft alpha feathering.
+pub fn remove_background_pbgra(src: &[u8], w: u32, h: u32, tolerance: u8) -> Vec<u8> {
+    if w < 4 || h < 4 || src.len() < (w as usize) * (h as usize) * 4 {
+        return src.to_vec();
+    }
+    let ws = w as usize;
+    let hs = h as usize;
+    let n = ws * hs;
+    // Sample 4 corners & border midpoints to estimate dominant backdrop color.
+    let samples = [
+        (0, 0),
+        (ws - 1, 0),
+        (0, hs - 1),
+        (ws - 1, hs - 1),
+        (ws / 2, 0),
+        (ws / 2, hs - 1),
+        (0, hs / 2),
+        (ws - 1, hs / 2),
+    ];
+    let mut seeds = Vec::with_capacity(samples.len());
+    for (sx, sy) in samples {
+        let i = (sy * ws + sx) * 4;
+        if src[i + 3] > 20 {
+            seeds.push((sx, sy, src[i] as i32, src[i + 1] as i32, src[i + 2] as i32));
+        }
+    }
+    if seeds.is_empty() {
+        return src.to_vec();
+    }
+    // Median backdrop RGB from border samples.
+    let mut bs: Vec<i32> = seeds.iter().map(|s| s.2).collect();
+    let mut gs: Vec<i32> = seeds.iter().map(|s| s.3).collect();
+    let mut rs: Vec<i32> = seeds.iter().map(|s| s.4).collect();
+    bs.sort_unstable();
+    gs.sort_unstable();
+    rs.sort_unstable();
+    let (bg_b, bg_g, bg_r) = (bs[bs.len() / 2], gs[gs.len() / 2], rs[rs.len() / 2]);
+    let tol = (tolerance as i32) * 3;
+    let mut bg = vec![false; n];
+    let mut q = std::collections::VecDeque::new();
+    let try_seed = |x: usize, y: usize, bg: &mut [bool], q: &mut std::collections::VecDeque<(usize, usize)>| {
+        let idx = y * ws + x;
+        if bg[idx] {
+            return;
+        }
+        let i = idx * 4;
+        let d = (src[i] as i32 - bg_b).abs() + (src[i + 1] as i32 - bg_g).abs() + (src[i + 2] as i32 - bg_r).abs();
+        if src[i + 3] < 24 || d <= tol + 24 {
+            bg[idx] = true;
+            q.push_back((x, y));
+        }
+    };
+    for x in 0..ws {
+        try_seed(x, 0, &mut bg, &mut q);
+        try_seed(x, hs - 1, &mut bg, &mut q);
+    }
+    for y in 1..hs - 1 {
+        try_seed(0, y, &mut bg, &mut q);
+        try_seed(ws - 1, y, &mut bg, &mut q);
+    }
+    flood_clear_bg(src, ws, hs, bg_b, bg_g, bg_r, tol, &mut bg, &mut q)
+}
+
+/// Instant Alpha: flood-fill erase contiguous region matching the clicked pixel color `(nx, ny)` within `tolerance`.
+pub fn instant_alpha_pbgra(src: &[u8], w: u32, h: u32, nx: f32, ny: f32, tolerance: u8) -> Vec<u8> {
+    if w < 2 || h < 2 || src.len() < (w as usize) * (h as usize) * 4 {
+        return src.to_vec();
+    }
+    let ws = w as usize;
+    let hs = h as usize;
+    let sx = ((nx.clamp(0.0, 1.0) * (ws - 1) as f32).round() as usize).min(ws - 1);
+    let sy = ((ny.clamp(0.0, 1.0) * (hs - 1) as f32).round() as usize).min(hs - 1);
+    let si = (sy * ws + sx) * 4;
+    let (bg_b, bg_g, bg_r) = (src[si] as i32, src[si + 1] as i32, src[si + 2] as i32);
+    let tol = (tolerance as i32) * 3;
+    let mut bg = vec![false; ws * hs];
+    let mut q = std::collections::VecDeque::new();
+    bg[sy * ws + sx] = true;
+    q.push_back((sx, sy));
+    flood_clear_bg(src, ws, hs, bg_b, bg_g, bg_r, tol, &mut bg, &mut q)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flood_clear_bg(
+    src: &[u8],
+    ws: usize,
+    hs: usize,
+    bg_b: i32,
+    bg_g: i32,
+    bg_r: i32,
+    tol: i32,
+    bg: &mut [bool],
+    q: &mut std::collections::VecDeque<(usize, usize)>,
+) -> Vec<u8> {
+    let step_tol = (tol / 2).max(24);
+    while let Some((x, y)) = q.pop_front() {
+        let ci = (y * ws + x) * 4;
+        let (cb, cg, cr) = (src[ci] as i32, src[ci + 1] as i32, src[ci + 2] as i32);
+        let nbrs = [
+            (x.wrapping_sub(1), y, x > 0),
+            (x + 1, y, x + 1 < ws),
+            (x, y.wrapping_sub(1), y > 0),
+            (x, y + 1, y + 1 < hs),
+        ];
+        for (nx, ny, ok) in nbrs {
+            if !ok {
+                continue;
+            }
+            let nidx = ny * ws + nx;
+            if bg[nidx] {
+                continue;
+            }
+            let ni = nidx * 4;
+            let d_seed = (src[ni] as i32 - bg_b).abs() + (src[ni + 1] as i32 - bg_g).abs() + (src[ni + 2] as i32 - bg_r).abs();
+            let d_nbr = (src[ni] as i32 - cb).abs() + (src[ni + 1] as i32 - cg).abs() + (src[ni + 2] as i32 - cr).abs();
+            if src[ni + 3] < 20 || (d_seed <= tol && d_nbr <= step_tol) {
+                bg[nidx] = true;
+                q.push_back((nx, ny));
+            }
+        }
+    }
+    let mut out = src.to_vec();
+    for y in 0..hs {
+        for x in 0..ws {
+            let idx = y * ws + x;
+            let i = idx * 4;
+            if bg[idx] {
+                out[i..i + 4].fill(0);
+            } else {
+                // 1px soft edge feather against erased background neighbors.
+                let mut bg_n = 0u32;
+                if x > 0 && bg[idx - 1] { bg_n += 1; }
+                if x + 1 < ws && bg[idx + 1] { bg_n += 1; }
+                if y > 0 && bg[idx - ws] { bg_n += 1; }
+                if y + 1 < hs && bg[idx + ws] { bg_n += 1; }
+                if bg_n > 0 {
+                    let keep = 1.0 - (bg_n as f32 * 0.14).min(0.45);
+                    for c in 0..4 {
+                        out[i + c] = ((out[i + c] as f32) * keep + 0.5) as u8;
+                    }
+                }
+            }
+        }
     }
     out
 }
@@ -588,13 +935,115 @@ pub fn rotate_straighten_pbgra(src: &[u8], w: u32, h: u32, degrees: i32) -> Vec<
     out
 }
 
+/// Decode full-resolution image (both WIC and native PSD/TGA/HDR/ICNS), apply transforms, crop, and pixel edits.
+pub fn render_edited_full(path: &str, orient: u32, params: &EditParams) -> Result<(Vec<u8>, u32, u32), String> {
+    let ext = super::img::ext_of(path);
+    let (mut buf, cw, ch) = if super::formats::is_native_ext(&ext) {
+        // SAFETY: local WIC factory for native ICNS PNG chunks.
+        let f: IWICImagingFactory = unsafe {
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(|e| e.message())?
+        };
+        let nat = super::formats::decode_native(&f, path)?;
+        let (turns, flip) = geom::orient_turns(orient, params.rot);
+        let (mut px, mut w, mut h) = super::actions::transform_bgra(&nat.px, nat.w, nat.h, turns, flip);
+        if params.flip_h {
+            (px, w, h) = super::actions::transform_bgra(&px, w, h, 0, true);
+        }
+        if params.flip_v {
+            (px, w, h) = super::actions::transform_bgra(&px, w, h, 2, true);
+        }
+        let cl = ((params.crop_norm[0].clamp(0.0, 0.99) * w as f32).round() as u32).min(w.saturating_sub(1));
+        let ct = ((params.crop_norm[1].clamp(0.0, 0.99) * h as f32).round() as u32).min(h.saturating_sub(1));
+        let cr = ((params.crop_norm[2].clamp(0.01, 1.0) * w as f32).round() as u32).clamp(cl + 1, w);
+        let cb = ((params.crop_norm[3].clamp(0.01, 1.0) * h as f32).round() as u32).clamp(ct + 1, h);
+        super::actions::crop_bgra(&px, w, h, cl, ct, cr - cl, cb - ct)
+            .ok_or_else(|| "Invalid crop region".to_string())?
+    } else {
+        // SAFETY: WIC decoding and transform objects scoped to this call on the COM-initialized thread.
+        unsafe {
+            let f: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(|e| e.message())?;
+            let dec = f
+                .CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
+                .map_err(|e| e.message())?;
+            let frame = dec.GetFrame(0).map_err(|e| e.message())?;
+            let cv = f.CreateFormatConverter().map_err(|e| e.message())?;
+            cv.Initialize(
+                &frame,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone,
+                None::<&IWICPalette>,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )
+            .map_err(|e| e.message())?;
+
+            let mut cur: IWICBitmapSource = f
+                .CreateBitmapFromSource(&cv, WICBitmapCacheOnLoad)
+                .map_err(|e| e.message())?
+                .cast()
+                .map_err(|e| e.message())?;
+
+            let (base_turns, base_flip) = geom::orient_turns(orient, params.rot);
+            let turn_opt = [
+                WICBitmapTransformRotate0,
+                WICBitmapTransformRotate90,
+                WICBitmapTransformRotate180,
+                WICBitmapTransformRotate270,
+            ][(base_turns % 4) as usize];
+
+            let mut steps = Vec::new();
+            if base_flip {
+                steps.push(WICBitmapTransformFlipHorizontal);
+            }
+            if turn_opt != WICBitmapTransformRotate0 {
+                steps.push(turn_opt);
+            }
+            if params.flip_h {
+                steps.push(WICBitmapTransformFlipHorizontal);
+            }
+            if params.flip_v {
+                steps.push(WICBitmapTransformFlipVertical);
+            }
+            for step in steps {
+                let r = f.CreateBitmapFlipRotator().map_err(|e| e.message())?;
+                r.Initialize(&cur, step).map_err(|e| e.message())?;
+                cur = r.cast().map_err(|e| e.message())?;
+            }
+
+            let (mut w, mut h) = (0u32, 0u32);
+            cur.GetSize(&mut w, &mut h).map_err(|e| e.message())?;
+            if w == 0 || h == 0 {
+                return Err("Image has zero size".into());
+            }
+
+            let cl = ((params.crop_norm[0].clamp(0.0, 0.99) * w as f32).round() as i32).clamp(0, w as i32 - 1);
+            let ct = ((params.crop_norm[1].clamp(0.0, 0.99) * h as f32).round() as i32).clamp(0, h as i32 - 1);
+            let cr = ((params.crop_norm[2].clamp(0.01, 1.0) * w as f32).round() as i32).clamp(cl + 1, w as i32);
+            let cb = ((params.crop_norm[3].clamp(0.01, 1.0) * h as f32).round() as i32).clamp(ct + 1, h as i32);
+            let cw = (cr - cl) as u32;
+            let ch = (cb - ct) as u32;
+
+            let clip_rect = WICRect { X: cl, Y: ct, Width: cw as i32, Height: ch as i32 };
+            let mut buf = vec![0u8; (cw as usize) * (ch as usize) * 4];
+            cur.CopyPixels(&clip_rect, cw * 4, &mut buf).map_err(|e| e.message())?;
+            (buf, cw, ch)
+        }
+    };
+    buf = apply_edits_pbgra(&buf, cw, ch, params);
+    if params.crop_shape == CropShape::Ellipse {
+        apply_ellipse_mask_pbgra(&mut buf, cw, ch);
+    }
+    Ok((buf, cw, ch))
+}
+
 /// Apply rotation, flip H/V, crop, and pixel edits to the full-resolution source file and save cleanly.
 pub fn save_edited_file(path: &str, orient: u32, params: &EditParams, save_copy: bool) -> Result<String, String> {
     let src_path = Path::new(path);
-    let target = if save_copy {
-        save::free_name(src_path, "edited")
+    let need_png = params.needs_alpha_png();
+    let target = if save_copy || need_png {
+        save::free_name(src_path, if need_png { "cutout" } else { "edited" })
     } else {
-        // Keep original format when JPEG/PNG/BMP, otherwise save PNG copy to prevent data loss.
         let ext = src_path
             .extension()
             .and_then(|e| e.to_str())
@@ -607,79 +1056,7 @@ pub fn save_edited_file(path: &str, orient: u32, params: &EditParams, save_copy:
         }
     };
 
-    // Decode full-res via WIC and apply orientation + edit transforms + crop + pixel adjustments.
-    let (px, out_w, out_h) = unsafe {
-        let f: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(|e| e.message())?;
-        let dec = f
-            .CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
-            .map_err(|e| e.message())?;
-        let frame = dec.GetFrame(0).map_err(|e| e.message())?;
-        let cv = f.CreateFormatConverter().map_err(|e| e.message())?;
-        cv.Initialize(
-            &frame,
-            &GUID_WICPixelFormat32bppPBGRA,
-            WICBitmapDitherTypeNone,
-            None::<&IWICPalette>,
-            0.0,
-            WICBitmapPaletteTypeCustom,
-        )
-        .map_err(|e| e.message())?;
-
-        // Cache into memory before flip/rotate.
-        let mut cur: IWICBitmapSource = f
-            .CreateBitmapFromSource(&cv, WICBitmapCacheOnLoad)
-            .map_err(|e| e.message())?
-            .cast()
-            .map_err(|e| e.message())?;
-
-        let (base_turns, base_flip) = geom::orient_turns(orient, params.rot);
-        let turn_opt = [
-            WICBitmapTransformRotate0,
-            WICBitmapTransformRotate90,
-            WICBitmapTransformRotate180,
-            WICBitmapTransformRotate270,
-        ][(base_turns % 4) as usize];
-
-        let mut steps = Vec::new();
-        if base_flip {
-            steps.push(WICBitmapTransformFlipHorizontal);
-        }
-        if turn_opt != WICBitmapTransformRotate0 {
-            steps.push(turn_opt);
-        }
-        if params.flip_h {
-            steps.push(WICBitmapTransformFlipHorizontal);
-        }
-        if params.flip_v {
-            steps.push(WICBitmapTransformFlipVertical);
-        }
-        for step in steps {
-            let r = f.CreateBitmapFlipRotator().map_err(|e| e.message())?;
-            r.Initialize(&cur, step).map_err(|e| e.message())?;
-            cur = r.cast().map_err(|e| e.message())?;
-        }
-
-        let (mut w, mut h) = (0u32, 0u32);
-        cur.GetSize(&mut w, &mut h).map_err(|e| e.message())?;
-        if w == 0 || h == 0 {
-            return Err("Image has zero size".into());
-        }
-
-        // Apply normalized crop.
-        let cl = ((params.crop_norm[0].clamp(0.0, 0.99) * w as f32).round() as i32).clamp(0, w as i32 - 1);
-        let ct = ((params.crop_norm[1].clamp(0.0, 0.99) * h as f32).round() as i32).clamp(0, h as i32 - 1);
-        let cr = ((params.crop_norm[2].clamp(0.01, 1.0) * w as f32).round() as i32).clamp(cl + 1, w as i32);
-        let cb = ((params.crop_norm[3].clamp(0.01, 1.0) * h as f32).round() as i32).clamp(ct + 1, h as i32);
-        let cw = (cr - cl) as u32;
-        let ch = (cb - ct) as u32;
-
-        let clip_rect = WICRect { X: cl, Y: ct, Width: cw as i32, Height: ch as i32 };
-        let mut buf = vec![0u8; (cw as usize) * (ch as usize) * 4];
-        cur.CopyPixels(&clip_rect, cw * 4, &mut buf).map_err(|e| e.message())?;
-        let edited = apply_edits_pbgra(&buf, cw, ch, params);
-        (edited, cw, ch)
-    };
+    let (px, out_w, out_h) = render_edited_full(path, orient, params)?;
 
     let target_str = target.to_string_lossy().into_owned();
     let ext = target
@@ -688,8 +1065,8 @@ pub fn save_edited_file(path: &str, orient: u32, params: &EditParams, save_copy:
         .unwrap_or("png")
         .to_ascii_lowercase();
     let container: GUID = match ext.as_str() {
-        "jpg" | "jpeg" => GUID_ContainerFormatJpeg,
-        "bmp" => GUID_ContainerFormatBmp,
+        "jpg" | "jpeg" if !need_png => GUID_ContainerFormatJpeg,
+        "bmp" if !need_png => GUID_ContainerFormatBmp,
         _ => GUID_ContainerFormatPng,
     };
     if container == GUID_ContainerFormatPng {

@@ -171,6 +171,101 @@ pub fn scan_with_wia(owner: HWND, device_id: Option<&str>) -> Result<Vec<Sheet>,
     Ok(pages)
 }
 
+/// Automatically detect document edges against a uniform scanner flatbed/table backdrop and crop cleanly.
+/// Returns the original image untouched if no clear border is found or the cropped region is too small.
+pub fn auto_crop_document(im: &BgraImage) -> BgraImage {
+    let (w, h) = (im.w as usize, im.h as usize);
+    if w < 64 || h < 64 || im.px.len() < w * h {
+        return im.clone();
+    }
+    // Sample outer perimeter pixels to estimate the flatbed/table background RGB.
+    let mut rs = Vec::with_capacity(256);
+    let mut gs = Vec::with_capacity(256);
+    let mut bs = Vec::with_capacity(256);
+    let step_x = (w / 48).max(1);
+    let step_y = (h / 48).max(1);
+    let mut sample = |x: usize, y: usize| {
+        let p = im.px[y * w + x];
+        rs.push(((p >> 16) & 0xFF) as u8);
+        gs.push(((p >> 8) & 0xFF) as u8);
+        bs.push((p & 0xFF) as u8);
+    };
+    for x in (0..w).step_by(step_x) {
+        sample(x, 2);
+        sample(x, h - 3);
+    }
+    for y in (0..h).step_by(step_y) {
+        sample(2, y);
+        sample(w - 3, y);
+    }
+    rs.sort_unstable();
+    gs.sort_unstable();
+    bs.sort_unstable();
+    let (bg_r, bg_g, bg_b) = (rs[rs.len() / 2] as i32, gs[gs.len() / 2] as i32, bs[bs.len() / 2] as i32);
+
+    let is_fg = |p: u32| -> bool {
+        let dr = (((p >> 16) & 0xFF) as i32 - bg_r).abs();
+        let dg = (((p >> 8) & 0xFF) as i32 - bg_g).abs();
+        let db = ((p & 0xFF) as i32 - bg_b).abs();
+        dr + dg + db > 48
+    };
+
+    let row_fg_need = (w / 40).max(4);
+    let col_fg_need = (h / 40).max(4);
+    let mut top = 0usize;
+    while top < h {
+        let cnt = (0..w).step_by(2).filter(|&x| is_fg(im.px[top * w + x])).count() * 2;
+        if cnt >= row_fg_need {
+            break;
+        }
+        top += 1;
+    }
+    let mut bottom = h;
+    while bottom > top {
+        let cnt = (0..w).step_by(2).filter(|&x| is_fg(im.px[(bottom - 1) * w + x])).count() * 2;
+        if cnt >= row_fg_need {
+            break;
+        }
+        bottom -= 1;
+    }
+    let mut left = 0usize;
+    while left < w {
+        let cnt = (top..bottom).step_by(2).filter(|&y| is_fg(im.px[y * w + left])).count() * 2;
+        if cnt >= col_fg_need {
+            break;
+        }
+        left += 1;
+    }
+    let mut right = w;
+    while right > left {
+        let cnt = (top..bottom).step_by(2).filter(|&y| is_fg(im.px[y * w + (right - 1)])).count() * 2;
+        if cnt >= col_fg_need {
+            break;
+        }
+        right -= 1;
+    }
+
+    // Add 1.2% safety margin so document edges are never clipped.
+    let mx = (w * 12 / 1000).max(4);
+    let my = (h * 12 / 1000).max(4);
+    let x0 = left.saturating_sub(mx);
+    let y0 = top.saturating_sub(my);
+    let x1 = (right + mx).min(w);
+    let y1 = (bottom + my).min(h);
+    let cw = x1.saturating_sub(x0);
+    let ch = y1.saturating_sub(y0);
+    let area_ratio = (cw * ch) as f32 / (w * h).max(1) as f32;
+    if cw < 64 || ch < 64 || area_ratio < 0.25 || area_ratio > 0.96 {
+        return im.clone();
+    }
+    let mut px = Vec::with_capacity(cw * ch);
+    for y in y0..y1 {
+        let row = y * w;
+        px.extend_from_slice(&im.px[row + x0..row + x1]);
+    }
+    BgraImage { w: cw as u32, h: ch as u32, px }
+}
+
 /// Run offline Windows OCR (`src/snip/ocr.rs`) on a scanned or imported document image.
 pub fn ocr_image(img: &BgraImage) -> Result<String, String> {
     let words = aether_ocr::read(&img.px, img.w, img.h)?;

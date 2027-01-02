@@ -47,6 +47,11 @@ pub(super) const C_SORT_NAME: u32 = 33;
 pub(super) const C_SORT_DATE: u32 = 34;
 pub(super) const C_SORT_SIZE: u32 = 35;
 pub(super) const C_OCR: u32 = 36;
+pub(super) const C_NEW_CLIPBOARD: u32 = 37;
+pub(super) const C_EXPORT_OPEN: u32 = 38;
+pub(super) const C_BATCH_PNG: u32 = 39;
+pub(super) const C_BATCH_JPG: u32 = 40;
+pub(super) const C_BATCH_PDF: u32 = 41;
 
 pub(super) fn set_slideshow(h: HWND, on: bool) {
     let Some((now, full, any)) = with(|v| (v.slideshow, v.full, !v.list.is_empty())) else { return };
@@ -127,9 +132,23 @@ pub(super) fn hit_cmd(hit: Hit) -> u32 {
         | Hit::EditFlipV
         | Hit::EditStripExif
         | Hit::EditCropPreset(_)
+        | Hit::EditCropShape(_)
+        | Hit::EditAutoLevels
+        | Hit::EditRemoveBg
+        | Hit::EditInstantAlpha
+        | Hit::EditClearCutout
+        | Hit::EditExportFmt(_)
+        | Hit::EditExportUnit(_)
+        | Hit::EditExportDpi(_)
+        | Hit::EditExportScale(_)
+        | Hit::EditExportRun
         | Hit::EditSlider(_)
         | Hit::EditSliderReset(_)
-        | Hit::EditFilter(_) => 0,
+        | Hit::EditFilter(_)
+        | Hit::AnimToggle
+        | Hit::AnimPrev
+        | Hit::AnimNext
+        | Hit::ExportFrame => 0,
     }
 }
 
@@ -147,6 +166,60 @@ pub(super) fn command(h: HWND, id: u32, at: Option<POINT>) {
         C_OPEN => {
             if let Some(p) = actions::open_dialog(h) {
                 with(|v| v.open(&p));
+            }
+        }
+        C_NEW_CLIPBOARD => {
+            match actions::clipboard_to_temp_png() {
+                Ok(p) => {
+                    with(|v| {
+                        v.open(&p);
+                        v.say("Opened image from clipboard");
+                    });
+                }
+                Err(e) => say(&e),
+            }
+        }
+        C_EXPORT_OPEN => {
+            with(|v| {
+                if v.shown().is_some() {
+                    if !v.edit_mode {
+                        v.enter_edit();
+                    }
+                    v.edit_tab = super::edit::EditTab::Export;
+                    v.edit_panel_scroll = 0.0;
+                    v.redraw();
+                }
+            });
+        }
+        C_BATCH_PNG | C_BATCH_JPG | C_BATCH_PDF => {
+            let fmt = match id {
+                C_BATCH_JPG => super::save::ExportFormat::Jpg,
+                C_BATCH_PDF => super::save::ExportFormat::Pdf,
+                _ => super::save::ExportFormat::Png,
+            };
+            let targets: Vec<String> = with(|v| {
+                if v.gallery_mode && !v.gallery_selected.is_empty() {
+                    v.gallery_selected
+                        .iter()
+                        .filter_map(|&gi| v.gallery_items.get(gi).map(|x| x.path.clone()))
+                        .collect()
+                } else if !v.list.is_empty() {
+                    v.list.clone()
+                } else {
+                    v.filtered_gallery_indices()
+                        .into_iter()
+                        .take(50)
+                        .filter_map(|gi| v.gallery_items.get(gi).map(|x| x.path.clone()))
+                        .collect()
+                }
+            })
+            .unwrap_or_default();
+            match super::batch::batch_export(&targets, fmt, None, 0, 90) {
+                Ok((cnt, out_dir)) => {
+                    say(&format!("Batch exported {cnt} image(s) to _export"));
+                    actions::show_in_folder(&out_dir.to_string_lossy());
+                }
+                Err(e) => say(&e),
             }
         }
         C_COPY => {
@@ -171,6 +244,7 @@ pub(super) fn command(h: HWND, id: u32, at: Option<POINT>) {
                     orient: d.orient,
                     frames: 1,
                     anim: Vec::new(),
+                    layers: Vec::new(),
                     thumb: Vec::new(),
                     tw: 0,
                     th: 0,

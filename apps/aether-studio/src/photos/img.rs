@@ -56,7 +56,8 @@ const MAX_PIXELS: u64 = 2_350_000;
 /// Used when WIC cannot list its decoders.
 const FALLBACK_EXTS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "bmp", "dib", "rle", "gif", "tif", "tiff", "ico", "jxr", "wdp", "hdp", "webp",
-    "heic", "heif", "avif", "dds", "dng",
+    "heic", "heif", "avif", "dds", "dng", "psd", "tga", "hdr", "icns", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2",
+    "jp2",
 ];
 
 pub struct Decoded {
@@ -74,6 +75,8 @@ pub struct Decoded {
     pub px: Vec<u8>,
     /// Multi-frame animation frames (premultiplied BGRA + delay in ms) for animated GIF/WebP.
     pub anim: Vec<(Vec<u8>, u32)>,
+    /// Multi-resolution icon layers `(label, w, h, pbgra)` for ICO/ICNS.
+    pub layers: Vec<(String, u32, u32, Vec<u8>)>,
     /// Compact filmstrip thumbnail (premultiplied BGRA, stride `tw * 4`).
     pub thumb: Vec<u8>,
     pub tw: u32,
@@ -84,7 +87,10 @@ pub struct Decoded {
 impl Decoded {
     /// Bytes held by the pixel buffer (for the cache budget).
     pub fn bytes(&self) -> usize {
-        self.px.len() + self.anim.iter().map(|(b, _)| b.len()).sum::<usize>() + self.thumb.len()
+        self.px.len()
+            + self.anim.iter().map(|(b, _)| b.len()).sum::<usize>()
+            + self.layers.iter().map(|(_, _, _, b)| b.len()).sum::<usize>()
+            + self.thumb.len()
     }
 }
 
@@ -272,6 +278,7 @@ fn failed(path: &str, err: String) -> Decoded {
         frames: 0,
         px: Vec::new(),
         anim: Vec::new(),
+        layers: Vec::new(),
         thumb: Vec::new(),
         tw: 0,
         th: 0,
@@ -282,6 +289,46 @@ fn failed(path: &str, err: String) -> Decoded {
 fn decode(f: &IWICImagingFactory, path: &str, thumb_only: bool) -> Decoded {
     let mut d = failed(path, String::new());
     d.err = None;
+    let ext = ext_of(path);
+    if super::formats::is_native_ext(&ext) {
+        match super::formats::decode_native(f, path) {
+            Ok(nat) => {
+                d.src_w = nat.w;
+                d.src_h = nat.h;
+                d.orient = 1;
+                d.frames = nat.layers.len().max(1) as u32;
+                let target_side = THUMB_SIDE.load(Ordering::Relaxed).clamp(220, 480);
+                let (tb, tw, th) = super::formats::make_thumb_pbgra(&nat.px, nat.w, nat.h, target_side);
+                d.thumb = tb;
+                d.tw = tw;
+                d.th = th;
+                if !thumb_only {
+                    let side = MAX_SIDE.load(Ordering::Relaxed).clamp(1024, 2560) as f64;
+                    let mut k = (side / nat.w.max(nat.h) as f64).min(1.0);
+                    let pxc = nat.w as f64 * nat.h as f64 * k * k;
+                    if pxc > MAX_PIXELS as f64 {
+                        k *= (MAX_PIXELS as f64 / pxc).sqrt();
+                    }
+                    if k < 0.999 {
+                        let dw = ((nat.w as f64 * k).round() as u32).max(1);
+                        let dh = ((nat.h as f64 * k).round() as u32).max(1);
+                        d.px = super::formats::downscale_pbgra(&nat.px, nat.w, nat.h, dw, dh);
+                        d.w = dw;
+                        d.h = dh;
+                    } else {
+                        d.px = nat.px;
+                        d.w = nat.w;
+                        d.h = nat.h;
+                    }
+                    d.layers = nat.layers;
+                }
+            }
+            Err(e) => {
+                d.err = Some(e);
+            }
+        }
+        return d;
+    }
     // SAFETY: WIC objects are created and used on this thread only.
     if let Err(e) = unsafe { decode_into(f, path, thumb_only, &mut d) } {
         d.px = Vec::new();
@@ -385,58 +432,196 @@ unsafe fn decode_into(f: &IWICImagingFactory, path: &str, thumb_only: bool, d: &
         d.h = h;
         d.px = buf;
 
-        // Animated GIF / multi-frame decode (capped at 60 frames & 48 MB total).
-        if d.frames > 1 && size <= 8 * 1024 * 1024 {
-            let max_frames = d.frames.min(60);
-            let mut anim = Vec::with_capacity(max_frames as usize);
-            let mut total_bytes = 0usize;
-            for fi in 0..max_frames {
-                let Ok(fr) = dec.GetFrame(fi) else { break };
-                let delay = frame_delay_ms(&fr);
-                if fi == 0 {
-                    total_bytes += d.px.len();
-                    anim.push((d.px.clone(), delay));
+        let ext = ext_of(path);
+        // Multi-resolution ICO layers: extract every embedded resolution layer and show the largest crisp layer.
+        if d.frames > 1 && ext == "ico" {
+            let mut layers = Vec::new();
+            for fi in 0..d.frames.min(16) {
+                let Ok(fr) = dec.GetFrame(fi) else { continue };
+                let (mut fw, mut fh) = (0u32, 0u32);
+                if fr.GetSize(&mut fw, &mut fh).is_err() || fw == 0 || fh == 0 || fw > 2048 || fh > 2048 {
                     continue;
                 }
-                if total_bytes + size > 48 * 1024 * 1024 {
-                    break;
-                }
-                let src_f: IWICBitmapSource = if w != sw || h != sh {
-                    let Ok(sc) = f.CreateBitmapScaler() else { break };
-                    if sc.Initialize(&fr, w, h, WICBitmapInterpolationModeLinear).is_err() {
-                        break;
-                    }
-                    let Ok(s) = sc.cast() else { break };
-                    s
-                } else {
-                    let Ok(s) = fr.cast() else { break };
-                    s
-                };
-                let Ok(cv_f) = f.CreateFormatConverter() else { break };
-                if cv_f
-                    .Initialize(
-                        &src_f,
-                        &GUID_WICPixelFormat32bppPBGRA,
-                        WICBitmapDitherTypeNone,
-                        None::<&IWICPalette>,
-                        0.0,
-                        WICBitmapPaletteTypeCustom,
-                    )
+                let Ok(cv_l) = f.CreateFormatConverter() else { continue };
+                if cv_l
+                    .Initialize(&fr, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)
                     .is_err()
                 {
-                    break;
+                    continue;
                 }
-                let mut fbuf = vec![0u8; size];
-                if cv_f.CopyPixels(std::ptr::null(), w * 4, &mut fbuf).is_ok() {
-                    total_bytes += fbuf.len();
-                    anim.push((fbuf, delay));
+                let mut lbuf = vec![0u8; (fw as usize) * (fh as usize) * 4];
+                if cv_l.CopyPixels(std::ptr::null(), fw * 4, &mut lbuf).is_ok() {
+                    layers.push((format!("{fw}×{fh}"), fw, fh, lbuf));
+                }
+            }
+            layers.sort_by(|a, b| (b.1 * b.2).cmp(&(a.1 * a.2)));
+            if let Some((_, lw, lh, lpx)) = layers.first() {
+                d.w = *lw;
+                d.h = *lh;
+                d.src_w = *lw;
+                d.src_h = *lh;
+                d.px = lpx.clone();
+            }
+            d.layers = layers;
+            return Ok(());
+        }
+
+        // Animated GIF (proper canvas compositing with Left/Top/Disposal) or multi-frame WebP (up to 120 frames / 64 MB).
+        if d.frames > 1 && size <= 8 * 1024 * 1024 {
+            let max_frames = d.frames.min(120);
+            let mut anim = Vec::with_capacity(max_frames as usize);
+            let mut total_bytes = 0usize;
+            if ext == "gif" {
+                let cw = sw.min(2048);
+                let ch = sh.min(2048);
+                let csize = (cw as usize) * (ch as usize) * 4;
+                if csize <= 8 * 1024 * 1024 {
+                    let mut canvas = vec![0u8; csize];
+                    for fi in 0..max_frames {
+                        if total_bytes + size > 64 * 1024 * 1024 {
+                            break;
+                        }
+                        let Ok(fr) = dec.GetFrame(fi) else { break };
+                        let (mut fw, mut fh) = (0u32, 0u32);
+                        if fr.GetSize(&mut fw, &mut fh).is_err() || fw == 0 || fh == 0 {
+                            break;
+                        }
+                        let (fl, ft, disposal, delay) = gif_frame_meta(&fr);
+                        let saved_prev = if disposal == 3 { Some(canvas.clone()) } else { None };
+                        let Ok(cv_f) = f.CreateFormatConverter() else { break };
+                        if cv_f
+                            .Initialize(&fr, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)
+                            .is_err()
+                        {
+                            break;
+                        }
+                        let mut fbuf = vec![0u8; (fw as usize) * (fh as usize) * 4];
+                        if cv_f.CopyPixels(std::ptr::null(), fw * 4, &mut fbuf).is_err() {
+                            break;
+                        }
+                        // Porter-Duff SrcOver onto persistent canvas at (fl, ft).
+                        for fy in 0..fh {
+                            let dy = ft + fy;
+                            if dy >= ch {
+                                break;
+                            }
+                            for fx in 0..fw {
+                                let dx = fl + fx;
+                                if dx >= cw {
+                                    break;
+                                }
+                                let si = ((fy * fw + fx) * 4) as usize;
+                                let di = ((dy * cw + dx) * 4) as usize;
+                                let sa = fbuf[si + 3] as u32;
+                                if sa == 255 {
+                                    canvas[di..di + 4].copy_from_slice(&fbuf[si..si + 4]);
+                                } else if sa > 0 {
+                                    let inv = 255 - sa;
+                                    canvas[di] = (fbuf[si] as u32 + (canvas[di] as u32 * inv + 127) / 255).min(255) as u8;
+                                    canvas[di + 1] = (fbuf[si + 1] as u32 + (canvas[di + 1] as u32 * inv + 127) / 255).min(255) as u8;
+                                    canvas[di + 2] = (fbuf[si + 2] as u32 + (canvas[di + 2] as u32 * inv + 127) / 255).min(255) as u8;
+                                    canvas[di + 3] = (sa + (canvas[di + 3] as u32 * inv + 127) / 255).min(255) as u8;
+                                }
+                            }
+                        }
+                        let snapped = if cw != w || ch != h {
+                            super::formats::downscale_pbgra(&canvas, cw, ch, w, h)
+                        } else {
+                            canvas.clone()
+                        };
+                        total_bytes += snapped.len();
+                        anim.push((snapped, delay));
+                        if disposal == 2 {
+                            for fy in 0..fh {
+                                let dy = ft + fy;
+                                if dy >= ch {
+                                    break;
+                                }
+                                for fx in 0..fw {
+                                    let dx = fl + fx;
+                                    if dx >= cw {
+                                        break;
+                                    }
+                                    let di = ((dy * cw + dx) * 4) as usize;
+                                    canvas[di..di + 4].fill(0);
+                                }
+                            }
+                        } else if let Some(prev) = saved_prev {
+                            canvas = prev;
+                        }
+                    }
+                }
+            } else {
+                for fi in 0..max_frames {
+                    let Ok(fr) = dec.GetFrame(fi) else { break };
+                    let delay = frame_delay_ms(&fr);
+                    if fi == 0 {
+                        total_bytes += d.px.len();
+                        anim.push((d.px.clone(), delay));
+                        continue;
+                    }
+                    if total_bytes + size > 64 * 1024 * 1024 {
+                        break;
+                    }
+                    let src_f: IWICBitmapSource = if w != sw || h != sh {
+                        let Ok(sc) = f.CreateBitmapScaler() else { break };
+                        if sc.Initialize(&fr, w, h, WICBitmapInterpolationModeLinear).is_err() {
+                            break;
+                        }
+                        let Ok(s) = sc.cast() else { break };
+                        s
+                    } else {
+                        let Ok(s) = fr.cast() else { break };
+                        s
+                    };
+                    let Ok(cv_f) = f.CreateFormatConverter() else { break };
+                    if cv_f
+                        .Initialize(
+                            &src_f,
+                            &GUID_WICPixelFormat32bppPBGRA,
+                            WICBitmapDitherTypeNone,
+                            None::<&IWICPalette>,
+                            0.0,
+                            WICBitmapPaletteTypeCustom,
+                        )
+                        .is_err()
+                    {
+                        break;
+                    }
+                    let mut fbuf = vec![0u8; size];
+                    if cv_f.CopyPixels(std::ptr::null(), w * 4, &mut fbuf).is_ok() {
+                        total_bytes += fbuf.len();
+                        anim.push((fbuf, delay));
+                    }
                 }
             }
             if anim.len() > 1 {
+                d.px = anim[0].0.clone();
                 d.anim = anim;
             }
         }
         Ok(())
+    }
+}
+
+unsafe fn gif_frame_meta(frame: &IWICBitmapFrameDecode) -> (u32, u32, u32, u32) {
+    unsafe {
+        let Ok(q) = frame.GetMetadataQueryReader() else { return (0, 0, 0, 100) };
+        let read_u32 = |name: windows::core::PCWSTR, def: u32| -> u32 {
+            let mut pv = PROPVARIANT::default();
+            if q.GetMetadataByName(name, &mut pv).is_ok() {
+                let v = PropVariantToUInt32WithDefault(&pv, def);
+                let _ = PropVariantClear(&mut pv);
+                v
+            } else {
+                def
+            }
+        };
+        let left = read_u32(w!("/imgdesc/Left"), 0);
+        let top = read_u32(w!("/imgdesc/Top"), 0);
+        let disposal = read_u32(w!("/grctlext/Disposal"), 0);
+        let delay = read_u32(w!("/grctlext/Delay"), 10).saturating_mul(10).clamp(20, 5000);
+        (left, top, disposal, delay)
     }
 }
 
