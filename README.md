@@ -12,7 +12,7 @@
     <a href="https://github.com/AndroLay/AetherRS/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/AndroLay/AetherRS/ci.yml?branch=master&amp;style=flat-square&amp;label=CI" alt="CI" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-16A34A?style=flat-square" alt="Apache-2.0 license" /></a>
     <img src="https://img.shields.io/badge/Windows%2011-x64-0078D4?style=flat-square" alt="Windows 11 x64" />
-    <img src="https://img.shields.io/badge/Desktop%20memory-~17%20MB-0EA5E9?style=flat-square" alt="Desktop memory about 17 MB" />
+    <img src="https://img.shields.io/badge/Desktop%20memory-~15--22%20MB-0EA5E9?style=flat-square" alt="Desktop memory 15 to 22 MB" />
   </p>
 
   <p>
@@ -41,7 +41,7 @@
 
 Modern Windows ships a heavy web-backed desktop stack across Explorer, Widgets, Search, and Start. **AetherRS** gives you a cohesive, native Rust alternative for the parts you look at and interact with all day — without sacrificing Windows compatibility or forcing you into an all-or-nothing lock-in.
 
-- **Native & Lightweight:** Written in pure Rust against Win32, Direct2D, DirectWrite, and WIC — no Electron, no Chromium, no WebView2 in the shell. On a clean Windows 11, the whole desktop used **17 MB** of memory at rest, where the Windows desktop used **180 MB** ([how it was measured](#performance)).
+- **Native & Lightweight:** Written in pure Rust against Win32, Direct2D, DirectWrite, and WIC — no Electron, no Chromium, no WebView2 in the shell. On a clean Windows 11, the whole desktop used **15–22 MB** of memory at rest, where the Windows desktop used **133 MB** ([how it was measured](#performance)).
 - **Deep Customization:** Drag desktop widgets, rearrange taskbar parts with visual previews, start from one of **five ready-made desktops**, tune the glass, and share your own themes, icons and dock styles as one file.
 - **Interaction Polish:** Smooth **Dock Magnification**, true **Live Behind-Window Acrylic Glass**, Aether Island / Notch for media, calendar & quick notes, and animations that follow the refresh rate of your screen.
 - **Windows-First Compatibility & Safety:** Zero Windows system files are modified. Microsoft Store / UWP apps that need Explorer automatically launch it quietly in the background. A built-in watchdog (`aetherboot`) recovers automatically on crashes, and `Ctrl+Alt+Shift+Backspace` always restores Windows Explorer immediately.
@@ -336,25 +336,27 @@ AetherRS is modular — pick the full suite or only the tools you want in the in
 
 ## Performance
 
-Measured with AetherRS 0.8.0 and with the Windows desktop on the same clean Windows 11 (virtual PC, 4 cores, 4 GB), each side from the same starting point. The method, all numbers and their limits are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+Measured with AetherRS 0.8.0 and the stock Windows desktop on the same clean Windows 11 virtual PC (VMware Workstation Pro with pure AMD-V, 4 vCPU, 6.5 GB RAM, virtual NVMe, build 26100), reverting to the identical snapshot before each side. Full methodology, process breakdown, and limits are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
-| At rest | Windows desktop | AetherRS only | AetherRS only, 8 widgets |
+| At rest *(60 s sample)* | Windows desktop | AetherRS only *(45 s / 60 s settle)* | AetherRS only, 8 widgets |
 | :--- | :---: | :---: | :---: |
-| **Memory of the desktop** *(private working set)* | 180 MB | **17 MB** | **22 MB** |
-| **Processor time of the desktop** *(of one core)* | 0.33% | 0.37% | 1.64% |
+| **Memory of the desktop** *(private working set)* | 133.3 MB | **21.7 MB** / **14.9 MB** | **22.0 MB** |
+| **Processor time of the desktop** *(of one core)* | 0.62% | **0.34%** | 1.64% |
 
-The memory is where AetherRS saves. The processor time at rest is about the same, and widgets that show live graphs of the processor and the network cost more, because they never stand still.
+The memory is where AetherRS saves most (~6–9× lower than the stock Windows desktop). Idle CPU stays below Windows on the default desktop, while live-graph widgets (CPU/network) draw continuously and cost more.
 
-"Desktop" means every program that belongs to it: Explorer, Start, Search, Widgets and their helpers on one side, every running `aether*` program plus the part of Windows that keeps running on the other. In **Side by side** and **Apps only** the Windows desktop stays, so its share comes on top.
+"Desktop" means every program that belongs to it: Explorer, Start, Search, Widgets and their helpers on one side; every running `aether*` program plus Windows `ShellHost.exe` on the other. In **Side by side** and **Apps only** modes, the Windows desktop stays running on top.
 
-| Opening an app | Windows: seen / ready | AetherRS: seen / ready | Memory |
+| Opening an app *(median of 3)* | Windows: seen / ready | AetherRS: seen / ready | Memory |
 | :--- | :---: | :---: | :---: |
-| **File Explorer** | **0.77 s** / 2.95 s | 0.95 s / **1.47 s** | 57 → **13 MB** |
-| **Photos** | 0.72 s / 1.92 s | **0.15 s** / **0.29 s** | 114 → **27 MB** |
-| **Settings** | 1.00 s / 1.00 s | **0.27 s** / **0.33 s** | 59 → **23 MB** |
-| **Notepad** | 0.50 s / 1.42 s | **0.09 s** / **0.16 s** | 24 → **2.5 MB** |
+| **File Explorer** | **0.46 s** / 1.63 s | 0.48 s / **1.22 s** | 56.8 → **16.5 MB** |
+| **Photos** *(gallery + editor)* | 0.72 s / 1.47 s | **0.08 s** / **0.14 s** | 55.6 → **20.8 MB** |
+| **Settings** | 0.80 s / 0.82 s | **0.17 s** / **0.22 s** | 58.9 → **22.4 MB** |
+| **Notepad** *(Markdown)* | 0.57 s / 1.26 s | **0.06 s** / **0.11 s** | 24.1 → **2.4 MB** |
+| **Calculator** | 0.71 s / 1.46 s | **0.05 s** / **0.06 s** | 43.3 → **3.0 MB** |
+| **Task Manager** | *(requires UAC)* | **0.06 s** / **1.09 s** | **13.2 MB** |
 
-The installer with every app and seven languages is **16.35 MB**, down from 38.76 MB in 0.7.1.
+The installer with all 28 programs and seven languages is **16.35 MB** (down from 38.76 MB in 0.7.1) and installs silently in **10 seconds**.
 
 Measured with 0.7 on a laptop: packing a folder of 1.1 GB as ZIP takes about 3 seconds (71 in Windows Explorer), and Disk Cleanup looks through 777,000 files in 3.1 seconds.
 
