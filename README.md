@@ -354,7 +354,7 @@ The memory is where AetherRS saves most (~6–9× lower than the stock Windows d
 | **Settings** | 0.80 s / 0.82 s | **0.17 s** / **0.22 s** | 58.9 → **22.4 MB** |
 | **Notepad** *(Markdown)* | 0.57 s / 1.26 s | **0.06 s** / **0.11 s** | 24.1 → **2.4 MB** |
 | **Calculator** | 0.71 s / 1.46 s | **0.05 s** / **0.06 s** | 43.3 → **3.0 MB** |
-| **Task Manager** | *(requires UAC)* | **0.06 s** / **1.09 s** | **13.2 MB** |
+| **Task Manager** | — | **0.06 s** / **1.09 s** | **13.2 MB** |
 
 The installer with all 28 programs and seven languages is **16.35 MB** (down from 38.76 MB in 0.7.1) and installs silently in **10 seconds**.
 

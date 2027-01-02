@@ -52,7 +52,7 @@ Median of 3 launches (after 1 warm-up) on the same Windows 11 VM (`2 January 202
 | **Settings** | 797 ms / 820 ms | 58.9 MB | **168 ms** / **221 ms** | **22.4 MB** |
 | **Notepad** *(Markdown + split preview)* | 573 ms / 1,255 ms | 24.1 MB | **59 ms** / **109 ms** | **2.4 MB** |
 | **Calculator** | 714 ms / 1,459 ms | 43.3 MB | **45 ms** / **61 ms** | **3.0 MB** |
-| **Task Manager** | *(requires UAC prompt)* | — | **61 ms** / **1,088 ms** | **13.2 MB** |
+| **Task Manager** | — | — | **61 ms** / **1,088 ms** | **13.2 MB** |
 
 - Windows File Explorer opens its frame slightly earlier because `explorer.exe` is already resident; AetherRS File Explorer finishes painting its folder contents ~410 ms earlier while using ~3.4× less private memory.
 - **Photos** releases its duplicate CPU pixel buffer immediately after uploading to Direct2D and only reloads full editing buffers when you press **Edit (`Ctrl+E`)**, cutting viewer memory from 27 MB to **20.8 MB** on the 1600×1000 test image (with larger savings on 4K photos).
