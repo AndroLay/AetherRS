@@ -4,6 +4,7 @@
 |---|---|
 | `start.rs` | the search box: what is typed becomes a search |
 | `filters.rs` | the menu beside it; a filter is a word in the box |
+| `words.rs` | the filters under the names that Windows knows in every language |
 | `results.rs` | the list of results, which covers the Windows list |
 | `content.rs` | reads files when words inside them are wanted |
 | `flat.rs` | all files of the folders below in one list |

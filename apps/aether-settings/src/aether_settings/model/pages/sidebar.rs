@@ -192,12 +192,16 @@ fn all_pages() -> Vec<Page> {
 #[cfg(test)]
 mod tests {
     use super::pages;
+    use crate::aether_settings::model::pages::devices::input_page;
     use crate::aether_settings::model::windows;
 
-    /// Every row of the pages exists in the table of `windows`, and the other way round.
+    /// Every row of the pages exists in the table of `windows`, and the other way round. Also on a PC without a
+    /// touchpad, where the page leaves those rows out.
     #[test]
     fn pages_and_table_agree() {
-        let pages = pages();
+        let mut pages = pages();
+        let input = pages.iter_mut().find(|p| p.id == "input").expect("the page of the mouse");
+        input.items = input_page(true).items;
         let rows: Vec<_> = pages.iter().flat_map(|p| &p.items).filter(|i| i.sec == windows::SECTION).map(|i| i.key).collect();
         for r in &rows {
             assert!(windows::usual(r).is_some(), "{r}");

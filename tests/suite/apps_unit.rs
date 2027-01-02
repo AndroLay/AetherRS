@@ -336,7 +336,7 @@ fn settings_search_synonyms_and_schema_defaults() {
 #[test]
 fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     use aether_rs::aether_settings::model::{
-        pages, startup_command_for, AppMod, Kind, LiveSwitch, ModuleId, ModuleMode, ALL_APP_MODS,
+        pages, startup_command_for, Act, AppMod, Kind, LiveSwitch, ModuleId, ModuleMode, ALL_APP_MODS,
     };
 
     let all = pages();
@@ -386,7 +386,11 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     // Every page has unique rows (the list of problems can name a program twice), and sliders take part in "Reset this page".
     for p in all.iter().filter(|p| p.id != "crashes") {
         let mut seen = std::collections::HashSet::new();
-        assert!(p.items.iter().all(|i| seen.insert(i.title)), "duplicate row title on {}", p.id);
+        // Windows can have installed an update twice, or tried it again: the history of this PC names it each time.
+        let ours = p.items.iter().filter(|i| !matches!(i.kind, Kind::Action(Act::UpdHistoryItem(_))));
+        for i in ours {
+            assert!(seen.insert(i.title), "duplicate row title on {}: {}", p.id, i.title);
+        }
         assert!(p.items.iter().filter(|i| matches!(i.kind, Kind::Slider { .. })).all(|i| i.resettable()));
     }
     assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::LiveToggle(LiveSwitch::Governor))));

@@ -15,6 +15,7 @@ use crate::files::state::FmWin;
 use crate::files::win::{fm_active, fm_status};
 use crate::wide::from_wide;
 use crate::files::search::content::{read_files, show_results, stop_reading};
+use crate::files::search::words::for_windows;
 
 pub(crate) fn set_text(h: HWND, s: &str) {
     let w = HSTRING::from(s);
@@ -27,12 +28,12 @@ fn condition(text: &str) -> Option<ICondition> {
     // SAFETY: COM is initialized on this thread; every object is reference counted.
     unsafe {
         let m: IQueryParserManager = CoCreateInstance(&QueryParserManager, None, CLSCTX_ALL).ok()?;
-        // Keywords are always the English ones the menu writes, whatever language Windows uses.
+        // Windows in another language still does not know all English keywords; `for_windows` names those.
         const ENGLISH: u16 = 0x0409;
         let p: IQueryParser = m.CreateLoadedParser(w!("SystemIndex"), ENGLISH).ok()?;
         // No natural-language guessing; unfinished words match ("arch" finds "architecture").
         m.InitializeOptions(false, true, &p).ok()?;
-        let s: IQuerySolution = p.Parse(&HSTRING::from(text), None::<&IEnumUnknown>).ok()?;
+        let s: IQuerySolution = p.Parse(&HSTRING::from(for_windows(text)), None::<&IEnumUnknown>).ok()?;
         let mut c = None;
         s.GetQuery(Some(&mut c), None).ok()?;
         let c = c?;
@@ -205,7 +206,9 @@ mod tests {
         assert_eq!(names(&d, "kind:picture"), ["photo.png"]);
         assert_eq!(names(&d, "kind:folder"), ["deep", "sub"]);
         assert_eq!(names(&d, "size:>1MB"), ["photo.png"]);
-        assert_eq!(names(&d, "report date:today").len(), 2);
+        for when in ["today", "this week", "this month", "this year"] {
+            assert_eq!(names(&d, &format!("report date:{when}")).len(), 2, "{when}");
+        }
         assert_eq!(names(&d, "content:\"zebra\""), ["Report draft.txt"]);
         assert!(names(&d, "nosuchname").is_empty());
         let _ = std::fs::remove_dir_all(&d);
