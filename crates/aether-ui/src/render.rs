@@ -12,16 +12,18 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use windows::core::{w, Interface};
+use std::os::windows::ffi::OsStrExt;
+use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
-    D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1HwndRenderTarget,
-    ID2D1LinearGradientBrush, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1Geometry,
+    ID2D1HwndRenderTarget, ID2D1LinearGradientBrush, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
     D2D1_LAYER_PARAMETERS, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
@@ -29,6 +31,10 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
     D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
     D2D1_WINDOW_STATE_OCCLUDED,
+};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnLoad,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
@@ -43,7 +49,10 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, ReleaseDC,
     SelectObject, HBITMAP, HDC, HGDIOBJ,
 };
-use windows::Win32::System::Com::CoFreeUnusedLibraries;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoFreeUnusedLibraries, CLSCTX_INPROC_SERVER,
+};
+use windows::Win32::Foundation::GENERIC_READ;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::icons::{draw_icon, IconId};
@@ -183,6 +192,7 @@ pub struct DrawCtx {
     formats: RefCell<HashMap<FontSpec, IDWriteTextFormat>>,
     layouts: RefCell<HashMap<(String, FontSpec, i32, i32), CachedLayout>>,
     gradients: RefCell<HashMap<[u8; 8], ID2D1LinearGradientBrush>>,
+    bitmaps: RefCell<HashMap<PathBuf, Option<ID2D1Bitmap>>>,
 }
 
 impl DrawCtx {
@@ -204,6 +214,7 @@ impl DrawCtx {
             formats: RefCell::new(HashMap::new()),
             layouts: RefCell::new(HashMap::new()),
             gradients: RefCell::new(HashMap::new()),
+            bitmaps: RefCell::new(HashMap::new()),
         })
     }
 
@@ -400,8 +411,129 @@ impl DrawCtx {
         }
     }
 
+    /// Fill or stroke a closed cubic Bezier contour `(c1, c2, end)` using Direct2D path geometry.
+    pub fn draw_cubic_closed(
+        &self,
+        start: (f32, f32),
+        segments: &[((f32, f32), (f32, f32), (f32, f32))],
+        filled: bool,
+        c: Color,
+        width: f32,
+    ) {
+        if c.a <= 0.0 || segments.is_empty() {
+            return;
+        }
+        // SAFETY: live render target & factory; COM resources are scoped to this call.
+        unsafe {
+            let Ok(factory) = self.rt.GetFactory() else { return };
+            let Ok(geo) = factory.CreatePathGeometry() else { return };
+            let Ok(sink) = geo.Open() else { return };
+            let begin = if filled { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW };
+            sink.BeginFigure(Vector2 { X: start.0, Y: start.1 }, begin);
+            for &((x1, y1), (x2, y2), (x3, y3)) in segments {
+                let seg = D2D1_BEZIER_SEGMENT {
+                    point1: Vector2 { X: x1, Y: y1 },
+                    point2: Vector2 { X: x2, Y: y2 },
+                    point3: Vector2 { X: x3, Y: y3 },
+                };
+                sink.AddBezier(&seg);
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if sink.Close().is_err() {
+                return;
+            }
+            let brush = self.brush_color(c);
+            if filled {
+                self.rt.FillGeometry(&geo, brush, None);
+            } else {
+                self.rt.DrawGeometry(&geo, brush, width.max(1.0 / self.scale), None);
+            }
+        }
+    }
+
     pub fn draw_icon(&self, icon: IconId, r: Rect, c: Color) {
         draw_icon(self, icon, r, c);
+    }
+
+    /// Draw a cached image file (PNG/JPEG/WebP/BMP decoded via built-in Windows WIC) with
+    /// aspect-fill (`cover`) crop and anti-aliased rounded corners. Returns `false` if unavailable.
+    pub fn draw_image_cover(&self, path: &Path, r: Rect, radius: f32) -> bool {
+        if r.w <= 1.0 || r.h <= 1.0 {
+            return false;
+        }
+        let bmp = {
+            let mut cache = self.bitmaps.borrow_mut();
+            if let Some(cached) = cache.get(path) {
+                cached.clone()
+            } else {
+                if cache.len() >= 48 {
+                    cache.clear();
+                }
+                let loaded = load_wic_bitmap(&self.rt, path);
+                cache.insert(path.to_path_buf(), loaded.clone());
+                loaded
+            }
+        };
+        let Some(bmp) = bmp else {
+            return false;
+        };
+        // SAFETY: `bmp` belongs to `self.rt` and is kept alive for this draw call.
+        unsafe {
+            let sz = bmp.GetSize();
+            if sz.width <= 0.0 || sz.height <= 0.0 {
+                return false;
+            }
+            let dst_aspect = r.w / r.h;
+            let src_aspect = sz.width / sz.height;
+            let src = if src_aspect > dst_aspect {
+                let keep_w = sz.height * dst_aspect;
+                let left = (sz.width - keep_w) * 0.5;
+                D2D_RECT_F { left, top: 0.0, right: left + keep_w, bottom: sz.height }
+            } else {
+                let keep_h = sz.width / dst_aspect;
+                let top = (sz.height - keep_h) * 0.5;
+                D2D_RECT_F { left: 0.0, top, right: sz.width, bottom: top + keep_h }
+            };
+            let dst = r.to_d2d();
+            let rad = radius.min(r.w * 0.5).min(r.h * 0.5);
+            if rad > 0.5 {
+                if let Ok(factory) = self.rt.GetFactory() {
+                    let rr = D2D1_ROUNDED_RECT { rect: dst, radiusX: rad, radiusY: rad };
+                    if let Ok(mask_rr) = factory.CreateRoundedRectangleGeometry(&rr) {
+                        if let Ok(mask) = mask_rr.cast::<ID2D1Geometry>() {
+                            let params = D2D1_LAYER_PARAMETERS {
+                                contentBounds: dst,
+                                geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
+                                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                maskTransform: Matrix3x2::identity(),
+                                opacity: 1.0,
+                                ..Default::default()
+                            };
+                            self.rt.PushLayer(&params, None);
+                            self.rt.DrawBitmap(
+                                &bmp,
+                                Some(&dst),
+                                1.0,
+                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                                Some(&src),
+                            );
+                            self.rt.PopLayer();
+                            let mut params = params;
+                            std::mem::ManuallyDrop::drop(&mut params.geometricMask);
+                            return true;
+                        }
+                    }
+                }
+            }
+            self.rt.DrawBitmap(
+                &bmp,
+                Some(&dst),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                Some(&src),
+            );
+        }
+        true
     }
 
     /// The frame around what the keyboard would use, after everything else. `at` is what `uia::offer` answered.
@@ -569,6 +701,48 @@ pub struct UiSurface {
     first_paint_done: bool,
     probe_path: Option<PathBuf>,
     sticky_soft_path: Option<PathBuf>,
+}
+
+/// Decode a local image file (PNG/JPEG/WebP/BMP) into a GPU `ID2D1Bitmap` via built-in Windows WIC.
+/// Rejects files larger than 5 MB or dimensions larger than 4096×4096 to keep memory bounded.
+fn load_wic_bitmap(rt: &ID2D1RenderTarget, path: &Path) -> Option<ID2D1Bitmap> {
+    const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
+    const MAX_DIM: u32 = 4096;
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY: WIC COM factory & converter created and released on the UI thread; `wide` is null-terminated.
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let decoder = factory
+            .CreateDecoderFromFilename(
+                PCWSTR(wide.as_ptr()),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnLoad,
+            )
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let (mut w, mut h) = (0u32, 0u32);
+        frame.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
+            return None;
+        }
+        let conv = factory.CreateFormatConverter().ok()?;
+        conv.Initialize(
+            &frame,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.0,
+            WICBitmapPaletteTypeMedianCut,
+        )
+        .ok()?;
+        rt.CreateBitmapFromWicBitmap(&conv, None).ok()
+    }
 }
 
 fn sanitize_app_key(raw: &str) -> String {

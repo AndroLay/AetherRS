@@ -100,6 +100,24 @@ impl FilterTag {
     }
 }
 
+/// Optional local file paths or allowlisted HTTPS URLs for real PNG/JPEG/WebP pack previews.
+#[derive(Clone, Debug, Default)]
+pub struct PackPreviewSources {
+    pub desktop: Option<String>,
+    pub explorer: Option<String>,
+    pub notch: Option<String>,
+}
+
+impl PackPreviewSources {
+    pub fn for_slide(&self, slide: crate::preview::PreviewSlide) -> Option<&str> {
+        match slide {
+            crate::preview::PreviewSlide::Desktop => self.desktop.as_deref(),
+            crate::preview::PreviewSlide::Explorer => self.explorer.as_deref(),
+            crate::preview::PreviewSlide::Notch => self.notch.as_deref(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct StorePack {
     pub id: String,
@@ -124,6 +142,7 @@ pub struct StorePack {
     pub apply_ini: Vec<(String, String, String)>,
     pub widget_id: Option<String>,
     pub discussion_id: Option<u64>,
+    pub previews: PackPreviewSources,
 }
 
 impl StorePack {
@@ -246,6 +265,7 @@ fn dock_packs() -> Vec<StorePack> {
         apply_ini: dock_ini(&s),
         widget_id: None,
         discussion_id: None,
+        previews: PackPreviewSources::default(),
         name: s.name,
     };
     dock_style::built_in().into_iter().map(made).collect()
@@ -289,6 +309,7 @@ fn desktop_packs() -> Vec<StorePack> {
             apply_ini: p.values.iter().map(|v| (v.0.into(), v.1.into(), v.2.into())).collect(),
             widget_id: None,
             discussion_id: None,
+            previews: PackPreviewSources::default(),
         }
     };
     aether_schema::presets::PRESETS.iter().map(made).collect()
@@ -322,6 +343,7 @@ fn own_packs() -> Vec<StorePack> {
             apply_ini: ini(&[("shell", "theme", "dark"), ("shell", "mode", "1"), ("shell", "barzoom", "2"), ("shell", "notchshape", "0"), ("shell", "accent", "7C74F8")]),
             widget_id: None,
             discussion_id: None,
+            previews: PackPreviewSources::default(),
         },
         StorePack {
             id: "midnight-obsidian".into(),
@@ -345,6 +367,7 @@ fn own_packs() -> Vec<StorePack> {
             apply_ini: ini(&[("shell", "theme", "dark"), ("shell", "mode", "1"), ("shell", "accent", "818CF8"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "111424")]),
             widget_id: None,
             discussion_id: None,
+            previews: PackPreviewSources::default(),
         },
         StorePack {
             id: "nordic-calm".into(),
@@ -368,6 +391,7 @@ fn own_packs() -> Vec<StorePack> {
             apply_ini: ini(&[("shell", "theme", "dark"), ("shell", "mode", "2"), ("shell", "accent", "60A5FA"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "1E293B")]),
             widget_id: None,
             discussion_id: None,
+            previews: PackPreviewSources::default(),
         },
         StorePack {
             id: "familiar-classic".into(),
@@ -391,6 +415,7 @@ fn own_packs() -> Vec<StorePack> {
             apply_ini: ini(&[("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "notch", "0"), ("shell", "barzoom", "0")]),
             widget_id: None,
             discussion_id: None,
+            previews: PackPreviewSources::default(),
         },
         StorePack {
             id: "icons-aether-line".into(),
@@ -414,6 +439,7 @@ fn own_packs() -> Vec<StorePack> {
             apply_ini: ini(&[("shell", "iconframe", "1")]),
             widget_id: None,
             discussion_id: None,
+            previews: PackPreviewSources::default(),
         },
         StorePack {
             id: "widget-flip-clock".into(),
@@ -437,6 +463,7 @@ fn own_packs() -> Vec<StorePack> {
             apply_ini: ini(&[]),
             widget_id: Some("flipclock".into()),
             discussion_id: None,
+            previews: PackPreviewSources::default(),
         },
         StorePack {
             id: "widget-system-rings".into(),
@@ -460,6 +487,7 @@ fn own_packs() -> Vec<StorePack> {
             apply_ini: ini(&[]),
             widget_id: Some("system".into()),
             discussion_id: None,
+            previews: PackPreviewSources::default(),
         },
         StorePack {
             id: "notch-aether-island".into(),
@@ -483,6 +511,7 @@ fn own_packs() -> Vec<StorePack> {
             apply_ini: ini(&[("shell", "notch", "1"), ("shell", "notchshape", "0"), ("shell", "notchstyle", "0")]),
             widget_id: None,
             discussion_id: None,
+            previews: PackPreviewSources::default(),
         },
         StorePack {
             id: "setup-creator-indigo".into(),
@@ -506,6 +535,7 @@ fn own_packs() -> Vec<StorePack> {
             apply_ini: ini(&[("shell", "theme", "dark"), ("shell", "mode", "1"), ("shell", "barzoom", "1"), ("shell", "notch", "1"), ("shell", "notchshape", "0"), ("shell", "accent", "8B5CF6")]),
             widget_id: None,
             discussion_id: None,
+            previews: PackPreviewSources::default(),
         },
     ]
 }
@@ -546,6 +576,19 @@ fn local_pack(dir: &Path) -> Option<StorePack> {
     let value = |key: &str| apply_ini.iter().find(|i| i.1 == key).map(|i| i.2.as_str());
     let palette: Vec<_> = m.components.palette.iter().map(|c| parse_hex_rgb(c)).collect();
     let bytes: u64 = fs::read_dir(dir).ok()?.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+    let resolve_local = |rel: Option<&str>| -> Option<String> {
+        let rel = rel?.trim();
+        if rel.is_empty() || rel.contains("..") || rel.starts_with('/') || rel.starts_with('\\') || rel.contains(':') {
+            return None;
+        }
+        let full = dir.join(rel);
+        full.is_file().then(|| full.to_string_lossy().into_owned())
+    };
+    let previews = PackPreviewSources {
+        desktop: resolve_local(m.previews.desktop.as_deref()),
+        explorer: resolve_local(m.previews.explorer.as_deref()),
+        notch: resolve_local(m.previews.notch.as_deref()),
+    };
     Some(StorePack {
         accent: value("accent").map(parse_hex_rgb).or(palette.first().copied()).unwrap_or((124, 116, 248)),
         dark_preview: value("theme") != Some("light"),
@@ -568,6 +611,7 @@ fn local_pack(dir: &Path) -> Option<StorePack> {
         apply_ini,
         widget_id: None,
         discussion_id: m.community.discussion_id,
+        previews,
     })
 }
 
@@ -680,6 +724,18 @@ pub fn parse_catalog_json(raw: &str) -> ParsedCatalog {
                 remotes.insert(id.to_string(), (url.to_string(), sha));
             }
         }
+        let allowed_preview = |u: Option<&str>| -> Option<String> {
+            let u = u?.trim();
+            (u.starts_with("https://raw.githubusercontent.com/AndroLay/")
+                || u.starts_with("https://github.com/AndroLay/"))
+            .then(|| u.to_string())
+        };
+        let prev_obj = item.get("previews");
+        let previews = PackPreviewSources {
+            desktop: allowed_preview(prev_obj.and_then(|p| p.get_str("desktop")).or_else(|| item.get_str("preview_url"))),
+            explorer: allowed_preview(prev_obj.and_then(|p| p.get_str("explorer"))),
+            notch: allowed_preview(prev_obj.and_then(|p| p.get_str("notch"))),
+        };
         packs.push(StorePack {
             id: id.to_string(),
             name,
@@ -702,6 +758,7 @@ pub fn parse_catalog_json(raw: &str) -> ParsedCatalog {
             apply_ini,
             widget_id: item.get_str("widget_id").map(str::to_string),
             discussion_id: item.get_u64("discussion_id"),
+            previews,
         });
     }
     (packs, remotes)

@@ -24,9 +24,9 @@ use aether_schema::{dock_style, is_look_key, is_sensitive_key, look_keys, PROFIL
 /// One line that says what using this pack changes, counted from what is in it.
 pub fn describe_pack_changes(pack: &StorePack) -> String {
     if !pack.apply_ini.is_empty() {
-        format!("Changes {} settings of the look. You can go back.", pack.apply_ini.len())
+        format!("Changes {} appearance settings \u{b7} Reversible anytime", pack.apply_ini.len())
     } else if pack.widget_id.is_some() {
-        "Adds one widget to the desktop.".into()
+        "Adds one widget to the desktop \u{b7} Reversible anytime".into()
     } else {
         "There is nothing in this pack that can be used here yet.".into()
     }

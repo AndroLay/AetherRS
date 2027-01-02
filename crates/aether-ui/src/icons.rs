@@ -70,6 +70,7 @@ pub enum IconId {
     Star,
     ShieldCheck,
     Bookmark,
+    ExternalLink,
 }
 
 /// Render `icon` centered inside `r` in DIP coordinates with stroke/fill color `c`.
@@ -175,18 +176,13 @@ pub fn draw_icon(dc: &DrawCtx, icon: IconId, r: Rect, c: Color) {
         }
         IconId::Heart | IconId::HeartFilled => {
             let filled = matches!(icon, IconId::HeartFilled);
-            if filled {
-                dc.fill_circle(px(0.36), py(0.38), s * 0.18, c);
-                dc.fill_circle(px(0.64), py(0.38), s * 0.18, c);
-                dc.fill_rounded(Rect::new(px(0.28), py(0.42), s * 0.44, s * 0.28), s * 0.12, c);
-                dc.draw_line(px(0.24), py(0.48), px(0.5), py(0.80), c, t * 1.6);
-                dc.draw_line(px(0.76), py(0.48), px(0.5), py(0.80), c, t * 1.6);
-            } else {
-                dc.stroke_circle(px(0.36), py(0.38), s * 0.16, c, t);
-                dc.stroke_circle(px(0.64), py(0.38), s * 0.16, c, t);
-                dc.draw_line(px(0.22), py(0.46), px(0.5), py(0.82), c, t);
-                dc.draw_line(px(0.78), py(0.46), px(0.5), py(0.82), c, t);
-            }
+            let segs = [
+                ((px(0.42), py(0.15)), (px(0.15), py(0.17)), (px(0.15), py(0.40))),
+                ((px(0.15), py(0.58)), (px(0.33), py(0.71)), (px(0.50), py(0.84))),
+                ((px(0.67), py(0.71)), (px(0.85), py(0.58)), (px(0.85), py(0.40))),
+                ((px(0.85), py(0.17)), (px(0.58), py(0.15)), (px(0.50), py(0.31))),
+            ];
+            dc.draw_cubic_closed((px(0.50), py(0.31)), &segs, filled, c, t);
         }
         IconId::Folder => {
             dc.stroke_rounded(Rect::new(px(0.14), py(0.28), s * 0.72, s * 0.54), s * 0.08, c, t);
@@ -410,6 +406,17 @@ pub fn draw_icon(dc: &DrawCtx, icon: IconId, r: Rect, c: Color) {
             dc.draw_line(px(0.74), py(0.18), px(0.74), py(0.82), c, t);
             dc.draw_line(px(0.26), py(0.82), px(0.50), py(0.64), c, t);
             dc.draw_line(px(0.74), py(0.82), px(0.50), py(0.64), c, t);
+        }
+        IconId::ExternalLink => {
+            // Open frame on bottom-left
+            dc.draw_line(px(0.48), py(0.24), px(0.20), py(0.24), c, t);
+            dc.draw_line(px(0.20), py(0.24), px(0.20), py(0.80), c, t);
+            dc.draw_line(px(0.20), py(0.80), px(0.76), py(0.80), c, t);
+            dc.draw_line(px(0.76), py(0.80), px(0.76), py(0.52), c, t);
+            // Diagonal arrow pointing out top-right
+            dc.draw_line(px(0.46), py(0.54), px(0.82), py(0.18), c, t);
+            dc.draw_line(px(0.56), py(0.18), px(0.82), py(0.18), c, t);
+            dc.draw_line(px(0.82), py(0.18), px(0.82), py(0.44), c, t);
         }
     }
 }

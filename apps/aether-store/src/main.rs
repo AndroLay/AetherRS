@@ -14,6 +14,7 @@ mod preview;
 mod side;
 mod views;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -51,6 +52,8 @@ enum News {
     Catalog(CatalogSyncResult),
     /// The pack with this number is here, or why not.
     Pack(usize, Result<String, String>),
+    /// A community preview screenshot finished downloading (or failed).
+    PreviewReady(String, PreviewSlide),
 }
 
 struct StoreApp {
@@ -83,6 +86,9 @@ struct StoreApp {
     busy: Option<usize>,
     /// The pack that goes with one more click on Remove.
     sure: Option<usize>,
+    /// Lazy community preview downloads currently running or already attempted this session.
+    preview_inflight: HashSet<(String, PreviewSlide)>,
+    preview_attempted: HashSet<(String, PreviewSlide)>,
     news: (Sender<News>, Receiver<News>),
 }
 
@@ -112,6 +118,8 @@ impl StoreApp {
             remote_sources: Default::default(),
             busy: None,
             sure: None,
+            preview_inflight: HashSet::new(),
+            preview_attempted: HashSet::new(),
             news: channel(),
         };
         if let Some(file) = std::env::args().nth(1).map(PathBuf::from).filter(|p| p.is_file()) {
@@ -157,7 +165,7 @@ impl StoreApp {
         })
     }
 
-    fn hear_news(&mut self, fx: &mut Effects) {
+    fn hear_news(&mut self, hwnd: HWND, fx: &mut Effects) {
         while let Ok(news) = self.news.1.try_recv() {
             match news {
                 News::Catalog(got) => {
@@ -172,6 +180,7 @@ impl StoreApp {
                     }
                     self.remote_sources.extend(got.remote_sources);
                     self.look_up();
+                    self.queue_previews(hwnd);
                 }
                 News::Pack(i, came) => {
                     self.busy = None;
@@ -181,6 +190,59 @@ impl StoreApp {
                         Ok(said) | Err(said) => self.say(said, fx),
                     }
                 }
+                News::PreviewReady(pack_id, slide) => {
+                    self.preview_inflight.remove(&(pack_id, slide));
+                    self.queue_previews(hwnd);
+                }
+            }
+        }
+    }
+
+    /// Lazily fetch uncached community preview screenshots for the active page (at most 4 concurrent).
+    fn queue_previews(&mut self, hwnd: HWND) {
+        const MAX_CONCURRENT: usize = 4;
+        if self.preview_inflight.len() >= MAX_CONCURRENT {
+            return;
+        }
+        let mut wanted: Vec<(String, PreviewSlide, String)> = Vec::new();
+        if let Some(i) = self.open {
+            if let Some(pack) = self.packs.get(i) {
+                for sl in PreviewSlide::ALL {
+                    let key = (pack.id.clone(), sl);
+                    if !self.preview_attempted.contains(&key) {
+                        if let Some(url) = preview::pending_remote_preview(pack, sl) {
+                            wanted.push((pack.id.clone(), sl, url));
+                        }
+                    }
+                }
+            }
+        } else {
+            for i in self.shown() {
+                if self.preview_inflight.len() + wanted.len() >= MAX_CONCURRENT {
+                    break;
+                }
+                let pack = &self.packs[i];
+                let key = (pack.id.clone(), PreviewSlide::Desktop);
+                if !self.preview_attempted.contains(&key) {
+                    if let Some(url) = preview::pending_remote_preview(pack, PreviewSlide::Desktop) {
+                        wanted.push((pack.id.clone(), PreviewSlide::Desktop, url));
+                    }
+                }
+            }
+        }
+        for (pack_id, slide, url) in wanted {
+            if self.preview_inflight.len() >= MAX_CONCURRENT {
+                break;
+            }
+            let key = (pack_id.clone(), slide);
+            self.preview_attempted.insert(key.clone());
+            self.preview_inflight.insert(key);
+            let id_copy = pack_id.clone();
+            if !self.aside(hwnd, "store-preview-img", move || {
+                let _ = preview::fetch_preview_image(&id_copy, slide, &url);
+                News::PreviewReady(id_copy, slide)
+            }) {
+                self.preview_inflight.remove(&(pack_id, slide));
             }
         }
     }
@@ -311,17 +373,23 @@ impl StoreApp {
             StoreHit::Nav(nav) => {
                 self.nav = nav;
                 self.turn(None);
+                self.queue_previews(ctx.hwnd);
             }
             StoreHit::Submit => ops::open_github_url(CATALOG_REPO_SUBMIT),
             StoreHit::Settings => ops::open_aether_settings(),
-            StoreHit::Back => self.close_page(ctx.hwnd),
+            StoreHit::Back => {
+                self.close_page(ctx.hwnd);
+                self.queue_previews(ctx.hwnd);
+            }
             StoreHit::Filter(tag) => {
                 self.filter = tag;
                 self.scroll.jump_y(0.0);
+                self.queue_previews(ctx.hwnd);
             }
             StoreHit::OpenPack(i) => {
                 self.slide = PreviewSlide::Desktop;
                 self.turn(Some(i));
+                self.queue_previews(ctx.hwnd);
                 walk::go(ctx.hwnd, page::id(StoreHit::Back));
             }
             StoreHit::InstallApply(i) => self.install(ctx.hwnd, i, fx),
@@ -557,7 +625,7 @@ impl AetherApp for StoreApp {
                 fx.push(Effect::Redraw);
             }
             UiEvent::WorkerWake(NEWS) => {
-                self.hear_news(fx);
+                self.hear_news(ctx.hwnd, fx);
                 fx.push(Effect::Redraw);
             }
             UiEvent::Resize(_) | UiEvent::ThemeChanged => fx.push(Effect::Redraw),

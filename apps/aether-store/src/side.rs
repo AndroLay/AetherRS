@@ -38,7 +38,7 @@ pub fn menu_entries() -> Vec<MenuEntry> {
         one(menu::BACK_UP, "Back up my setup", IconId::Download),
         one(menu::RESTORE, "Restore my setup from the backup", IconId::Undo),
         MenuEntry::Separator,
-        one(menu::REPORT, "Report a problem on GitHub", IconId::Info),
+        one(menu::REPORT, "Report a problem on GitHub", IconId::ExternalLink),
     ]
 }
 
@@ -85,23 +85,40 @@ pub fn draw_sidebar(p: &mut Page, size: Size, nav: StoreNav, typing: bool, pages
     dc.draw_icon(IconId::Search, Rect::new(SEARCH_AT.x + 10.0, SEARCH_AT.center_y() - 7.0, 14.0, 14.0), th.text_muted);
     p.place(SEARCH_AT, StoreHit::Search, Role::Edit, "Search packs");
 
+    let mut nav_y = 112.0;
+    let mut drew_lib_sep = false;
+    let footer_top = size.h - 122.0;
     for (i, &(n, count)) in pages.iter().enumerate() {
-        let r = Rect::new(10.0, 112.0 + i as f32 * 36.0, WIDTH - 20.0, 32.0);
-        let badge = matches!(n, StoreNav::Saved | StoreNav::Installed).then(|| count.to_string());
+        let is_lib = matches!(n, StoreNav::Saved | StoreNav::Installed);
+        if is_lib && !drew_lib_sep && i > 0 && nav_y + 52.0 < footer_top {
+            drew_lib_sep = true;
+            dc.fill_rect(Rect::new(16.0, nav_y + 4.0, WIDTH - 32.0, 1.0), th.sidebar_border);
+            p.say("Library", Rect::new(18.0, nav_y + 10.0, WIDTH - 36.0, 14.0), FontSpec::caption(), th.text_muted);
+            nav_y += 28.0;
+        }
+        let r = Rect::new(10.0, nav_y, WIDTH - 20.0, 32.0);
+        if r.bottom() > footer_top {
+            break;
+        }
+        let badge = is_lib.then(|| count.to_string());
         let item = SidebarItem { id: i as u32, label: tr(n.label()).into_owned(), icon: icon(n), badge };
         draw_sidebar_item(dc, th, r, &item, n == nav, p.over(r));
         p.place(r, StoreHit::Nav(n), Role::Tab(n == nav), "");
+        nav_y += 35.0;
     }
 
-    let row = |from: f32| Rect::new(14.0, size.h - from, WIDTH - 28.0, 32.0);
+    dc.fill_rect(Rect::new(14.0, size.h - 118.0, WIDTH - 28.0, 1.0), th.sidebar_border);
+    let row = |from: f32| Rect::new(14.0, size.h - from, WIDTH - 28.0, 30.0);
     p.button(row(108.0), &Button::new("Submit a pack", ButtonKind::Secondary, StoreHit::Submit).with(IconId::Plus));
-    let (text, color) = match sync {
-        SyncStatus::Synced => ("Online packs are up to date", th.success),
-        SyncStatus::Checking => ("Looking for online packs...", th.text_muted),
-        SyncStatus::OfflineLocal => ("Only packs on this PC", th.text_muted),
+    let (text, dot_col, text_col) = match sync {
+        SyncStatus::Synced => ("Online packs are up to date", th.success, th.text_secondary),
+        SyncStatus::Checking => ("Looking for online packs...", th.accent, th.text_muted),
+        SyncStatus::OfflineLocal => ("Only packs on this PC", th.text_muted, th.text_muted),
     };
-    p.say(text, Rect::new(18.0, size.h - 70.0, WIDTH - 36.0, 20.0), FontSpec::caption(), color);
-    p.button(row(44.0), &Button::new("AetherRS Settings", ButtonKind::Ghost, StoreHit::Settings).with(IconId::Settings));
+    let status_y = size.h - 70.0;
+    dc.fill_circle(21.0, status_y + 10.0, 3.0, dot_col);
+    p.say(text, Rect::new(30.0, status_y, WIDTH - 44.0, 20.0), FontSpec::caption(), text_col);
+    p.button(row(44.0), &Button::new("AetherRS Settings", ButtonKind::Secondary, StoreHit::Settings).with(IconId::Settings));
 }
 
 /// The line at the bottom. `asks`: a look is only tried, and can be kept or taken back.
