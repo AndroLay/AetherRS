@@ -469,6 +469,7 @@ flowchart BT
 
 | Want to extend AetherRS? | Guide |
 | :--- | :--- |
+| Browse every feature, app, widget & Settings page | [docs/FEATURES.md](docs/FEATURES.md) |
 | See how the parts work together | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Find the code of a part | [docs/REPO_MAP.md](docs/REPO_MAP.md) |
 | Create Themes, Icon Packs & Cursors | [docs/THEMES.md](docs/THEMES.md) |

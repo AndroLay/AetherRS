@@ -2,6 +2,7 @@
 
 **Use it**
 - [What AetherRS does](AETHERRS_OVERVIEW.md)
+- [Complete feature & Settings reference](FEATURES.md)
 - [Widgets on the desktop](WIDGETS.md)
 - [Performance measurements](PERFORMANCE.md)
 - [Getting your Windows desktop back](RECOVERY.md)
