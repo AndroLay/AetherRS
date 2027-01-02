@@ -708,6 +708,43 @@ pub fn paint(v: &mut View, hdc: HDC) {
         }
     }
 
+    // Live markup drag preview & crisp D2D text label preview while editing.
+    if v.edit_mode {
+        if let Some(ir) = v.img_screen_rect() {
+            let iw = (ir.right - ir.left).max(1.0);
+            let ih = (ir.bottom - ir.top).max(1.0);
+            if let Some(((x0, y0), (x1, y1))) = v.edit_markup_drag {
+                let p0 = Vector2 { X: ir.left + x0 * iw, Y: ir.top + y0 * ih };
+                let p1 = Vector2 { X: ir.left + x1 * iw, Y: ir.top + y1 * ih };
+                // SAFETY: inside active Direct2D BeginDraw/EndDraw frame.
+                unsafe {
+                    p.br.SetColor(&rgba(0.96, 0.25, 0.37, 0.95));
+                    match v.edit_markup_tool {
+                        super::edit::MarkupTool::Arrow => {
+                            p.rt.DrawLine(p0, p1, &p.br, 3.0 * s, None);
+                        }
+                        super::edit::MarkupTool::Box => {
+                            let br = rect(p0.X.min(p1.X), p0.Y.min(p1.Y), p0.X.max(p1.X), p0.Y.max(p1.Y));
+                            p.rt.DrawRectangle(&br, &p.br, 3.0 * s, None);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for m in &v.edit_params.markups {
+                if let super::edit::PhotoMarkup::Text { x, y, text, .. } = m {
+                    let tx = ir.left + *x * iw;
+                    let ty = ir.top + *y * ih;
+                    let tw = (v.gfx.text_w(text, false) + 18.0 * s).max(40.0 * s);
+                    let th = 26.0 * s;
+                    let tr = rect(tx, ty, tx + tw, ty + th);
+                    p.fill(tr, 6.0 * s, rgba(0.96, 0.25, 0.37, 0.92));
+                    p.text(text, &f.center, tr, gray(1.0));
+                }
+            }
+        }
+    }
+
     // Previous / next arrows while the pointer is over the picture.
     let (mx, my) = (v.mouse.0 as f32, v.mouse.1 as f32);
     if !v.edit_mode && v.list.len() > 1 && !v.slideshow && inside(&area, mx, my) && v.drag.is_none() {
@@ -1941,7 +1978,7 @@ fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
         super::edit::EditTab::Crop => 590.0 * s,
         super::edit::EditTab::Adjust => 168.0 * s + super::edit::ADJUST_ROWS.len() as f32 * 58.0 * s + 24.0 * s,
         super::edit::EditTab::Filter => 56.0 * s + 5.0 * 66.0 * s + 84.0 * s,
-        super::edit::EditTab::Export => 560.0 * s,
+        super::edit::EditTab::Export => 660.0 * s,
     };
     v.edit_panel_max_scroll = (total_h - vp_h).max(0.0);
     v.edit_panel_scroll = v.edit_panel_scroll.clamp(0.0, v.edit_panel_max_scroll);
@@ -2115,6 +2152,30 @@ fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             }
         }
         super::edit::EditTab::Export => {
+            let mk_hdr = if v.edit_params.markups.is_empty() {
+                "Markup".to_string()
+            } else {
+                format!("Markup ({})", v.edit_params.markups.len())
+            };
+            p.text(&mk_hdr, &p.f.title, rect(x0, y, x1, y + 24.0 * s), pl.text);
+            y += 28.0 * s;
+            let mw = ((x1 - x0) - 3.0 * 5.0 * s) / 4.0;
+            let mbtns = [
+                (Hit::EditMarkupTool(super::edit::MarkupTool::Arrow), "Arrow", v.edit_markup_tool == super::edit::MarkupTool::Arrow),
+                (Hit::EditMarkupTool(super::edit::MarkupTool::Box), "Box", v.edit_markup_tool == super::edit::MarkupTool::Box),
+                (Hit::EditMarkupTool(super::edit::MarkupTool::Text), "Text", v.edit_markup_tool == super::edit::MarkupTool::Text),
+                (Hit::EditMarkupUndo, "Undo", false),
+            ];
+            for (i, (hit, lbl, act)) in mbtns.into_iter().enumerate() {
+                let mr = rect(x0 + i as f32 * (mw + 5.0 * s), y, x0 + i as f32 * (mw + 5.0 * s) + mw, y + 30.0 * s);
+                p.fill(mr, 6.0 * s, if act { pl.accent } else if v.hot == Some(hit) { pl.hover } else { pl.canvas });
+                p.stroke(mr, 6.0 * s, if act { acc } else { pl.border }, 1.0 * s);
+                p.text(lbl, &p.f.center, mr, if act { pl.accent_ink } else { pl.text });
+                let vr = rect(mr.left, mr.top.max(top), mr.right, mr.bottom.min(ch));
+                if vr.bottom > vr.top { v.hits.push((vr, hit)); }
+            }
+            y += 40.0 * s;
+
             p.text("Background Cutout", &p.f.title, rect(x0, y, x1, y + 24.0 * s), pl.text);
             y += 30.0 * s;
 

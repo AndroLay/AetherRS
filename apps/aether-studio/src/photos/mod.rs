@@ -111,6 +111,8 @@ pub enum Hit {
     EditExportDpi(u32),
     EditExportScale(u32),
     EditExportRun,
+    EditMarkupTool(edit::MarkupTool),
+    EditMarkupUndo,
     EditSlider(edit::AdjustKey),
     EditSliderReset(edit::AdjustKey),
     EditFilter(usize),
@@ -291,6 +293,8 @@ pub struct View {
     pub edit_crop_drag: Option<(CropHandle, (f32, f32), [f32; 4])>,
     pub edit_hist: ([u32; 64], [u32; 64], [u32; 64], [u32; 64]),
     pub edit_instant_alpha_pick: bool,
+    pub edit_markup_tool: edit::MarkupTool,
+    pub edit_markup_drag: Option<((f32, f32), (f32, f32))>,
     pub export_fmt: save::ExportFormat,
     pub export_unit: save::SizeUnit,
     pub export_dpi: u32,
@@ -380,6 +384,8 @@ impl View {
             edit_crop_drag: None,
             edit_hist: ([0; 64], [0; 64], [0; 64], [0; 64]),
             edit_instant_alpha_pick: false,
+            edit_markup_tool: edit::MarkupTool::None,
+            edit_markup_drag: None,
             export_fmt: save::ExportFormat::Png,
             export_unit: save::SizeUnit::Px,
             export_dpi: 300,
@@ -403,6 +409,8 @@ impl View {
         self.edit_dirty_bmp = true;
         self.edit_drag_slider = None;
         self.edit_crop_drag = None;
+        self.edit_markup_tool = edit::MarkupTool::None;
+        self.edit_markup_drag = None;
         self.edit_panel_scroll = 0.0;
         self.fit = true;
         self.layout_zoom();
@@ -419,6 +427,8 @@ impl View {
         self.edit_drag_slider = None;
         self.edit_crop_drag = None;
         self.edit_instant_alpha_pick = false;
+        self.edit_markup_tool = edit::MarkupTool::None;
+        self.edit_markup_drag = None;
         self.edit_params = edit::EditParams::default();
         self.fit = true;
         self.layout_zoom();
@@ -987,6 +997,13 @@ impl View {
             Hit::EditInstantAlpha => "Click any background color on the image to erase it",
             Hit::EditClearCutout => "Restore original alpha channel",
             Hit::EditExportRun => "Resize and export image in chosen format",
+            Hit::EditMarkupTool(t) => match t {
+                edit::MarkupTool::Arrow => "Draw red callout arrow on photo",
+                edit::MarkupTool::Box => "Draw highlight rectangle on photo",
+                edit::MarkupTool::Text => "Click on photo to place a text label",
+                edit::MarkupTool::None => "",
+            },
+            Hit::EditMarkupUndo => "Undo last markup annotation",
             Hit::GalTab(_)
             | Hit::GalItem(_)
             | Hit::GalScrollbar

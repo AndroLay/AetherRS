@@ -194,8 +194,10 @@ enum PdfTool {
     Select,
     Highlight,
     Underline,
+    Text,
     Note,
     Ink,
+    StampSig,
     Redact,
 }
 
@@ -264,6 +266,10 @@ enum Hit {
     PdfViewModeBtn(PdfViewMode),
     PdfToolBtn(PdfTool),
     PdfSaveEdited,
+    PdfSaveSig,
+    PdfStampDate,
+    PdfSetWatermark,
+    PdfTogglePageNums,
     PdfCompress(pdf::CompressPreset),
     PdfProtect,
     PdfBookmarkToggle,
@@ -519,6 +525,9 @@ struct AppState {
     pdf_bookmarks: HashSet<u32>,
     pdf_anns: HashMap<u32, Vec<pdf::PdfAnnotation>>,
     pdf_dirty: bool,
+    pdf_watermark: String,
+    pdf_page_nums: bool,
+    pdf_saved_sig: Vec<(f32, f32)>,
     pdf_draw_slot: Option<usize>,
     pdf_draw_start: (f32, f32),
     pdf_draw_cur: (f32, f32),
@@ -2059,14 +2068,15 @@ impl AppState {
                 self.draw_button(c, pal, f_tiny, save_r, if self.pdf_dirty { "Save*" } else { "Save" }, self.pdf_dirty, Hit::PdfSaveEdited);
                 rx = save_r.left - 8.0;
 
-                // Markup tools pill: Sel | Hi | Und | Note | Sign | Redact
+                // Markup tools pill: Sel | Hi | Und | Txt | Note | Sign | Redact
                 let tools = [
-                    (PdfTool::Select, "Sel", 30.0),
-                    (PdfTool::Highlight, "Hi", 26.0),
-                    (PdfTool::Underline, "Und", 32.0),
-                    (PdfTool::Note, "Note", 36.0),
-                    (PdfTool::Ink, "Sign", 34.0),
-                    (PdfTool::Redact, "Redact", 46.0),
+                    (PdfTool::Select, "Sel", 28.0),
+                    (PdfTool::Highlight, "Hi", 24.0),
+                    (PdfTool::Underline, "Und", 30.0),
+                    (PdfTool::Text, "Txt", 28.0),
+                    (PdfTool::Note, "Note", 34.0),
+                    (PdfTool::Ink, "Sign", 32.0),
+                    (PdfTool::Redact, "Redact", 44.0),
                 ];
                 let tools_w: f32 = tools.iter().map(|t| t.2).sum::<f32>() + 4.0;
                 if rx - tools_w >= 260.0 {
@@ -2327,6 +2337,7 @@ impl AppState {
                                     pdf::PdfAnnotation::Highlight { .. } => format!("P{} Highlight", slot + 1),
                                     pdf::PdfAnnotation::Underline { .. } => format!("P{} Underline", slot + 1),
                                     pdf::PdfAnnotation::Note { text, .. } => format!("P{} Note: {text}", slot + 1),
+                                    pdf::PdfAnnotation::Text { text, .. } => format!("P{} Text: {text}", slot + 1),
                                     pdf::PdfAnnotation::Ink { .. } => format!("P{} Signature", slot + 1),
                                     pdf::PdfAnnotation::Redact { .. } => format!("P{} Redact", slot + 1),
                                 };
@@ -2552,6 +2563,15 @@ impl AppState {
                                 }
                             }
                         }
+                        pdf::PdfAnnotation::Text { x, y, text, color } => {
+                            let (rx, ry) = map_point_to_rot(*x, *y, rot);
+                            let nx = page_r.left + rx * pw;
+                            let ny = page_r.top + ry * ph;
+                            let col = rgba(((*color >> 16) & 0xFF) as u8, ((*color >> 8) & 0xFF) as u8, (*color & 0xFF) as u8, 0.96);
+                            let tw = (c.text_w(crate::lang::keep(text), f_body) + 10.0).clamp(30.0, (page_r.right - nx).max(30.0));
+                            let tr = Rect { left: nx, top: ny, right: (nx + tw).min(page_r.right - 2.0), bottom: (ny + 20.0).min(page_r.bottom - 2.0) };
+                            c.text(crate::lang::keep(text), f_body, tr, col);
+                        }
                         pdf::PdfAnnotation::Ink { pts, .. } => {
                             for win in pts.windows(2) {
                                 let (x0, y0) = map_point_to_rot(win[0].0, win[0].1, rot);
@@ -2648,8 +2668,10 @@ impl AppState {
             let tname = match self.pdf_tool {
                 PdfTool::Highlight => "Highlight: drag over page",
                 PdfTool::Underline => "Underline: drag over page",
+                PdfTool::Text => "Fill Text: click page to type text",
                 PdfTool::Note => "Note: click page to place sticky note",
                 PdfTool::Ink => "Sign: draw freehand ink on page",
+                PdfTool::StampSig => "Stamp Signature: click page to place saved signature",
                 PdfTool::Redact => "Redact: drag to permanently blackout on Save",
                 PdfTool::Select => "",
             };
@@ -2691,41 +2713,56 @@ impl AppState {
         if !self.pdf_more_open {
             return;
         }
-        let items: Vec<(Hit, &str)> = if has_pdf {
+        let wm_lbl = if self.pdf_watermark.trim().is_empty() {
+            "Set Watermark Text...".to_string()
+        } else {
+            format!("Watermark: {}...", self.pdf_watermark.trim())
+        };
+        let pn_lbl = if self.pdf_page_nums {
+            "Page Numbers on Save: ON".to_string()
+        } else {
+            "Page Numbers on Save: OFF".to_string()
+        };
+        let items: Vec<(Hit, String)> = if has_pdf {
             vec![
-                (Hit::PdfSaveEdited, "Save Edited PDF... (Ctrl+S)"),
-                (Hit::PdfFromClipboard, "New from Clipboard (Ctrl+N)"),
-                (Hit::PdfBookmarkToggle, "Bookmark Page (Ctrl+B)"),
-                (Hit::PdfCompress(pdf::CompressPreset::Balanced), "Compress: Balanced"),
-                (Hit::PdfCompress(pdf::CompressPreset::Compact), "Compress: Compact"),
-                (Hit::PdfCompress(pdf::CompressPreset::Small), "Compress: Small"),
-                (Hit::PdfProtect, "Protect with Password..."),
-                (Hit::PdfSplit, "Extract Pages..."),
-                (Hit::PdfMerge, "Merge PDFs..."),
+                (Hit::PdfSaveEdited, "Save Edited PDF... (Ctrl+S)".into()),
+                (Hit::PdfFromClipboard, "New from Clipboard (Ctrl+N)".into()),
+                (Hit::PdfBookmarkToggle, "Bookmark Page (Ctrl+B)".into()),
+                (Hit::PdfSaveSig, "Save Last Ink as My Signature".into()),
+                (Hit::PdfToolBtn(PdfTool::StampSig), "Stamp Saved Signature".into()),
+                (Hit::PdfStampDate, "Stamp Today's Date".into()),
+                (Hit::PdfSetWatermark, wm_lbl),
+                (Hit::PdfTogglePageNums, pn_lbl),
+                (Hit::PdfCompress(pdf::CompressPreset::Balanced), "Compress: Balanced".into()),
+                (Hit::PdfCompress(pdf::CompressPreset::Compact), "Compress: Compact".into()),
+                (Hit::PdfCompress(pdf::CompressPreset::Small), "Compress: Small".into()),
+                (Hit::PdfProtect, "Protect with Password...".into()),
+                (Hit::PdfSplit, "Extract Pages...".into()),
+                (Hit::PdfMerge, "Merge PDFs...".into()),
             ]
         } else {
             vec![
-                (Hit::PdfFromClipboard, "New from Clipboard (Ctrl+N)"),
-                (Hit::PdfMerge, "Merge PDFs..."),
+                (Hit::PdfFromClipboard, "New from Clipboard (Ctrl+N)".into()),
+                (Hit::PdfMerge, "Merge PDFs...".into()),
             ]
         };
-        let mw = 224.0;
+        let mw = 236.0;
         let mr = Rect {
             left: (anchor.right - mw).max(12.0),
             top: anchor.bottom + 6.0,
             right: anchor.right,
-            bottom: anchor.bottom + 12.0 + items.len() as f32 * 30.0,
+            bottom: anchor.bottom + 12.0 + items.len() as f32 * 28.0,
         };
         c.fill(Rect { left: mr.left - 2.0, top: mr.top + 4.0, right: mr.right + 2.0, bottom: mr.bottom + 8.0 }, 11.0, rgba(0, 0, 0, if self.dark { 0.45 } else { 0.14 }));
         c.fill(mr, 9.0, pal.card);
         c.stroke(mr, 9.0, pal.border, 1.0);
         let mut my = mr.top + 4.0;
         for (hit, lbl) in items {
-            let rr = Rect { left: mr.left + 4.0, top: my, right: mr.right - 4.0, bottom: my + 28.0 };
+            let rr = Rect { left: mr.left + 4.0, top: my, right: mr.right - 4.0, bottom: my + 26.0 };
             if self.hover == hit { c.fill(rr, 6.0, pal.control_hov); }
-            c.text(lbl, f_body, Rect { left: rr.left + 10.0, top: rr.top, right: rr.right - 8.0, bottom: rr.bottom }, pal.text);
+            c.text(crate::lang::keep(&lbl), f_body, Rect { left: rr.left + 10.0, top: rr.top, right: rr.right - 8.0, bottom: rr.bottom }, pal.text);
             self.hits.push((rr, hit));
-            my += 30.0;
+            my += 28.0;
         }
     }
 
@@ -3545,6 +3582,44 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let _ = InvalidateRect(Some(h), None, false);
                         return LRESULT(0);
                     }
+                } else if tool == PdfTool::Text {
+                    if let Some((_, src, nx, ny)) = state(|st| st.pdf_canvas_point_at(dx, dy)).flatten() {
+                        if let Some(txt) = prompt_text(h, &crate::lang::tr("Fill Text"), &crate::lang::tr("Text to place on page:"), "").filter(|s| !s.trim().is_empty()) {
+                            state(|st| {
+                                st.pdf_anns.entry(src).or_default().push(pdf::PdfAnnotation::Text {
+                                    x: nx,
+                                    y: ny,
+                                    text: txt.trim().to_string(),
+                                    color: 0x000F_172A,
+                                });
+                                st.pdf_dirty = true;
+                                st.flash_status("Text added (Ctrl+S to save)");
+                            });
+                        }
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return LRESULT(0);
+                    }
+                } else if tool == PdfTool::StampSig {
+                    if let Some((_, src, nx, ny)) = state(|st| st.pdf_canvas_point_at(dx, dy)).flatten() {
+                        state(|st| {
+                            if st.pdf_saved_sig.len() < 2 {
+                                st.flash_status("Draw with Sign first, then More -> Save Last Ink as My Signature");
+                            } else {
+                                let w_sig = 0.18f32;
+                                let h_sig = 0.065f32;
+                                let pts: Vec<(f32, f32)> = st
+                                    .pdf_saved_sig
+                                    .iter()
+                                    .map(|&(sx, sy)| ((nx + (sx - 0.5) * w_sig).clamp(0.01, 0.99), (ny + (sy - 0.5) * h_sig).clamp(0.01, 0.99)))
+                                    .collect();
+                                st.pdf_anns.entry(src).or_default().push(pdf::PdfAnnotation::Ink { pts, color: 0x001E_40AF });
+                                st.pdf_dirty = true;
+                                st.flash_status("Stamped saved signature (Ctrl+S to save)");
+                            }
+                        });
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return LRESULT(0);
+                    }
                 } else if tool != PdfTool::Select {
                     let started = state(|st| {
                         st.set_focus(Focus::None);
@@ -3888,6 +3963,10 @@ fn handle_click(h: HWND, hit: Hit) {
             | Hit::PdfSplit
             | Hit::PdfMerge
             | Hit::PdfSaveEdited
+            | Hit::PdfSaveSig
+            | Hit::PdfStampDate
+            | Hit::PdfSetWatermark
+            | Hit::PdfTogglePageNums
             | Hit::PdfFromClipboard
             | Hit::PdfBookmarkToggle
             | Hit::PdfCompress(_)
@@ -3974,7 +4053,7 @@ fn handle_click(h: HWND, hit: Hit) {
         }
         Hit::PdfSaveEdited => {
             state(|st| st.pdf_more_open = false);
-            let Some((m, order, anns)) = state(|st| {
+            let Some((m, order, anns, opts)) = state(|st| {
                 let m = st.pdf_meta.clone()?;
                 let mut ord = st.pdf_order.clone();
                 if ord.is_empty() {
@@ -3986,16 +4065,93 @@ fn handle_click(h: HWND, hit: Hit) {
                         *deg = (*deg + global_deg) % 360;
                     }
                 }
-                Some((m, ord, st.pdf_anns.clone()))
+                let opts = pdf::SavePdfOptions {
+                    watermark: (!st.pdf_watermark.trim().is_empty()).then(|| st.pdf_watermark.trim().to_string()),
+                    page_numbers: st.pdf_page_nums,
+                };
+                Some((m, ord, st.pdf_anns.clone(), opts))
             }).flatten() else { return };
             let stem = m.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Document".into());
             if let Some(out) = img::save_file_dialog(h, &format!("{stem} (Edited).pdf"), "PDF files (*.pdf)", "*.pdf") {
                 state(|st| {
                     st.status = "Saving edited PDF...".into();
                     st.pdf_dirty = false;
-                    st.spawn_job(move || Msg::PdfOpDone(pdf::save_edited_pdf(&m, &order, &anns, &out).map(written)));
+                    st.spawn_job(move || Msg::PdfOpDone(pdf::save_edited_pdf_with_opts(&m, &order, &anns, &opts, &out).map(written)));
                 });
             }
+        }
+        Hit::PdfSaveSig => {
+            state(|st| {
+                st.pdf_more_open = false;
+                let (cur_src, _) = st.slot_source(st.pdf_page as usize);
+                let found = st
+                    .pdf_anns
+                    .get(&cur_src)
+                    .and_then(|list| {
+                        list.iter().rev().find_map(|a| match a {
+                            pdf::PdfAnnotation::Ink { pts, .. } if pts.len() >= 2 => Some(pts.clone()),
+                            _ => None,
+                        })
+                    })
+                    .or_else(|| {
+                        st.pdf_anns.values().flat_map(|list| list.iter().rev()).find_map(|a| match a {
+                            pdf::PdfAnnotation::Ink { pts, .. } if pts.len() >= 2 => Some(pts.clone()),
+                            _ => None,
+                        })
+                    });
+                match found {
+                    Some(pts) => match pdf::save_signature_strokes(&pts) {
+                        Ok(norm) => {
+                            st.pdf_saved_sig = norm;
+                            st.flash_status("Saved personal signature (ready for 1-click Stamp)");
+                        }
+                        Err(e) => st.flash_status(e),
+                    },
+                    None => st.flash_status("Draw a signature with Sign tool first"),
+                }
+            });
+        }
+        Hit::PdfStampDate => {
+            state(|st| {
+                st.pdf_more_open = false;
+                let (src, _) = st.slot_source(st.pdf_page as usize);
+                let date = pdf::today_date_string();
+                st.pdf_anns.entry(src).or_default().push(pdf::PdfAnnotation::Text {
+                    x: 0.72,
+                    y: 0.88,
+                    text: date.clone(),
+                    color: 0x001E_40AF,
+                });
+                st.pdf_dirty = true;
+                st.flash_status(format!("Stamped date {date} on page {}", st.pdf_page + 1));
+            });
+        }
+        Hit::PdfSetWatermark => {
+            state(|st| st.pdf_more_open = false);
+            let cur = state(|st| st.pdf_watermark.clone()).unwrap_or_default();
+            if let Some(txt) = prompt_text(h, &crate::lang::tr("PDF Watermark"), &crate::lang::tr("Diagonal watermark text (leave empty to clear):"), &cur) {
+                state(|st| {
+                    st.pdf_watermark = txt.trim().to_string();
+                    st.pdf_dirty = true;
+                    if st.pdf_watermark.is_empty() {
+                        st.flash_status("Watermark cleared");
+                    } else {
+                        st.flash_status(format!("Watermark set: {} (applied on Ctrl+S)", st.pdf_watermark));
+                    }
+                });
+            }
+        }
+        Hit::PdfTogglePageNums => {
+            state(|st| {
+                st.pdf_more_open = false;
+                st.pdf_page_nums = !st.pdf_page_nums;
+                st.pdf_dirty = true;
+                st.flash_status(if st.pdf_page_nums {
+                    "Page numbers (1 / N) will be burned on Save"
+                } else {
+                    "Page numbers on Save disabled"
+                });
+            });
         }
         Hit::PdfCompress(preset) => {
             state(|st| st.pdf_more_open = false);
@@ -4638,6 +4794,9 @@ pub fn run() -> i32 {
         pdf_bookmarks: HashSet::new(),
         pdf_anns: HashMap::new(),
         pdf_dirty: false,
+        pdf_watermark: String::new(),
+        pdf_page_nums: false,
+        pdf_saved_sig: pdf::load_signature_strokes(),
         pdf_draw_slot: None,
         pdf_draw_start: (0.0, 0.0),
         pdf_draw_cur: (0.0, 0.0),

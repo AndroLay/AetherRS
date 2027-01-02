@@ -12,8 +12,12 @@ use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Storage::StorageFile;
 use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
 use windows::UI::Color as UiColor;
-use windows::Win32::Foundation::{GENERIC_WRITE, HGLOBAL};
-use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
+use windows::Win32::Foundation::{COLORREF, GENERIC_WRITE, HGLOBAL, RECT};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW,
+    SelectObject, SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY,
+    DIB_RGB_COLORS, DT_LEFT, DT_NOCLIP, DT_SINGLELINE, DT_TOP, TRANSPARENT,
+};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR,
     GUID_WICPixelFormat32bppBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
@@ -545,9 +549,72 @@ pub enum PdfAnnotation {
     Highlight { x: f32, y: f32, w: f32, h: f32, color: u32 },
     Underline { x: f32, y: f32, w: f32, h: f32, color: u32 },
     Note { x: f32, y: f32, text: String },
+    Text { x: f32, y: f32, text: String, color: u32 },
     Ink { pts: Vec<(f32, f32)>, color: u32 },
     /// Permanent redaction box: burns opaque black pixels over underlying content on save.
     Redact { x: f32, y: f32, w: f32, h: f32 },
+}
+
+/// Optional page stamping burned onto PDF pages when saving an edited copy.
+#[derive(Clone, Debug, Default)]
+pub struct SavePdfOptions {
+    pub watermark: Option<String>,
+    pub page_numbers: bool,
+}
+
+fn signature_store_path() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("AetherRS")
+        .join("pdf-signature.txt")
+}
+
+/// Normalize a hand-drawn ink stroke into `[0.0, 1.0]` unit space and persist it for 1-click Fill & Sign stamping.
+pub fn save_signature_strokes(pts: &[(f32, f32)]) -> Result<Vec<(f32, f32)>, String> {
+    if pts.len() < 2 {
+        return Err("Draw a signature first using the Sign tool".into());
+    }
+    let (mut min_x, mut max_x) = (f32::MAX, f32::MIN);
+    let (mut min_y, mut max_y) = (f32::MAX, f32::MIN);
+    for &(x, y) in pts {
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    let span_x = (max_x - min_x).max(0.005);
+    let span_y = (max_y - min_y).max(0.005);
+    let norm: Vec<(f32, f32)> = pts
+        .iter()
+        .map(|&(x, y)| (((x - min_x) / span_x).clamp(0.0, 1.0), ((y - min_y) / span_y).clamp(0.0, 1.0)))
+        .collect();
+    let body: String = norm.iter().map(|(x, y)| format!("{x:.4},{y:.4}\n")).collect();
+    let path = signature_store_path();
+    aether_core::save::keep(&path, body);
+    Ok(norm)
+}
+
+/// Load the user's saved Fill & Sign signature stroke (normalized `[0.0, 1.0]`).
+pub fn load_signature_strokes() -> Vec<(f32, f32)> {
+    let Ok(txt) = std::fs::read_to_string(signature_store_path()) else {
+        return Vec::new();
+    };
+    txt.lines()
+        .filter_map(|line| {
+            let (a, b) = line.trim().split_once(',')?;
+            let x: f32 = a.parse().ok()?;
+            let y: f32 = b.parse().ok()?;
+            Some((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)))
+        })
+        .collect()
+}
+
+/// Format today's local date as `YYYY-MM-DD` via Win32 `GetLocalTime`.
+pub fn today_date_string() -> String {
+    // SAFETY: GetLocalTime writes to a valid local SYSTEMTIME struct.
+    let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -675,6 +742,97 @@ fn blend_px(dst: u32, color: u32, alpha: f32) -> u32 {
     0xFF00_0000 | (r << 16) | (g << 8) | b
 }
 
+/// Rasterize crisp GDI text directly into `im` using a temporary top-down DIB mask (supports angled watermarks).
+fn burn_text_gdi(im: &mut BgraImage, x: i32, y: i32, text: &str, font_px: i32, color: u32, alpha: f32, angle_tenths: i32) {
+    if text.is_empty() || im.w == 0 || im.h == 0 {
+        return;
+    }
+    let fpx = font_px.clamp(12, 160);
+    let bw = ((text.chars().count() as i32 * fpx * 2) / 3 + fpx * 3).clamp(64, im.w as i32);
+    let bh = if angle_tenths != 0 { bw.min(im.h as i32).max(fpx * 3) } else { (fpx * 2).clamp(24, im.h as i32) };
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: bw,
+            biHeight: -bh,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: GDI DC, DIB section, and font are created, selected, drawn, and released cleanly within this block.
+    unsafe {
+        let hdc = CreateCompatibleDC(None);
+        if hdc.is_invalid() {
+            return;
+        }
+        let Ok(hbmp) = CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(hdc);
+            return;
+        };
+        if !bits.is_null() {
+            let old_bmp = SelectObject(hdc, hbmp.into());
+            let slice = std::slice::from_raw_parts_mut(bits as *mut u32, (bw * bh) as usize);
+            slice.fill(0);
+            let font = CreateFontW(
+                -fpx,
+                0,
+                angle_tenths,
+                angle_tenths,
+                if angle_tenths != 0 { 700 } else { 600 },
+                0,
+                0,
+                0,
+                windows::Win32::Graphics::Gdi::FONT_CHARSET(0),
+                windows::Win32::Graphics::Gdi::FONT_OUTPUT_PRECISION(0),
+                windows::Win32::Graphics::Gdi::FONT_CLIP_PRECISION(0),
+                CLEARTYPE_QUALITY,
+                0,
+                w!("Segoe UI"),
+            );
+            let old_font = SelectObject(hdc, font.into());
+            let _ = SetBkMode(hdc, TRANSPARENT);
+            let _ = SetTextColor(hdc, COLORREF(0x00FF_FFFF));
+            let mut rc = if angle_tenths != 0 {
+                RECT { left: bw / 8, top: (bh * 3) / 4, right: bw, bottom: bh }
+            } else {
+                RECT { left: 2, top: 2, right: bw - 2, bottom: bh - 2 }
+            };
+            let _ = DrawTextW(hdc, &mut wide, &mut rc, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOCLIP);
+            let _ = SelectObject(hdc, old_font);
+            let _ = DeleteObject(font.into());
+            let _ = SelectObject(hdc, old_bmp);
+
+            let (iw, ih) = (im.w as i32, im.h as i32);
+            for sy in 0..bh {
+                let dy = y + sy;
+                if dy < 0 || dy >= ih {
+                    continue;
+                }
+                let src_row = (sy * bw) as usize;
+                let dst_row = (dy * iw) as usize;
+                for sx in 0..bw {
+                    let dx = x + sx;
+                    if dx < 0 || dx >= iw {
+                        continue;
+                    }
+                    let px = slice[src_row + sx as usize];
+                    let lum = (((px >> 16) & 0xFF).max((px >> 8) & 0xFF).max(px & 0xFF)) as f32 / 255.0;
+                    if lum > 0.04 {
+                        im.px[dst_row + dx as usize] = blend_px(im.px[dst_row + dx as usize], color, lum * alpha);
+                    }
+                }
+            }
+        }
+        let _ = DeleteObject(hbmp.into());
+        let _ = DeleteDC(hdc);
+    }
+}
+
 fn burn_annotations(im: &mut BgraImage, anns: &[PdfAnnotation]) {
     let (w, h) = (im.w as i32, im.h as i32);
     if w <= 0 || h <= 0 {
@@ -738,6 +896,12 @@ fn burn_annotations(im: &mut BgraImage, anns: &[PdfAnnotation]) {
                 fill_box(&mut im.px, nx + 4, ny + sz / 3, nx + sz - 4, ny + sz / 3 + 2, 0x00422006, 0.9);
                 fill_box(&mut im.px, nx + 4, ny + (sz * 2) / 3, nx + sz - 7, ny + (sz * 2) / 3 + 2, 0x00422006, 0.9);
             }
+            PdfAnnotation::Text { x, y, text, color } => {
+                let nx = (*x * w as f32) as i32;
+                let ny = (*y * h as f32) as i32;
+                let fpx = (h / 56).clamp(16, 36);
+                burn_text_gdi(im, nx, ny, text, fpx, *color, 0.96, 0);
+            }
             PdfAnnotation::Ink { pts, color } => {
                 let rad = (w / 520).clamp(1, 3);
                 for win in pts.windows(2) {
@@ -768,20 +932,33 @@ fn burn_annotations(im: &mut BgraImage, anns: &[PdfAnnotation]) {
     }
 }
 
-/// Save edited PDF (reordered/deleted/permanently rotated pages, plus optional markups & permanent redactions).
-/// Uses lossless `pdfcopy::write_with_ops` whenever no annotations/redactions need to be baked onto pixels.
+/// Save edited PDF (reordered/deleted/permanently rotated pages, plus optional markups, redactions, watermark & page numbers).
+/// Uses lossless `pdfcopy::write_with_ops` whenever no pixel stamping is requested.
 pub fn save_edited_pdf(
     meta: &PdfMeta,
     order: &[(u32, u16)],
     annotations: &HashMap<u32, Vec<PdfAnnotation>>,
     out: &Path,
 ) -> Result<Written, String> {
+    save_edited_pdf_with_opts(meta, order, annotations, &SavePdfOptions::default(), out)
+}
+
+pub fn save_edited_pdf_with_opts(
+    meta: &PdfMeta,
+    order: &[(u32, u16)],
+    annotations: &HashMap<u32, Vec<PdfAnnotation>>,
+    opts: &SavePdfOptions,
+    out: &Path,
+) -> Result<Written, String> {
     if order.is_empty() {
         return Err("Cannot save a PDF with zero pages".into());
     }
-    let has_marks = order
-        .iter()
-        .any(|(pg, _)| annotations.get(pg).is_some_and(|v| !v.is_empty()));
+    let wm = opts.watermark.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let has_marks = wm.is_some()
+        || opts.page_numbers
+        || order
+            .iter()
+            .any(|(pg, _)| annotations.get(pg).is_some_and(|v| !v.is_empty()));
 
     if !has_marks {
         let lossless = safely(out, |to| {
@@ -808,10 +985,11 @@ pub fn save_edited_pdf(
         }
     }
 
+    let total_pages = order.len();
     safely(out, |to| {
         let mut f = PictureFile::new(to).map_err(|e| write_error(&e))?;
         let doc = open_pdf_doc(&meta.path, meta.password.as_deref())?;
-        for &(page, rot_deg) in order {
+        for (slot_idx, &(page, rot_deg)) in order.iter().enumerate() {
             let (mut im, mut wide, mut high) = render_doc_page(&doc, page, 1650)?;
             if let Some(anns) = annotations.get(&page) {
                 burn_annotations(&mut im, anns);
@@ -822,6 +1000,20 @@ pub fn save_edited_pdf(
                 if steps % 2 == 1 {
                     std::mem::swap(&mut wide, &mut high);
                 }
+            }
+            if let Some(wm_text) = wm {
+                let fpx = (im.w as i32 / 14).clamp(36, 128);
+                let x = (im.w as i32 / 7).max(20);
+                let y = (im.h as i32 / 5).max(40);
+                burn_text_gdi(&mut im, x, y, wm_text, fpx, 0x0064_748B, 0.22, 350);
+            }
+            if opts.page_numbers {
+                let lbl = format!("{} / {}", slot_idx + 1, total_pages);
+                let fpx = (im.h as i32 / 64).clamp(16, 28);
+                let est_w = (lbl.len() as i32 * fpx * 6) / 10;
+                let x = ((im.w as i32 - est_w) / 2).max(16);
+                let y = (im.h as i32 - fpx * 2).max(16);
+                burn_text_gdi(&mut im, x, y, &lbl, fpx, 0x0033_4155, 0.85, 0);
             }
             f.add(&img::encode_jpeg_bytes(&im)?, im.w, im.h, wide, high).map_err(|e| write_error(&e))?;
         }

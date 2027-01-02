@@ -68,6 +68,10 @@ enum Tool {
     Highlighter,
     RectShape,
     Arrow,
+    Pixelate,
+    StepCallout,
+    TextLabel,
+    Crop,
     Eraser,
     PickColor,
 }
@@ -83,8 +87,11 @@ enum Hit {
     /// Narrow window: one swatch; a click takes the next color.
     ColorNext,
     SizeNext,
+    Beautify,
+    PinToScreen,
     Text,
     Undo,
+    Redo,
     Copy,
     Save,
 }
@@ -101,6 +108,7 @@ const SWATCHES: &[(u8, u8, u8)] = &[
 
 const SIZES: &[i32] = &[3, 6, 12, 20];
 
+#[derive(Clone)]
 struct ImageBuf {
     w: i32,
     h: i32,
@@ -167,6 +175,455 @@ impl ImageBuf {
             self.draw_line(x1, y1, hx, hy, rad, rgb, 1.0);
         }
     }
+
+    /// Permanently pixelate a rectangular region to redact sensitive details.
+    fn pixelate_rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, block: i32) {
+        let lx = x0.min(x1).clamp(0, self.w);
+        let rx = x0.max(x1).clamp(0, self.w);
+        let ty = y0.min(y1).clamp(0, self.h);
+        let by = y0.max(y1).clamp(0, self.h);
+        let bs = block.clamp(6, 36);
+        let mut y = ty;
+        while y < by {
+            let y_end = (y + bs).min(by);
+            let mut x = lx;
+            while x < rx {
+                let x_end = (x + bs).min(rx);
+                let (mut sr, mut sg, mut sb, mut cnt) = (0u64, 0u64, 0u64, 0u64);
+                for yy in y..y_end {
+                    let row = (yy * self.w) as usize;
+                    for xx in x..x_end {
+                        let p = self.px[row + xx as usize];
+                        sr += ((p >> 16) & 0xFF) as u64;
+                        sg += ((p >> 8) & 0xFF) as u64;
+                        sb += (p & 0xFF) as u64;
+                        cnt += 1;
+                    }
+                }
+                if cnt > 0 {
+                    let col = 0xFF00_0000
+                        | (((sr / cnt) as u32) << 16)
+                        | (((sg / cnt) as u32) << 8)
+                        | ((sb / cnt) as u32);
+                    for yy in y..y_end {
+                        let row = (yy * self.w) as usize;
+                        for xx in x..x_end {
+                            self.px[row + xx as usize] = col;
+                        }
+                    }
+                }
+                x = x_end;
+            }
+            y = y_end;
+        }
+    }
+
+    /// Draw a crisp numbered step badge (`1`, `2`, `3`...) centered at `(cx, cy)`.
+    fn draw_step_badge(&mut self, cx: i32, cy: i32, num: u32, rgb: (u8, u8, u8), rad: i32) {
+        let r = rad.clamp(14, 28);
+        self.draw_disc(cx, cy + 2, r + 2, (0, 0, 0), 0.30);
+        self.draw_disc(cx, cy, r + 2, (255, 255, 255), 1.0);
+        self.draw_disc(cx, cy, r, rgb, 1.0);
+        let text = num.to_string();
+        let lum = 0.299 * rgb.0 as f32 + 0.587 * rgb.1 as f32 + 0.114 * rgb.2 as f32;
+        let fg = if lum > 165.0 { (16, 16, 22) } else { (255, 255, 255) };
+        let scale = (r / 7).max(2);
+        let gw = 5 * scale;
+        let gh = 7 * scale;
+        let gap = scale;
+        let total_w = text.len() as i32 * (gw + gap) - gap;
+        let mut x0 = cx - total_w / 2;
+        let y0 = cy - gh / 2;
+        for ch in text.chars() {
+            let rows = digit_bitmap(ch);
+            for (ry, &bits) in rows.iter().enumerate() {
+                for rx in 0..5 {
+                    if (bits >> (4 - rx)) & 1 != 0 {
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                self.blend_px(x0 + rx * scale + sx, y0 + ry as i32 * scale + sy, fg.0, fg.1, fg.2, 1.0);
+                            }
+                        }
+                    }
+                }
+            }
+            x0 += gw + gap;
+        }
+    }
+
+    /// Render a text label pill directly into the image using GDI ClearType font rasterization.
+    fn draw_text_label(&mut self, x: i32, y: i32, text: &str, rgb: (u8, u8, u8), font_px: i32) {
+        use windows::Win32::Graphics::Gdi::{
+            CreateFontW, DrawTextW, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+            DEFAULT_CHARSET, DEFAULT_PITCH, DT_CALCRECT, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE,
+            FF_SWISS, FW_SEMIBOLD, OUT_DEFAULT_PRECIS, TRANSPARENT,
+        };
+        if text.trim().is_empty() || self.w <= 0 || self.h <= 0 {
+            return;
+        }
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let pad_x = 12;
+        let pad_y = 6;
+        // SAFETY: local offscreen GDI DIB + HFONT cleaned up before returning.
+        unsafe {
+            let sdc = GetDC(None);
+            let mdc = CreateCompatibleDC(Some(sdc));
+            let face = to_wide_z("Segoe UI");
+            let hf = CreateFontW(
+                -font_px.clamp(14, 48),
+                0,
+                0,
+                0,
+                FW_SEMIBOLD.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
+                pcw(&face),
+            );
+            let old_f = SelectObject(mdc, hf.into());
+            let mut mrc = RECT::default();
+            let mut tmp_w = wide.clone();
+            let _ = DrawTextW(mdc, &mut tmp_w, &mut mrc, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+            let bw = (mrc.right - mrc.left + pad_x * 2).clamp(24, self.w.min(1600));
+            let bh = (mrc.bottom - mrc.top + pad_y * 2).clamp(20, self.h.min(200));
+            let bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: bw,
+                    biHeight: -bh,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            if let Ok(bmp) = CreateDIBSection(Some(mdc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                let old_b = SelectObject(mdc, bmp.into());
+                let slice = std::slice::from_raw_parts_mut(bits as *mut u32, (bw * bh) as usize);
+                // Solid dark translucent-look backing pill for crisp readability on any screenshot.
+                let bg = 0xFF14_1224u32;
+                slice.fill(bg);
+                let _ = SetBkMode(mdc, TRANSPARENT);
+                let _ = SetTextColor(
+                    mdc,
+                    windows::Win32::Foundation::COLORREF(
+                        u32::from(rgb.0) | (u32::from(rgb.1) << 8) | (u32::from(rgb.2) << 16),
+                    ),
+                );
+                let mut drc = RECT { left: pad_x, top: pad_y, right: bw - pad_x, bottom: bh - pad_y };
+                let mut draw_w = wide;
+                let _ = DrawTextW(mdc, &mut draw_w, &mut drc, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+                let _ = GdiFlush();
+                let rad = 8.0f32;
+                let ox = x.clamp(0, (self.w - bw).max(0));
+                let oy = y.clamp(0, (self.h - bh).max(0));
+                for yy in 0..bh {
+                    for xx in 0..bw {
+                        let dx = (rad - xx as f32).max(0.0).max(xx as f32 - (bw as f32 - 1.0 - rad));
+                        let dy = (rad - yy as f32).max(0.0).max(yy as f32 - (bh as f32 - 1.0 - rad));
+                        if dx * dx + dy * dy > rad * rad {
+                            continue;
+                        }
+                        let p = slice[(yy * bw + xx) as usize];
+                        let is_border = xx == 0 || yy == 0 || xx == bw - 1 || yy == bh - 1;
+                        let (r, g, b, a) = if is_border {
+                            (rgb.0, rgb.1, rgb.2, 0.85)
+                        } else if (p & 0x00FF_FFFF) == (bg & 0x00FF_FFFF) {
+                            (20, 18, 36, 0.88)
+                        } else {
+                            (((p >> 16) & 0xFF) as u8, ((p >> 8) & 0xFF) as u8, (p & 0xFF) as u8, 1.0)
+                        };
+                        self.blend_px(ox + xx, oy + yy, r, g, b, a);
+                    }
+                }
+                SelectObject(mdc, old_b);
+                let _ = DeleteObject(bmp.into());
+            }
+            SelectObject(mdc, old_f);
+            let _ = DeleteObject(hf.into());
+            let _ = DeleteDC(mdc);
+            ReleaseDC(None, sdc);
+        }
+    }
+
+    /// Crop the image buffer to `[x0..x1, y0..y1]`.
+    fn cropped(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> Option<ImageBuf> {
+        let lx = x0.min(x1).clamp(0, self.w);
+        let rx = x0.max(x1).clamp(0, self.w);
+        let ty = y0.min(y1).clamp(0, self.h);
+        let by = y0.max(y1).clamp(0, self.h);
+        let cw = rx - lx;
+        let ch = by - ty;
+        if cw < 16 || ch < 16 {
+            return None;
+        }
+        let mut px = vec![0u32; (cw * ch) as usize];
+        for y in 0..ch {
+            let src = ((ty + y) * self.w + lx) as usize;
+            let dst = (y * cw) as usize;
+            px[dst..dst + cw as usize].copy_from_slice(&self.px[src..src + cw as usize]);
+        }
+        Some(ImageBuf { w: cw, h: ch, px })
+    }
+
+    /// 1-click Beautify: add rounded corners, soft drop shadow, and an Obsidian Aurora gradient backdrop.
+    fn beautified(&self) -> ImageBuf {
+        let pad = ((self.w.min(self.h) / 14).clamp(28, 72)) as i32;
+        let nw = self.w + pad * 2;
+        let nh = self.h + pad * 2;
+        let mut out = vec![0u32; (nw * nh) as usize];
+        let wf = (nw - 1).max(1) as f32;
+        let hf = (nh - 1).max(1) as f32;
+        // 1. Rich diagonal Aurora / Obsidian gradient backdrop
+        for y in 0..nh {
+            let ty = y as f32 / hf;
+            let row = (y * nw) as usize;
+            for x in 0..nw {
+                let tx = x as f32 / wf;
+                let t = (tx * 0.6 + ty * 0.4).clamp(0.0, 1.0);
+                let r = (24.0 + 92.0 * (1.0 - t) + 28.0 * ty).clamp(0.0, 255.0) as u32;
+                let g = (18.0 + 44.0 * (1.0 - t) + 64.0 * tx).clamp(0.0, 255.0) as u32;
+                let b = (56.0 + 160.0 * (1.0 - t) + 78.0 * tx).clamp(0.0, 255.0) as u32;
+                out[row + x as usize] = 0xFF00_0000 | (r << 16) | (g << 8) | b;
+            }
+        }
+        // 2. Soft drop shadow beneath screenshot card
+        let sh_rad = 18.0f32;
+        let card_rad = 12.0f32;
+        for y in (pad - 8).max(0)..(pad + self.h + 26).min(nh) {
+            let row = (y * nw) as usize;
+            for x in (pad - 18).max(0)..(pad + self.w + 18).min(nw) {
+                let cx = (x - pad).clamp(0, self.w - 1) + pad;
+                let cy = (y - (pad + 10)).clamp(0, self.h - 1) + pad + 10;
+                let dist = (((x - cx) * (x - cx) + (y - cy) * (y - cy)) as f32).sqrt();
+                if dist < sh_rad {
+                    let a = ((1.0 - dist / sh_rad).powf(2.0) * 0.45).clamp(0.0, 0.45);
+                    let dst = out[row + x as usize];
+                    let inv = 1.0 - a;
+                    let r = (((dst >> 16) & 0xFF) as f32 * inv) as u32;
+                    let g = (((dst >> 8) & 0xFF) as f32 * inv) as u32;
+                    let b = ((dst & 0xFF) as f32 * inv) as u32;
+                    out[row + x as usize] = 0xFF00_0000 | (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+        // 3. Blit screenshot with smooth rounded corners + subtle 1px highlight border
+        for y in 0..self.h {
+            let srow = (y * self.w) as usize;
+            let drow = ((pad + y) * nw + pad) as usize;
+            for x in 0..self.w {
+                let dx = (card_rad - x as f32).max(0.0).max(x as f32 - (self.w as f32 - 1.0 - card_rad));
+                let dy = (card_rad - y as f32).max(0.0).max(y as f32 - (self.h as f32 - 1.0 - card_rad));
+                let d2 = dx * dx + dy * dy;
+                if d2 > (card_rad + 0.5) * (card_rad + 0.5) {
+                    continue;
+                }
+                let p = self.px[srow + x as usize];
+                if d2 > (card_rad - 0.8).max(0.0).powi(2) {
+                    let a = ((card_rad + 0.5 - d2.sqrt()) / 1.3).clamp(0.0, 1.0);
+                    let dst = out[drow + x as usize];
+                    let mix = |s: u32| {
+                        let sv = ((p >> s) & 0xFF) as f32;
+                        let dv = ((dst >> s) & 0xFF) as f32;
+                        (sv * a + dv * (1.0 - a)).round().clamp(0.0, 255.0) as u32
+                    };
+                    out[drow + x as usize] = 0xFF00_0000 | (mix(16) << 16) | (mix(8) << 8) | mix(0);
+                } else {
+                    out[drow + x as usize] = p | 0xFF00_0000;
+                }
+            }
+        }
+        ImageBuf { w: nw, h: nh, px: out }
+    }
+}
+
+fn digit_bitmap(ch: char) -> [u8; 7] {
+    match ch {
+        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+        '6' => [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
+        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110],
+        _ => [0; 7],
+    }
+}
+
+const PIN_CLASS: &str = "AetherRSSnipPin";
+
+struct PinData {
+    img: ImageBuf,
+    alpha: u8,
+}
+
+unsafe extern "system" fn pin_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_NCHITTEST => {
+            // Allow dragging anywhere on the pinned screenshot (and resizing at 6px border).
+            let mut rc = RECT::default();
+            // SAFETY: queries rect of our pinned window.
+            let _ = unsafe { GetWindowRect(h, &mut rc) };
+            let x = (lp.0 & 0xFFFF) as i16 as i32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let m = 7;
+            let l = x - rc.left < m;
+            let r = rc.right - x < m;
+            let t = y - rc.top < m;
+            let b = rc.bottom - y < m;
+            let code = match (l, r, t, b) {
+                (true, _, true, _) => HTTOPLEFT,
+                (_, true, true, _) => HTTOPRIGHT,
+                (true, _, _, true) => HTBOTTOMLEFT,
+                (_, true, _, true) => HTBOTTOMRIGHT,
+                (true, _, _, _) => HTLEFT,
+                (_, true, _, _) => HTRIGHT,
+                (_, _, true, _) => HTTOP,
+                (_, _, _, true) => HTBOTTOM,
+                _ => HTCAPTION,
+            };
+            return LRESULT(code as isize);
+        }
+        WM_MOUSEWHEEL => {
+            // Scroll wheel adjusts pinned screenshot opacity (30%..100%).
+            let delta = ((wp.0 >> 16) as u16 as i16) / 120;
+            // SAFETY: GWLP_USERDATA holds our boxed PinData for the lifetime of this window.
+            let ptr = unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } as *mut PinData;
+            if !ptr.is_null() {
+                let data = unsafe { &mut *ptr };
+                data.alpha = (data.alpha as i32 + delta as i32 * 18).clamp(75, 255) as u8;
+                let _ = unsafe { SetLayeredWindowAttributes(h, windows::Win32::Foundation::COLORREF(0), data.alpha, LWA_ALPHA) };
+            }
+            return LRESULT(0);
+        }
+        WM_NCRBUTTONUP | WM_RBUTTONUP | WM_NCLBUTTONDBLCLK | WM_LBUTTONDBLCLK => {
+            // SAFETY: closes our own pinned overlay window on right-click or double-click.
+            let _ = unsafe { DestroyWindow(h) };
+            return LRESULT(0);
+        }
+        WM_KEYDOWN if wp.0 as u16 == 0x1B => {
+            let _ = unsafe { DestroyWindow(h) };
+            return LRESULT(0);
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            // SAFETY: BeginPaint/EndPaint on our pinned window.
+            let hdc = unsafe { BeginPaint(h, &mut ps) };
+            let ptr = unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } as *const PinData;
+            if !ptr.is_null() {
+                let data = unsafe { &*ptr };
+                let mut cr = RECT::default();
+                let _ = unsafe { GetClientRect(h, &mut cr) };
+                let dw = (cr.right - cr.left).max(1);
+                let dh = (cr.bottom - cr.top).max(1);
+                let bi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: data.img.w,
+                        biHeight: -data.img.h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                unsafe {
+                    let _ = SetStretchBltMode(hdc, HALFTONE);
+                    let _ = SetBrushOrgEx(hdc, 0, 0, None);
+                    StretchDIBits(
+                        hdc,
+                        0,
+                        0,
+                        dw,
+                        dh,
+                        0,
+                        0,
+                        data.img.w,
+                        data.img.h,
+                        Some(data.img.px.as_ptr() as *const c_void),
+                        &bi,
+                        DIB_RGB_COLORS,
+                        SRCCOPY,
+                    );
+                }
+            }
+            let _ = unsafe { EndPaint(h, &ps) };
+            return LRESULT(0);
+        }
+        WM_NCDESTROY => {
+            // SAFETY: reclaim PinData allocated in spawn_pinned_window.
+            let ptr = unsafe { SetWindowLongPtrW(h, GWLP_USERDATA, 0) } as *mut PinData;
+            if !ptr.is_null() {
+                drop(unsafe { Box::from_raw(ptr) });
+            }
+        }
+        _ => {}
+    }
+    // SAFETY: default Win32 forwarding.
+    unsafe { DefWindowProcW(h, msg, wp, lp) }
+}
+
+/// Spawn an always-on-top floating window displaying a copy of `img` (drag anywhere, wheel for opacity, right-click/dblclick/Esc to close).
+fn spawn_pinned_window(img: ImageBuf) -> bool {
+    // SAFETY: registers class and creates a layered topmost window on this UI thread.
+    unsafe {
+        let inst = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
+        let cls = to_wide_z(PIN_CLASS);
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+            lpfnWndProc: Some(pin_wnd_proc),
+            hInstance: inst.into(),
+            hCursor: LoadCursorW(None, IDC_SIZEALL).unwrap_or_default(),
+            lpszClassName: pcw(&cls),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        let sw = GetSystemMetrics(SM_CXSCREEN).max(640);
+        let sh = GetSystemMetrics(SM_CYSCREEN).max(480);
+        let scale = ((sw as f32 * 0.55) / img.w.max(1) as f32)
+            .min((sh as f32 * 0.55) / img.h.max(1) as f32)
+            .min(1.0);
+        let pw = (img.w as f32 * scale).round().max(120.0) as i32;
+        let ph = (img.h as f32 * scale).round().max(80.0) as i32;
+        let x = ((sw - pw) / 2).max(20);
+        let y = ((sh - ph) / 2).max(20);
+        let title = to_wide_z("Pinned Screenshot");
+        let Ok(hwnd) = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+            pcw(&cls),
+            pcw(&title),
+            WS_POPUP | WS_VISIBLE | WS_BORDER,
+            x,
+            y,
+            pw,
+            ph,
+            None,
+            None,
+            Some(inst.into()),
+            None,
+        ) else {
+            return false;
+        };
+        let boxed = Box::into_raw(Box::new(PinData { img, alpha: 245 }));
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, boxed as isize);
+        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 245, LWA_ALPHA);
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        true
+    }
 }
 
 struct AppState {
@@ -185,7 +642,9 @@ struct AppState {
     h: f32,
     img: Option<ImageBuf>,
     base_px: Vec<u32>, // original unannotated pixels for eraser
-    undo: Vec<Vec<u32>>,
+    undo: Vec<ImageBuf>,
+    redo: Vec<ImageBuf>,
+    step_num: u32,
     tool: Tool,
     color_idx: usize,
     size_idx: usize,
@@ -668,7 +1127,19 @@ impl AppState {
         self.base_px = img.px.clone();
         self.img = Some(img);
         self.undo.clear();
+        self.redo.clear();
+        self.step_num = 1;
         self.status = status.into();
+    }
+
+    fn push_undo(&mut self) {
+        if let Some(img) = &self.img {
+            self.undo.push(img.clone());
+            if self.undo.len() > 24 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
     }
 
     fn canvas_fit_rect(&self) -> Option<(Rect, f32)> {
@@ -771,6 +1242,11 @@ impl AppState {
                     c.line(cx + 7.0, cy - 7.0, cx - 0.5, cy - 7.0, ink, 1.6);
                     c.line(cx + 7.0, cy - 7.0, cx + 7.0, cy + 0.5, ink, 1.6);
                 }
+                Hit::Tool(Tool::StepCallout) => {
+                    c.stroke(Rect { left: cx - 8.0, top: cy - 8.0, right: cx + 8.0, bottom: cy + 8.0 }, 8.0, ink, 1.5);
+                    c.text(&format!("{}", self.step_num.min(99)), &f_chip, r, ink);
+                }
+                Hit::Tool(Tool::TextLabel) => c.text("A", &f_btn, r, ink),
                 _ => c.text(glyph, &f_ico, r, ink),
             }
             hits.push((r, hit));
@@ -804,54 +1280,63 @@ impl AppState {
             (Tool::Highlighter, "\u{E7E6}"),
             (Tool::RectShape, ""),
             (Tool::Arrow, ""),
+            (Tool::Pixelate, "\u{E80A}"),
+            (Tool::StepCallout, ""),
+            (Tool::TextLabel, ""),
+            (Tool::Crop, "\u{E7A8}"),
             (Tool::Eraser, "\u{E75C}"),
             (Tool::PickColor, "\u{EF3C}"),
         ] {
             draw_ico(&mut hits, x, glyph, !self.text_on && self.tool == t, true, Hit::Tool(t));
-            x += 38.0;
+            x += 36.0;
         }
-        x += 5.0;
+        x += 4.0;
         sep(x);
-        x += 9.0;
+        x += 7.0;
         // All swatches need room next to the right-aligned mode & action buttons; narrow windows cycle one swatch.
-        let all = x + SWATCHES.len() as f32 * 26.0 + 44.0 <= self.w - 188.0;
+        let right_zone = 294.0;
+        let all = x + SWATCHES.len() as f32 * 24.0 + 40.0 <= self.w - right_zone;
         for (i, &(r, g, b)) in SWATCHES.iter().enumerate() {
             if !all && i != self.color_idx {
                 continue;
             }
-            let sr = Rect { left: x, top: 14.0, right: x + 24.0, bottom: 38.0 };
+            let sr = Rect { left: x, top: 14.0, right: x + 22.0, bottom: 38.0 };
             let s_hot = hover == Some(hits.len());
             if s_hot && self.color_idx != i {
-                c.stroke(Rect { left: x + 1.0, top: 15.0, right: x + 23.0, bottom: 37.0 }, 11.0, border, 1.5);
+                c.stroke(Rect { left: x + 1.0, top: 15.0, right: x + 21.0, bottom: 37.0 }, 10.0, border, 1.5);
             }
-            c.circle(x + 12.0, 26.0, 9.0, border);
-            c.circle(x + 12.0, 26.0, 8.0, rgba(r, g, b, 1.0));
+            c.circle(x + 11.0, 26.0, 8.5, border);
+            c.circle(x + 11.0, 26.0, 7.5, rgba(r, g, b, 1.0));
             if self.color_idx == i {
-                c.stroke(Rect { left: x + 0.5, top: 14.5, right: x + 23.5, bottom: 37.5 }, 11.5, accent, 2.0);
+                c.stroke(Rect { left: x + 0.5, top: 14.5, right: x + 21.5, bottom: 37.5 }, 10.5, accent, 2.0);
             }
             hits.push((sr, if all { Hit::Color(i) } else { Hit::ColorNext }));
-            x += 26.0;
+            x += 24.0;
         }
-        x += 6.0;
+        x += 4.0;
         // Line width pill, shown as a dot of that size.
-        let zr = Rect { left: x, top: 9.0, right: x + 36.0, bottom: 43.0 };
+        let zr = Rect { left: x, top: 9.0, right: x + 34.0, bottom: 43.0 };
         let z_hot = hover == Some(hits.len());
         c.fill(zr, 7.0, if z_hot { btn_hov } else { btn_bg });
         c.stroke(zr, 7.0, if z_hot { border } else { line }, 1.0);
-        c.circle(x + 18.0, 26.0, 1.8 + self.size_idx as f32 * 2.1, text);
+        c.circle(x + 17.0, 26.0, 1.8 + self.size_idx as f32 * 2.1, text);
         hits.push((zr, Hit::SizeNext));
 
-        // Clean dividers + right-aligned Text OCR toggle | Undo / Copy / Save action buttons.
+        // Clean dividers + right-aligned Beautify / Pin / Text OCR | Undo / Redo / Copy / Save action buttons.
         let has_img = self.img.is_some();
         let has_undo = !self.undo.is_empty();
-        if x + 42.0 < self.w - 180.0 {
-            sep(self.w - 180.0);
+        let has_redo = !self.redo.is_empty();
+        if x + 38.0 < self.w - 284.0 {
+            sep(self.w - 284.0);
         }
-        draw_ico(&mut hits, self.w - 172.0, "\u{E8D2}", self.text_on, has_img, Hit::Text);
-        sep(self.w - 129.0);
-        draw_ico(&mut hits, self.w - 122.0, "\u{E7A7}", false, has_undo, Hit::Undo);
-        draw_ico(&mut hits, self.w - 84.0, "\u{E8C8}", false, has_img, Hit::Copy);
-        draw_ico(&mut hits, self.w - 46.0, "\u{E74E}", false, has_img, Hit::Save);
+        draw_ico(&mut hits, self.w - 278.0, "\u{F4A5}", false, has_img, Hit::Beautify);
+        draw_ico(&mut hits, self.w - 242.0, "\u{E718}", false, has_img, Hit::PinToScreen);
+        draw_ico(&mut hits, self.w - 206.0, "\u{E8D2}", self.text_on, has_img, Hit::Text);
+        sep(self.w - 165.0);
+        draw_ico(&mut hits, self.w - 158.0, "\u{E7A7}", false, has_undo, Hit::Undo);
+        draw_ico(&mut hits, self.w - 120.0, "\u{E7A6}", false, has_redo, Hit::Redo);
+        draw_ico(&mut hits, self.w - 82.0, "\u{E8C8}", false, has_img, Hit::Copy);
+        draw_ico(&mut hits, self.w - 44.0, "\u{E74E}", false, has_img, Hit::Save);
 
         // Landing state when no image is loaded
         if self.img.is_none() {
@@ -900,12 +1385,19 @@ impl AppState {
             Hit::Tool(Tool::Highlighter) => "Highlighter tool".into(),
             Hit::Tool(Tool::RectShape) => "Rectangle outline tool".into(),
             Hit::Tool(Tool::Arrow) => "Arrow callout tool".into(),
+            Hit::Tool(Tool::Pixelate) => "Pixelate / blur sensitive area (drag box)".into(),
+            Hit::Tool(Tool::StepCallout) => format!("Numbered step badge (next: {}) — click on image", self.step_num),
+            Hit::Tool(Tool::TextLabel) => "Add text label pill — click on image".into(),
+            Hit::Tool(Tool::Crop) => "Crop image — drag selection box".into(),
             Hit::Tool(Tool::Eraser) => "Eraser tool".into(),
             Hit::Tool(Tool::PickColor) => "Pick a color from the picture (or press C anywhere)".into(),
             Hit::Color(_) => "Stroke color".into(),
             Hit::ColorNext => "Cycle stroke color".into(),
             Hit::SizeNext => format!("Line width: {} px (click to cycle)", SIZES[self.size_idx]),
+            Hit::Beautify => "Beautify with rounded frame, shadow & gradient backdrop".into(),
+            Hit::PinToScreen => "Pin screenshot floating always-on-top (Ctrl+P)".into(),
             Hit::Undo => "Undo last edit (Ctrl+Z)".into(),
+            Hit::Redo => "Redo edit (Ctrl+Y)".into(),
             Hit::Text => "Select & copy text in picture (Ctrl+T)".into(),
             Hit::Copy if self.words.is_some() => "Copy selected text (Ctrl+C)".into(),
             Hit::Copy => "Copy image to clipboard (Ctrl+C)".into(),
@@ -920,6 +1412,10 @@ impl AppState {
                     Tool::Highlighter => "Highlighter",
                     Tool::RectShape => "Rectangle",
                     Tool::Arrow => "Arrow",
+                    Tool::Pixelate => "Pixelate",
+                    Tool::StepCallout => "Step Badge",
+                    Tool::TextLabel => "Text Label",
+                    Tool::Crop => "Crop",
                     Tool::Eraser => "Eraser",
                     Tool::PickColor => "Eyedropper",
                 }
@@ -1132,7 +1628,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                         img.px.copy_from_slice(&st.preview_base);
                                         img.draw_arrow(start.0, start.1, ix, iy, rad.max(2), rgb);
                                     }
-                                    Tool::PickColor => {}
+                                    Tool::Pixelate => {
+                                        img.px.copy_from_slice(&st.preview_base);
+                                        img.pixelate_rect(start.0, start.1, ix, iy, (rad * 2).max(10));
+                                    }
+                                    Tool::Crop => {
+                                        img.px.copy_from_slice(&st.preview_base);
+                                        img.draw_rect_outline(start.0, start.1, ix, iy, 2, (255, 255, 255));
+                                    }
+                                    Tool::StepCallout | Tool::TextLabel | Tool::PickColor => {}
                                 }
                             }
                             st.last_pt = (ix, iy);
@@ -1214,10 +1718,47 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             Hit::Color(i) => st.color_idx = i,
                             Hit::ColorNext => st.color_idx = (st.color_idx + 1) % SWATCHES.len(),
                             Hit::SizeNext => st.size_idx = (st.size_idx + 1) % SIZES.len(),
+                            Hit::Beautify => {
+                                st.text_off();
+                                st.push_undo();
+                                if let Some(img) = st.img.as_ref() {
+                                    let b = img.beautified();
+                                    st.base_px = b.px.clone();
+                                    st.img = Some(b);
+                                    st.status = "Beautified with rounded frame & backdrop (Ctrl+Z to undo)".into();
+                                }
+                            }
+                            Hit::PinToScreen => {
+                                if let Some(img) = st.img.clone() {
+                                    if spawn_pinned_window(img) {
+                                        st.status = "Pinned floating on screen (scroll=opacity, right-click/Esc=close)".into();
+                                    }
+                                }
+                            }
                             Hit::Undo => {
                                 st.text_off();
-                                if let (Some(prev), Some(img)) = (st.undo.pop(), st.img.as_mut()) {
-                                    img.px = prev;
+                                if let Some(prev) = st.undo.pop() {
+                                    if let Some(cur) = st.img.replace(prev) {
+                                        st.redo.push(cur);
+                                    }
+                                    if let Some(img) = &st.img {
+                                        if st.base_px.len() != img.px.len() {
+                                            st.base_px = img.px.clone();
+                                        }
+                                    }
+                                }
+                            }
+                            Hit::Redo => {
+                                st.text_off();
+                                if let Some(next) = st.redo.pop() {
+                                    if let Some(cur) = st.img.replace(next) {
+                                        st.undo.push(cur);
+                                    }
+                                    if let Some(img) = &st.img {
+                                        if st.base_px.len() != img.px.len() {
+                                            st.base_px = img.px.clone();
+                                        }
+                                    }
                                 }
                             }
                             Hit::Copy => {
@@ -1262,11 +1803,26 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             }
                             return;
                         }
-                        if let Some(img) = st.img.as_mut() {
-                            st.undo.push(img.px.clone());
-                            if st.undo.len() > 20 {
-                                st.undo.remove(0);
+                        if st.tool == Tool::StepCallout {
+                            st.push_undo();
+                            let num = st.step_num;
+                            let rgb = SWATCHES[st.color_idx];
+                            let rad = 14 + st.size_idx as i32 * 4;
+                            if let Some(img) = st.img.as_mut() {
+                                img.draw_step_badge(ix, iy, num, rgb, rad);
                             }
+                            st.step_num = st.step_num.saturating_add(1);
+                            st.status = format!("Placed step #{num}");
+                            let _ = InvalidateRect(Some(h), None, false);
+                            return;
+                        }
+                        if st.tool == Tool::TextLabel {
+                            deferred_hit = Some(Hit::Tool(Tool::TextLabel));
+                            st.drag_start = (ix, iy);
+                            return;
+                        }
+                        st.push_undo();
+                        if let Some(img) = st.img.as_mut() {
                             st.preview_base = img.px.clone();
                             st.drawing = true;
                             st.drag_start = (ix, iy);
@@ -1351,6 +1907,25 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             }
                         }
                     }
+                    Hit::Tool(Tool::TextLabel) => {
+                        if let Some(txt) = crate::app_frame::prompt_text(h, "Text Label", "Enter callout text:", "")
+                            .filter(|s| !s.trim().is_empty())
+                        {
+                            STATE.with(|c| {
+                                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                                    st.push_undo();
+                                    let (ix, iy) = st.drag_start;
+                                    let rgb = SWATCHES[st.color_idx];
+                                    let fpx = 18 + st.size_idx as i32 * 6;
+                                    if let Some(img) = st.img.as_mut() {
+                                        img.draw_text_label(ix, iy, txt.trim(), rgb, fpx);
+                                    }
+                                    st.status = "Added text label".into();
+                                    let _ = InvalidateRect(Some(h), None, false);
+                                }
+                            });
+                        }
+                    }
                     Hit::Save => {
                         if let Some(p) = pick_save(h) {
                             STATE.with(|c| {
@@ -1373,6 +1948,22 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONUP => {
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    if st.drawing && st.tool == Tool::Crop {
+                        let (sx, sy) = st.drag_start;
+                        let (ex, ey) = st.last_pt;
+                        if let Some(img) = st.img.as_mut() {
+                            img.px.copy_from_slice(&st.preview_base);
+                            if let Some(cropped) = img.cropped(sx, sy, ex, ey) {
+                                let msg = format!("Cropped to {} × {} px", cropped.w, cropped.h);
+                                st.base_px = cropped.px.clone();
+                                *img = cropped;
+                                st.status = msg;
+                            } else {
+                                st.undo.pop();
+                            }
+                        }
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
                     if st.drawing || st.selecting {
                         st.drawing = false;
                         st.selecting = false;
@@ -1417,9 +2008,46 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 STATE.with(|c| {
                     if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.text_off();
-                        if let (Some(prev), Some(img)) = (st.undo.pop(), st.img.as_mut()) {
-                            img.px = prev;
+                        if let Some(prev) = st.undo.pop() {
+                            if let Some(cur) = st.img.replace(prev) {
+                                st.redo.push(cur);
+                            }
+                            if let Some(img) = &st.img {
+                                if st.base_px.len() != img.px.len() {
+                                    st.base_px = img.px.clone();
+                                }
+                            }
                             let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    }
+                });
+                return LRESULT(0);
+            } else if ctrl && vk == b'Y' as u16 {
+                STATE.with(|c| {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        st.text_off();
+                        if let Some(next) = st.redo.pop() {
+                            if let Some(cur) = st.img.replace(next) {
+                                st.undo.push(cur);
+                            }
+                            if let Some(img) = &st.img {
+                                if st.base_px.len() != img.px.len() {
+                                    st.base_px = img.px.clone();
+                                }
+                            }
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    }
+                });
+                return LRESULT(0);
+            } else if ctrl && vk == b'P' as u16 {
+                STATE.with(|c| {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        if let Some(img) = st.img.clone() {
+                            if spawn_pinned_window(img) {
+                                st.status = "Pinned floating on screen (scroll=opacity, right-click/Esc=close)".into();
+                                let _ = InvalidateRect(Some(h), None, false);
+                            }
                         }
                     }
                 });
@@ -1566,6 +2194,8 @@ pub fn run() -> i32 {
         img: None,
         base_px: Vec::new(),
         undo: Vec::new(),
+        redo: Vec::new(),
+        step_num: 1,
         tool: Tool::Pen,
         color_idx: 0,
         size_idx: 1,

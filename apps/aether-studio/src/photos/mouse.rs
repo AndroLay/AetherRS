@@ -41,6 +41,15 @@ pub(super) fn moved(h: HWND, x: i32, y: i32) {
                 }
                 return;
             }
+            if let Some((start, _)) = v.edit_markup_drag {
+                if let Some(ir) = v.img_screen_rect() {
+                    let nx = ((x as f32 - ir.left) / (ir.right - ir.left).max(1.0)).clamp(0.0, 1.0);
+                    let ny = ((y as f32 - ir.top) / (ir.bottom - ir.top).max(1.0)).clamp(0.0, 1.0);
+                    v.edit_markup_drag = Some((start, (nx, ny)));
+                    v.redraw();
+                }
+                return;
+            }
             if let Some((handle, start, orig)) = v.edit_crop_drag {
                 if let Some(ir) = v.img_screen_rect() {
                     let iw = (ir.right - ir.left).max(1.0);
@@ -96,14 +105,14 @@ pub(super) fn pressed(h: HWND, x: i32, y: i32) {
     // SAFETY: plain window calls on the thread of this window.
     unsafe {
         let _ = SetFocus(Some(h));
-        with(|v| {
+        let text_pick: Option<(f32, f32)> = with(|v| {
             if let Some(hit) = v.hit_at(x as f32, y as f32) {
                 if hit == Hit::GalScrollbar {
                     v.gal_scroll_drag = true;
                     v.gallery_scroll = scroll_at(&v.gal_scroll_track, y as f32, v.gallery_max_scroll);
                     SetCapture(h);
                     v.redraw();
-                    return;
+                    return None;
                 }
                 if let Hit::EditSlider(key) = hit {
                     if let Some((sr, _)) = v.hits.iter().find(|(_, hh)| *hh == hit).copied() {
@@ -114,7 +123,7 @@ pub(super) fn pressed(h: HWND, x: i32, y: i32) {
                         v.edit_drag_slider = Some((key, sr, min_v, max_v));
                         SetCapture(h);
                         v.redraw();
-                        return;
+                        return None;
                     }
                 }
                 v.pressed = Some(hit);
@@ -129,7 +138,21 @@ pub(super) fn pressed(h: HWND, x: i32, y: i32) {
                         v.edit_params.instant_alpha_seed = Some((nx, ny));
                         v.edit_dirty_bmp = true;
                         v.say("Instant Alpha applied (adjust Tolerance or click another color)");
-                        return;
+                        return None;
+                    }
+                }
+            } else if v.edit_mode && v.edit_markup_tool != super::edit::MarkupTool::None {
+                if let Some(ir) = v.img_screen_rect() {
+                    if x as f32 >= ir.left && x as f32 <= ir.right && y as f32 >= ir.top && y as f32 <= ir.bottom {
+                        let nx = ((x as f32 - ir.left) / (ir.right - ir.left).max(1.0)).clamp(0.0, 1.0);
+                        let ny = ((y as f32 - ir.top) / (ir.bottom - ir.top).max(1.0)).clamp(0.0, 1.0);
+                        if v.edit_markup_tool == super::edit::MarkupTool::Text {
+                            return Some((nx, ny));
+                        }
+                        v.edit_markup_drag = Some(((nx, ny), (nx, ny)));
+                        SetCapture(h);
+                        v.redraw();
+                        return None;
                     }
                 }
             } else if v.edit_mode && v.edit_tab == super::edit::EditTab::Crop {
@@ -152,7 +175,26 @@ pub(super) fn pressed(h: HWND, x: i32, y: i32) {
                 v.drag = Some((x, y, v.pan.0, v.pan.1));
                 SetCapture(h);
             }
-        });
+            None
+        })
+        .flatten();
+        if let Some((nx, ny)) = text_pick {
+            if let Some(txt) = crate::app_frame::prompt_text(h, "Add Text Markup", "Label:", "") {
+                let clean = txt.trim().to_string();
+                if !clean.is_empty() {
+                    with(|v| {
+                        v.edit_params.markups.push(super::edit::PhotoMarkup::Text {
+                            x: nx,
+                            y: ny,
+                            text: clean,
+                            color: (244, 63, 94),
+                        });
+                        v.edit_dirty_bmp = true;
+                        v.say("Text markup added");
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -167,6 +209,34 @@ pub(super) fn released(h: HWND, x: i32, y: i32) {
             v.gal_scroll_drag = false;
             v.edit_drag_slider = None;
             v.edit_crop_drag = None;
+            if let Some((a, b)) = v.edit_markup_drag.take() {
+                let dist = ((b.0 - a.0).hypot(b.1 - a.1)).abs();
+                if dist >= 0.012 {
+                    match v.edit_markup_tool {
+                        super::edit::MarkupTool::Arrow => {
+                            v.edit_params.markups.push(super::edit::PhotoMarkup::Arrow {
+                                x0: a.0,
+                                y0: a.1,
+                                x1: b.0,
+                                y1: b.1,
+                                color: (244, 63, 94),
+                            });
+                            v.edit_dirty_bmp = true;
+                        }
+                        super::edit::MarkupTool::Box => {
+                            v.edit_params.markups.push(super::edit::PhotoMarkup::Box {
+                                x0: a.0,
+                                y0: a.1,
+                                x1: b.0,
+                                y1: b.1,
+                                color: (244, 63, 94),
+                            });
+                            v.edit_dirty_bmp = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
             if let Some((a, b)) = v.crop_drag.take() {
                 let r = gfx::rect(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1));
                 if r.right - r.left >= 4.0 && r.bottom - r.top >= 4.0 {
@@ -490,6 +560,31 @@ fn in_editor(h: HWND, hit: Hit) -> bool {
             with(|v| {
                 v.export_scale_pct = pct;
                 v.redraw();
+            });
+        }
+        Hit::EditMarkupTool(tool) => {
+            with(|v| {
+                v.edit_markup_tool = if v.edit_markup_tool == tool {
+                    super::edit::MarkupTool::None
+                } else {
+                    tool
+                };
+                v.edit_instant_alpha_pick = false;
+                let msg = match v.edit_markup_tool {
+                    super::edit::MarkupTool::Arrow => "Arrow tool: drag on photo",
+                    super::edit::MarkupTool::Box => "Box tool: drag on photo",
+                    super::edit::MarkupTool::Text => "Text tool: click on photo to place label",
+                    super::edit::MarkupTool::None => "Markup tool off",
+                };
+                v.say(msg);
+            });
+        }
+        Hit::EditMarkupUndo => {
+            with(|v| {
+                if v.edit_params.markups.pop().is_some() {
+                    v.edit_dirty_bmp = true;
+                    v.say("Removed last markup");
+                }
             });
         }
         Hit::EditExportRun => {

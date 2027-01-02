@@ -56,8 +56,8 @@ const MAX_PIXELS: u64 = 2_350_000;
 /// Used when WIC cannot list its decoders.
 const FALLBACK_EXTS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "bmp", "dib", "rle", "gif", "tif", "tiff", "ico", "jxr", "wdp", "hdp", "webp",
-    "heic", "heif", "avif", "dds", "dng", "psd", "tga", "hdr", "icns", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2",
-    "jp2",
+    "heic", "heif", "avif", "dds", "dng", "psd", "tga", "hdr", "icns", "svg", "cr2", "cr3", "nef", "arw", "raf", "orf",
+    "rw2", "jp2",
 ];
 
 pub struct Decoded {
@@ -331,6 +331,37 @@ fn decode(f: &IWICImagingFactory, path: &str, thumb_only: bool) -> Decoded {
     }
     // SAFETY: WIC objects are created and used on this thread only.
     if let Err(e) = unsafe { decode_into(f, path, thumb_only, &mut d) } {
+        // Camera RAW fallback: extract embedded full-size JPEG preview if Windows RAW codec isn't installed.
+        if super::formats::is_raw_ext(&ext) {
+            if let Ok(nat) = super::formats::decode_raw_preview(f, path) {
+                d.src_w = nat.w;
+                d.src_h = nat.h;
+                d.orient = 1;
+                d.frames = 1;
+                let target_side = THUMB_SIDE.load(Ordering::Relaxed).clamp(220, 480);
+                let (tb, tw, th) = super::formats::make_thumb_pbgra(&nat.px, nat.w, nat.h, target_side);
+                d.thumb = tb;
+                d.tw = tw;
+                d.th = th;
+                if !thumb_only {
+                    let side = MAX_SIDE.load(Ordering::Relaxed).clamp(1024, 2560) as f64;
+                    let k = (side / nat.w.max(nat.h) as f64).min(1.0);
+                    if k < 0.999 {
+                        let dw = ((nat.w as f64 * k).round() as u32).max(1);
+                        let dh = ((nat.h as f64 * k).round() as u32).max(1);
+                        d.px = super::formats::downscale_pbgra(&nat.px, nat.w, nat.h, dw, dh);
+                        d.w = dw;
+                        d.h = dh;
+                    } else {
+                        d.px = nat.px;
+                        d.w = nat.w;
+                        d.h = nat.h;
+                    }
+                }
+                d.err = None;
+                return d;
+            }
+        }
         d.px = Vec::new();
         d.err = Some(explain(&e, path));
     }

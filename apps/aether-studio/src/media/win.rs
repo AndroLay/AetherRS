@@ -94,17 +94,34 @@ pub(super) fn set_mini(h: HWND, on: bool) {
         let mut r = RECT::default();
         unsafe { let _ = GetWindowRect(h, &mut r); }
         MINI_RECT.with(|m| *m.borrow_mut() = Some(r));
-        let scale = with(|p| {
+        let (scale, is_video) = with(|p| {
             p.mini = true;
             p.queue_open = false;
             p.lib_open = false;
-            p.scale
+            (p.scale, p.has_video)
         })
-        .unwrap_or(1.0);
-        let w = (430.0 * scale).round() as i32;
-        let hh = (156.0 * scale).round() as i32;
+        .unwrap_or((1.0, false));
+        let (w, hh) = if is_video {
+            ((480.0 * scale).round() as i32, (270.0 * scale).round() as i32)
+        } else {
+            ((430.0 * scale).round() as i32, (156.0 * scale).round() as i32)
+        };
+        // Position video PiP cleanly in the bottom-right corner of the active monitor work area.
+        let (px, py) = if is_video {
+            use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            // SAFETY: valid MONITORINFO struct with cbSize set.
+            if unsafe { GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi) }.as_bool() {
+                let pad = (18.0 * scale).round() as i32;
+                ((mi.rcWork.right - w - pad).max(mi.rcWork.left), (mi.rcWork.bottom - hh - pad).max(mi.rcWork.top))
+            } else {
+                (r.left, r.top)
+            }
+        } else {
+            (r.left, r.top)
+        };
         unsafe {
-            let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, w, hh, SWP_SHOWWINDOW);
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), px, py, w, hh, SWP_SHOWWINDOW);
         }
     } else {
         with(|p| p.mini = false);
@@ -192,6 +209,26 @@ pub(super) fn open_paths(paths: Vec<String>, append: bool) {
         let shown = super::recent::record(&f);
         with(|p| p.recent = shown);
     }
+}
+
+/// Save a tight top-down 32-bit BGRA frame buffer as a timestamped PNG in `Pictures\Screenshots`.
+pub(super) fn save_snapshot_png(bgra: &[u8], w: u32, hh: u32) -> Result<std::path::PathBuf, String> {
+    if w == 0 || hh == 0 || bgra.len() < (w as usize) * (hh as usize) * 4 {
+        return Err("Empty video frame".into());
+    }
+    let pics = aether_core::folders::pictures()
+        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join("Pictures"));
+    let dir = pics.join("Screenshots");
+    let _ = std::fs::create_dir_all(&dir);
+    // SAFETY: GetLocalTime writes into a valid local SYSTEMTIME struct.
+    let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let fname = format!(
+        "AetherMedia_{:04}{:02}{:02}_{:02}{:02}{:02}.png",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond
+    );
+    let out = dir.join(fname);
+    crate::photos::save::write_png(&out.to_string_lossy(), bgra, w, hh)?;
+    Ok(out)
 }
 
 /// Copy a tight top-down 32-bit BGRA frame buffer to the Windows clipboard as a `CF_DIB`.
@@ -304,6 +341,7 @@ fn forward(other: HWND, paths: &[String]) {
 /// than a moment: the window has to answer also while the screen changes.
 fn frame_tick() {
     let drew = with(|p| {
+        p.check_ab_loop();
         let fresh = p.gpu.check_unoccluded() && p.take_frame();
         if fresh {
             draw::paint(p);
@@ -393,6 +431,7 @@ fn on_event(p: &mut Player, ev: u32, code: i32) {
             p.redraw();
         }
         engine::EV_TIME => {
+            p.check_ab_loop();
             if !p.wants_frames() {
                 p.redraw();
             }

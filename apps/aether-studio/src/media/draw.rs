@@ -249,6 +249,18 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool) {
     p.seek_track = slider(p, pen, pl, track_l, track_r, sy, frac, seek_hot && dur > 0.0, dur > 0.0);
     if dur > 0.0 {
         let tr = p.seek_track;
+        let tw = (tr.right - tr.left).max(1.0);
+        let amber = rgba(0.96, 0.62, 0.04, 0.92);
+        if let Some(a) = p.loop_a {
+            let ax = tr.left + tw * (a / dur).clamp(0.0, 1.0) as f32;
+            if let Some(b) = p.loop_b {
+                let bx = tr.left + tw * (b / dur).clamp(0.0, 1.0) as f32;
+                let (x0, x1) = (ax.min(bx), ax.max(bx));
+                pen.fill(rect(x0, tr.top - 1.0 * s, x1, tr.bottom + 1.0 * s), 2.0 * s, rgba(0.96, 0.62, 0.04, 0.55));
+                pen.fill(rect(bx - 1.5 * s, sy - 6.0 * s, bx + 1.5 * s, sy + 6.0 * s), 1.5 * s, amber);
+            }
+            pen.fill(rect(ax - 1.5 * s, sy - 6.0 * s, ax + 1.5 * s, sy + 6.0 * s), 1.5 * s, amber);
+        }
         p.hits.push((rect(tr.left - 8.0 * s, sy - 13.0 * s, tr.right + 8.0 * s, sy + 13.0 * s), Hit::Seek));
     }
 
@@ -1084,7 +1096,7 @@ pub fn paint(p: &mut Player) {
         }
     }
     if p.subs_on && !p.subs.is_empty() && !p.queue.is_empty() && !p.mini {
-        if let Some(sub) = super::extras::active_subtitles_joined(&p.subs, p.time()) {
+        if let Some(sub) = super::extras::active_subtitles_joined(&p.subs, (p.time() + p.sub_offset).max(0.0)) {
             let max_w = (area.right - 48.0 * s).max(140.0 * s);
             let (tw, th) = p.gpu.text_size(&sub, &f.sub, max_w - 28.0 * s);
             let bw = (tw + 28.0 * s).min(max_w);

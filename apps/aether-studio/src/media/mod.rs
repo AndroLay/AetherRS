@@ -189,6 +189,11 @@ pub struct Player {
     pub lib_thumbs_failed: std::collections::HashSet<String>,
     pub subs: Vec<extras::SubCue>,
     pub subs_on: bool,
+    /// Subtitle timing offset in seconds (`Alt+Left` / `Alt+Right`).
+    pub sub_offset: f64,
+    /// Optional A-B loop points in seconds (`Shift+[`, `Shift+]`, `\`).
+    pub loop_a: Option<f64>,
+    pub loop_b: Option<f64>,
     pub hot: Option<Hit>,
     pub pressed: Option<Hit>,
     /// Slider being dragged (`Seek` or `Volume`) and the previewed fraction.
@@ -283,6 +288,9 @@ impl Player {
             lib_thumbs_failed: std::collections::HashSet::new(),
             subs: Vec::new(),
             subs_on: true,
+            sub_offset: 0.0,
+            loop_a: None,
+            loop_b: None,
             hot: None,
             pressed: None,
             drag: None,
@@ -599,6 +607,9 @@ impl Player {
         self.art = None;
         self.art_px = None;
         self.art_path.clear();
+        self.loop_a = None;
+        self.loop_b = None;
+        self.sub_offset = 0.0;
         self.queue_scroll = 0.0;
         self.keep_awake();
         if let Some(s) = &self.smtc {
@@ -626,6 +637,9 @@ impl Player {
         self.gpu.framed = false;
         self.late.restart();
         self.subs = extras::find_sidecar_subtitles(&path);
+        self.sub_offset = 0.0;
+        self.loop_a = None;
+        self.loop_b = None;
         self.playing = autoplay;
         if self.art_path != path {
             self.art = None;
@@ -859,6 +873,22 @@ impl Player {
         let t = self.time() + dt;
         self.seek_to(t);
         self.say(format!("{} / {}", meta::clock(t.clamp(0.0, self.duration())), meta::clock(self.duration())));
+    }
+
+    /// Enforce A-B loop boundaries during active playback.
+    pub fn check_ab_loop(&mut self) {
+        if !self.playing {
+            return;
+        }
+        if let (Some(a), Some(b)) = (self.loop_a, self.loop_b) {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            if hi - lo >= 0.25 {
+                let t = self.time();
+                if t >= hi {
+                    self.seek_to(lo);
+                }
+            }
+        }
     }
 
     fn apply_volume(&self) {

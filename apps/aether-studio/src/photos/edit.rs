@@ -26,6 +26,22 @@ pub enum CropShape {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MarkupTool {
+    None,
+    Arrow,
+    Box,
+    Text,
+}
+
+/// Vector markup annotation stored in normalized `[0.0, 1.0]` coordinates of the displayed image.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PhotoMarkup {
+    Arrow { x0: f32, y0: f32, x1: f32, y1: f32, color: (u8, u8, u8) },
+    Box { x0: f32, y0: f32, x1: f32, y1: f32, color: (u8, u8, u8) },
+    Text { x: f32, y: f32, text: String, color: (u8, u8, u8) },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AdjustKey {
     Brightness,
     Exposure,
@@ -122,6 +138,8 @@ pub struct EditParams {
     pub instant_alpha_seed: Option<(f32, f32)>,
     pub alpha_tolerance: i32,
     pub export_quality: i32,
+    /// Vector markups (arrows, highlight boxes, text notes) burned onto the image cleanly.
+    pub markups: Vec<PhotoMarkup>,
 }
 
 impl Default for EditParams {
@@ -152,6 +170,7 @@ impl Default for EditParams {
             instant_alpha_seed: None,
             alpha_tolerance: 28,
             export_quality: 90,
+            markups: Vec::new(),
         }
     }
 }
@@ -172,6 +191,7 @@ impl EditParams {
             || self.straighten != 0
             || self.remove_bg
             || self.instant_alpha_seed.is_some()
+            || !self.markups.is_empty()
             || (self.filter != 0 && self.filter_intensity > 0)
     }
 
@@ -598,7 +618,96 @@ pub fn apply_edits_pbgra(src: &[u8], w: u32, h: u32, p: &EditParams) -> Vec<u8> 
     if let Some((nx, ny)) = p.instant_alpha_seed {
         out = instant_alpha_pbgra(&out, w, h, nx, ny, p.alpha_tolerance.clamp(5, 80) as u8);
     }
+    if !p.markups.is_empty() {
+        burn_markups_pbgra(&mut out, w, h, &p.markups);
+    }
     out
+}
+
+/// Burn vector markups (`Arrow`, `Box`, `Text` badge) directly onto premultiplied BGRA pixels.
+pub fn burn_markups_pbgra(px: &mut [u8], w: u32, h: u32, markups: &[PhotoMarkup]) {
+    if w == 0 || h == 0 || px.len() < (w as usize) * (h as usize) * 4 {
+        return;
+    }
+    let wi = w as i32;
+    let hi = h as i32;
+    let rad = ((w.min(h) / 260) as i32).clamp(2, 6);
+    let draw_disc = |buf: &mut [u8], cx: i32, cy: i32, r: i32, col: (u8, u8, u8)| {
+        let r2 = r * r;
+        for dy in -r..=r {
+            let py = cy + dy;
+            if py < 0 || py >= hi { continue; }
+            for dx in -r..=r {
+                if dx * dx + dy * dy <= r2 {
+                    let px_x = cx + dx;
+                    if px_x < 0 || px_x >= wi { continue; }
+                    let i = ((py * wi + px_x) * 4) as usize;
+                    buf[i] = col.2;
+                    buf[i + 1] = col.1;
+                    buf[i + 2] = col.0;
+                    buf[i + 3] = 255;
+                }
+            }
+        }
+    };
+    let draw_line = |buf: &mut [u8], x0: i32, y0: i32, x1: i32, y1: i32, r: i32, col: (u8, u8, u8)| {
+        let dx = (x1 - x0) as f32;
+        let dy = (y1 - y0) as f32;
+        let steps = dx.abs().max(dy.abs()).max(1.0) as i32;
+        for s in 0..=steps {
+            let t = s as f32 / steps as f32;
+            draw_disc(buf, (x0 as f32 + dx * t).round() as i32, (y0 as f32 + dy * t).round() as i32, r, col);
+        }
+    };
+    for m in markups {
+        match m {
+            PhotoMarkup::Arrow { x0, y0, x1, y1, color } => {
+                let (ax, ay) = ((*x0 * w as f32) as i32, (*y0 * h as f32) as i32);
+                let (bx, by) = ((*x1 * w as f32) as i32, (*y1 * h as f32) as i32);
+                draw_line(px, ax, ay, bx, by, rad, *color);
+                let ang = ((by - ay) as f32).atan2((bx - ax) as f32);
+                let head = (rad as f32 * 5.0).max(16.0);
+                for d in [2.62f32, -2.62f32] {
+                    let hx = (bx as f32 + head * (ang + d).cos()).round() as i32;
+                    let hy = (by as f32 + head * (ang + d).sin()).round() as i32;
+                    draw_line(px, bx, by, hx, hy, rad, *color);
+                }
+            }
+            PhotoMarkup::Box { x0, y0, x1, y1, color } => {
+                let lx = ((*x0).min(*x1) * w as f32) as i32;
+                let rx = ((*x0).max(*x1) * w as f32) as i32;
+                let ty = ((*y0).min(*y1) * h as f32) as i32;
+                let by = ((*y0).max(*y1) * h as f32) as i32;
+                draw_line(px, lx, ty, rx, ty, rad, *color);
+                draw_line(px, lx, by, rx, by, rad, *color);
+                draw_line(px, lx, ty, lx, by, rad, *color);
+                draw_line(px, rx, ty, rx, by, rad, *color);
+            }
+            PhotoMarkup::Text { x, y, text, color } => {
+                let bx = ((*x * w as f32) as i32).clamp(0, wi.saturating_sub(24));
+                let by = ((*y * h as f32) as i32).clamp(0, hi.saturating_sub(24));
+                let bw = ((text.chars().count() as i32 * 11 + 20).clamp(40, wi - bx)).max(24);
+                let bh = (rad * 8).clamp(24, 48).min(hi - by);
+                for yy in by..(by + bh).min(hi) {
+                    for xx in bx..(bx + bw).min(wi) {
+                        let i = ((yy * wi + xx) * 4) as usize;
+                        let edge = xx == bx || yy == by || xx == bx + bw - 1 || yy == by + bh - 1;
+                        if edge {
+                            px[i] = color.2;
+                            px[i + 1] = color.1;
+                            px[i + 2] = color.0;
+                            px[i + 3] = 255;
+                        } else {
+                            px[i] = (px[i] / 5).saturating_add(28);
+                            px[i + 1] = (px[i + 1] / 5).saturating_add(16);
+                            px[i + 2] = (px[i + 2] / 5).saturating_add(18);
+                            px[i + 3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Compute 64-bin `(R, G, B, Luma)` histogram of a premultiplied BGRA image for live Adjust Color visualization.

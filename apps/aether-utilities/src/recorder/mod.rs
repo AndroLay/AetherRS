@@ -69,6 +69,14 @@ enum Hit {
     Delete,
     Folder,
     MicSettings,
+    AddMarker,
+    MarkerJump(usize),
+    TrimIn,
+    TrimOut,
+    TrimClear,
+    SaveTrim,
+    Normalize,
+    ExportAlt,
 }
 
 /// Results of the workers, taken over by the window.
@@ -143,6 +151,12 @@ struct App {
     speed: usize,
     wave: Option<Wave>,
     wave_bad: bool,
+    /// Timestamp markers (in seconds) for the currently selected or running recording.
+    markers: Vec<f64>,
+    rec_markers: Vec<f64>,
+    /// Optional waveform trim range `(start_sec, end_sec)`.
+    trim_in: Option<f64>,
+    trim_out: Option<f64>,
     /// Number of the last wave asked for; older workers give up.
     job: Arc<AtomicU64>,
     inbox: Arc<Mutex<Inbox>>,
@@ -269,14 +283,18 @@ impl App {
     fn show_selected(&mut self) {
         let n = self.job.fetch_add(1, Ordering::SeqCst) + 1;
         (self.at, self.wave, self.wave_bad, self.drag) = (0.0, None, false, false);
+        self.trim_in = None;
+        self.trim_out = None;
         if let Some(p) = &self.player {
             p.close();
         }
         self.loaded = None;
         let Some(path) = self.item().map(|i| i.path.clone()) else {
+            self.markers.clear();
             self.sync_timer();
             return;
         };
+        self.markers = files::load_markers(&path);
         if self.player.is_none() {
             self.player = Player::new().ok();
         }
@@ -393,9 +411,58 @@ impl App {
             }
         };
         self.rec = Some(Recording::start(&files::free_name(&to), from));
+        self.rec_markers.clear();
         self.saving = false;
         self.sync_timer();
         self.redraw();
+    }
+
+    fn add_marker(&mut self) {
+        if let Some(r) = &self.rec {
+            if r.running() && !self.saving {
+                let t = r.seconds();
+                self.rec_markers.push(t);
+                self.redraw();
+            }
+            return;
+        }
+        let Some(path) = self.item().map(|i| i.path.clone()) else { return };
+        let t = self.position();
+        if !self.markers.iter().any(|&m| (m - t).abs() < 0.25) {
+            self.markers.push(t);
+            self.markers.sort_by(|a, b| a.total_cmp(b));
+            files::save_markers(&path, &self.markers);
+            self.note = Some((format!("Marker added at {}", time_text(t)), false));
+            self.redraw();
+        }
+    }
+
+    fn jump_marker(&mut self, dir: i32) {
+        if self.recording() || self.markers.is_empty() {
+            return;
+        }
+        let cur = self.position();
+        let target = if dir > 0 {
+            self.markers.iter().copied().find(|&m| m > cur + 0.15).or_else(|| self.markers.first().copied())
+        } else {
+            self.markers.iter().rev().copied().find(|&m| m < cur - 0.15).or_else(|| self.markers.last().copied())
+        };
+        if let Some(t) = target {
+            self.seek(t);
+        }
+    }
+
+    fn trim_range(&self) -> Option<(f64, f64)> {
+        let total = self.total();
+        if total <= 0.1 {
+            return None;
+        }
+        if self.trim_in.is_none() && self.trim_out.is_none() {
+            return None;
+        }
+        let a = self.trim_in.unwrap_or(0.0).clamp(0.0, total);
+        let b = self.trim_out.unwrap_or(total).clamp(0.0, total);
+        if b > a + 0.05 { Some((a, b)) } else { Some((b, a)) }
     }
 
     fn stop_recording(&mut self) {
@@ -424,6 +491,10 @@ impl App {
                     self.note = Some((s.into(), set));
                 }
                 self.saving = false;
+                if kept && !self.rec_markers.is_empty() {
+                    files::save_markers(&r.path, &self.rec_markers);
+                }
+                self.rec_markers.clear();
                 self.scroll = 0.0;
                 self.refresh(kept.then(|| r.path.clone()));
             }
@@ -654,7 +725,12 @@ impl App {
 
         let y = self.ht - 64.0;
         let on = rec.running() && !self.saving;
-        self.round(c, hits, cx - 38.0, y, 25.0, if rec.paused() { "\u{E768}" } else { "\u{E769}" }, Hit::PauseRecording, on);
+        self.round(c, hits, cx - 88.0, y, 22.0, "\u{E7C1}", Hit::AddMarker, on);
+        if !self.rec_markers.is_empty() {
+            let ml = format!("{} marker{}", self.rec_markers.len(), if self.rec_markers.len() == 1 { "" } else { "s" });
+            c.text(keep(&ml), &self.fonts.pill, rc(l, y + 28.0, r, y + 48.0), rgba(242, 180, 62, 1.0));
+        }
+        self.round(c, hits, cx - 32.0, y, 25.0, if rec.paused() { "\u{E768}" } else { "\u{E769}" }, Hit::PauseRecording, on);
         // Primary Stop button with high-contrast crimson surface
         let stop_hot = !self.saving && self.hover == Some(Hit::StopRecording);
         let stop_bg = if self.saving { self.soft(0.20) } else if stop_hot { rgba(238, 66, 58, 1.0) } else { rgba(216, 46, 40, 1.0) };
@@ -715,7 +791,7 @@ impl App {
         c.text(keep(&aether_core::local_time::short(it.when)), &self.fonts.small, rc(l, top + 32.0, x + 10.0, top + 50.0), sub);
         // Picture of the sound inside an Obsidian card; a click seeks there.
         let (total, pos) = (self.total(), self.position());
-        let card_r = rc(l, top + 66.0, r, (self.ht - 148.0).max(top + 124.0));
+        let card_r = rc(l, top + 64.0, r, (self.ht - 182.0).max(top + 120.0));
         crate::chrome::draw_card(
             c,
             card_r,
@@ -729,8 +805,27 @@ impl App {
         match &self.wave {
             Some(w) => {
                 let done = if total > 0.0 { (pos / total) as f32 } else { 0.0 };
+                let aw = (area.right - area.left).max(1.0);
+                // Highlight selected trim span on waveform
+                if let Some((ta, tb)) = self.trim_range() {
+                    let x0 = area.left + aw * (ta / total.max(0.001)) as f32;
+                    let x1 = area.left + aw * (tb / total.max(0.001)) as f32;
+                    c.fill(rc(area.left, area.top, x0, area.bottom), 0.0, rgba(0, 0, 0, 0.32));
+                    c.fill(rc(x1, area.top, area.right, area.bottom), 0.0, rgba(0, 0, 0, 0.32));
+                    c.fill(rc(x0, area.top, x1, area.bottom), 4.0, Color { a: 0.14, ..acc });
+                    c.fill(rc(x0 - 1.5, area.top, x0 + 1.5, area.bottom), 1.0, acc);
+                    c.fill(rc(x1 - 1.5, area.top, x1 + 1.5, area.bottom), 1.0, acc);
+                }
                 self.draw_bars(c, area, &fit(&w.bars, n), done, acc);
-                let px = area.left + (area.right - area.left) * done.clamp(0.0, 1.0);
+                // Render timestamp markers as clickable amber pins on the waveform
+                let amber = rgba(245, 158, 11, 1.0);
+                for (mi, &mt) in self.markers.iter().enumerate() {
+                    let mx = area.left + aw * (mt / total.max(0.001)).clamp(0.0, 1.0) as f32;
+                    c.fill(rc(mx - 1.0, area.top, mx + 1.0, area.bottom), 1.0, amber);
+                    c.circle(mx, area.top + 5.0, 4.5, amber);
+                    hits.push((rc(mx - 7.0, area.top - 2.0, mx + 7.0, area.top + 16.0), Hit::MarkerJump(mi)));
+                }
+                let px = area.left + aw * done.clamp(0.0, 1.0);
                 c.fill(rc(px - 1.0, area.top, px + 1.0, area.bottom), 1.0, text);
                 hits.push((area, Hit::Wave));
             }
@@ -740,13 +835,61 @@ impl App {
                 c.text(t, &self.fonts.center, rc(area.left, y - 10.0, area.right, y + 12.0), sub);
             }
         }
-        // Aligned tabular timer footer & playback controls
-        let y = self.ht - 134.0;
+        // Aligned tabular timer footer
+        let y = self.ht - 168.0;
         let pos_s = time_text(pos);
         c.text(keep(&pos_s), &self.fonts.mono_sm, rc(l + 2.0, y, l + 100.0, y + 18.0), text);
+        if let Some((ta, tb)) = self.trim_range() {
+            let tr_lbl = format!("Trim: {} – {}", time_text(ta), time_text(tb));
+            c.text(keep(&tr_lbl), &self.fonts.pill, rc(l + 96.0, y, r - 96.0, y + 18.0), acc);
+        } else if !self.markers.is_empty() {
+            let ml = format!("{} marker{}  ·  M add", self.markers.len(), if self.markers.len() == 1 { "" } else { "s" });
+            c.text(keep(&ml), &self.fonts.pill, rc(l + 96.0, y, r - 96.0, y + 18.0), rgba(245, 158, 11, 1.0));
+        }
         let tot_s = time_text(total);
         let tot_w = c.text_w(&tot_s, &self.fonts.mono_sm);
         c.text(keep(&tot_s), &self.fonts.mono_sm, rc(r - tot_w - 2.0, y, r + 2.0, y + 18.0), sub);
+
+        // Studio Action Strip: Marker (M) | In [ | Out ] | Save Trim | Normalize | Export WAV/M4A
+        let sy = self.ht - 138.0;
+        let sh = 28.0;
+        let is_wav = it.path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+        let exp_lbl = if is_wav { "Export M4A" } else { "Export WAV" };
+        let has_trim = self.trim_range().is_some();
+        let mut pills: Vec<(&str, Hit, bool)> = vec![
+            ("Flag (M)", Hit::AddMarker, false),
+            ("In [", Hit::TrimIn, self.trim_in.is_some()),
+            ("Out ]", Hit::TrimOut, self.trim_out.is_some()),
+        ];
+        if has_trim {
+            pills.push(("Save Trim", Hit::SaveTrim, true));
+            pills.push(("Clear", Hit::TrimClear, false));
+        }
+        pills.push(("Normalize", Hit::Normalize, false));
+        pills.push((exp_lbl, Hit::ExportAlt, false));
+        let mut px = l;
+        for (lbl, hit, primary) in pills {
+            let pw = (c.text_w(lbl, &self.fonts.pill) + 18.0).max(50.0);
+            if px + pw > r + 2.0 {
+                break;
+            }
+            let pr = rc(px, sy, px + pw, sy + sh);
+            let hot = !self.wave_bad && self.hover == Some(hit);
+            let bg = if primary {
+                Color { a: if hot { 0.95 } else { 0.84 }, ..acc }
+            } else {
+                self.soft(if hot { 0.16 } else { 0.075 })
+            };
+            let bd = if primary { acc } else { self.soft(if hot { 0.28 } else { 0.13 }) };
+            let fg = if primary { self.on_accent(acc) } else { text };
+            c.fill(pr, 7.0, bg);
+            c.stroke(pr, 7.0, bd, 1.0);
+            c.text(lbl, &self.fonts.pill, pr, fg);
+            if !self.wave_bad {
+                hits.push((pr, hit));
+            }
+            px += pw + 6.0;
+        }
 
         let (cx, cy, ok) = ((l + r) / 2.0, self.ht - 64.0, !self.wave_bad);
         self.round(c, hits, cx - 64.0, cy, 20.0, "\u{ED3C}", Hit::Back, ok);
@@ -901,6 +1044,102 @@ fn act(h: HWND, hit: Hit) {
         }
         Hit::Rename => rename(h),
         Hit::Delete => delete(h),
+        Hit::AddMarker => {
+            with(|a| a.add_marker());
+        }
+        Hit::MarkerJump(mi) => {
+            with(|a| {
+                if let Some(&t) = a.markers.get(mi) {
+                    a.seek(t);
+                }
+            });
+        }
+        Hit::TrimIn => {
+            with(|a| {
+                a.trim_in = Some(a.position());
+                a.redraw();
+            });
+        }
+        Hit::TrimOut => {
+            with(|a| {
+                a.trim_out = Some(a.position());
+                a.redraw();
+            });
+        }
+        Hit::TrimClear => {
+            with(|a| {
+                a.trim_in = None;
+                a.trim_out = None;
+                a.redraw();
+            });
+        }
+        Hit::SaveTrim => {
+            let req = with(|a| Some((a.item()?.path.clone(), a.trim_range()?))).flatten();
+            if let Some((src, (ta, tb))) = req {
+                let out = files::derived_name(&src, "Trimmed", "m4a");
+                match audio::process_recording(&src, Some((ta, tb)), false, false, &out) {
+                    Ok((secs, _)) => {
+                        with(|a| {
+                            a.trim_in = None;
+                            a.trim_out = None;
+                            a.note = Some((format!("Saved trimmed M4A ({})", time_text(secs)), false));
+                            a.refresh(Some(out));
+                            a.redraw();
+                        });
+                    }
+                    Err(e) => {
+                        with(|a| {
+                            a.note = Some((e, false));
+                            a.redraw();
+                        });
+                    }
+                }
+            }
+        }
+        Hit::Normalize => {
+            let req = with(|a| Some((a.item()?.path.clone(), a.trim_range()))).flatten();
+            if let Some((src, trim)) = req {
+                let out = files::derived_name(&src, "Normalized", "m4a");
+                match audio::process_recording(&src, trim, true, false, &out) {
+                    Ok((_, db)) => {
+                        with(|a| {
+                            a.note = Some((format!("Auto-normalized to -1 dB ({db:+.1} dB) -> M4A"), false));
+                            a.refresh(Some(out));
+                            a.redraw();
+                        });
+                    }
+                    Err(e) => {
+                        with(|a| {
+                            a.note = Some((e, false));
+                            a.redraw();
+                        });
+                    }
+                }
+            }
+        }
+        Hit::ExportAlt => {
+            let req = with(|a| Some((a.item()?.path.clone(), a.trim_range()))).flatten();
+            if let Some((src, trim)) = req {
+                let is_wav = src.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+                let (ext, as_wav) = if is_wav { ("m4a", false) } else { ("wav", true) };
+                let out = files::derived_name(&src, "", ext);
+                match audio::process_recording(&src, trim, false, as_wav, &out) {
+                    Ok((secs, _)) => {
+                        with(|a| {
+                            a.note = Some((format!("Exported {} ({})", ext.to_ascii_uppercase(), time_text(secs)), false));
+                            a.refresh(Some(out));
+                            a.redraw();
+                        });
+                    }
+                    Err(e) => {
+                        with(|a| {
+                            a.note = Some((e, false));
+                            a.redraw();
+                        });
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -973,6 +1212,11 @@ fn key(h: HWND, vk: u16) -> bool {
     };
     match VIRTUAL_KEY(vk) {
         VK_R if ctrl => act(h, if rec { Hit::StopRecording } else { Hit::Record }),
+        VK_M => act(h, Hit::AddMarker),
+        VK_I if !rec => act(h, Hit::TrimIn),
+        VK_O if !rec => act(h, Hit::TrimOut),
+        VK_OEM_4 if !rec => drop(with(|a| a.jump_marker(-1))),
+        VK_OEM_6 if !rec => drop(with(|a| a.jump_marker(1))),
         VK_SPACE => act(h, if rec { Hit::PauseRecording } else { Hit::Play }),
         VK_ESCAPE if rec => act(h, Hit::StopRecording),
         VK_LEFT if !rec => drop(step(-5.0)),
@@ -1263,6 +1507,10 @@ pub fn run() -> i32 {
                 speed: 1,
                 wave: None,
                 wave_bad: false,
+                markers: Vec::new(),
+                rec_markers: Vec::new(),
+                trim_in: None,
+                trim_out: None,
                 job: Arc::new(AtomicU64::new(0)),
                 inbox: Arc::new(Mutex::new(Inbox::default())),
                 mic,

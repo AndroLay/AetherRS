@@ -80,14 +80,25 @@ pub(super) fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             add(m, C_ROW_PROPS, "Properties", true, false);
             let _ = i;
         } else if more {
-            let (lib_on, mini_on, subs_on) = with(|p| (p.lib_open, p.mini, p.subs_on)).unwrap_or((false, false, true));
+            let (lib_on, mini_on, subs_on, has_loop, sub_off) = with(|p| (p.lib_open, p.mini, p.subs_on, p.loop_a.is_some() || p.loop_b.is_some(), p.sub_offset)).unwrap_or((false, false, true, false, 0.0));
             add(m, C_OPEN_FILE, "Open file(s) / playlist...\tCtrl+O", true, false);
             add(m, C_OPEN_FOLDER, "Open folder...\tCtrl+Shift+O", true, false);
             add(m, C_LIBRARY, "Library (Music & Videos)\tCtrl+L", true, lib_on);
-            add(m, C_MINI, "Mini player\tCtrl+M", true, mini_on);
+            add(m, C_MINI, "Picture-in-Picture / Mini\tCtrl+Shift+P", true, mini_on);
+            if with(|p| p.video_mode()).unwrap_or(false) {
+                add(m, C_SNAPSHOT, "Save snapshot (PNG)\tS", true, false);
+            }
+            sep(m);
+            add(m, C_LOOP_A, "A-B Loop: Set point A\tShift+[", has, false);
+            add(m, C_LOOP_B, "A-B Loop: Set point B\tShift+]", has, false);
+            if has_loop {
+                add(m, C_LOOP_CLEAR, "A-B Loop: Clear\t\\", true, false);
+            }
             sep(m);
             add(m, C_LOAD_SUB, "Load subtitles (.srt/.vtt)...", has, false);
             add(m, C_TOGGLE_SUB, "Show subtitles\tCtrl+U", has, subs_on);
+            add(m, C_SUB_EARLIER, "Subtitle sync -0.5s\tAlt+Left", has, false);
+            add(m, C_SUB_LATER, &format!("Subtitle sync +0.5s ({sub_off:+.1}s)\tAlt+Right"), has, false);
             add(m, C_SAVE_M3U, "Save playlist (.m3u)...", has, false);
             sep(m);
             if let Some(sm) = speed {
@@ -112,6 +123,7 @@ pub(super) fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             let is_top = (GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
             add(m, C_ALWAYS_TOP, "Always on top", true, is_top);
             if with(|p| p.video_mode()).unwrap_or(false) {
+                add(m, C_SNAPSHOT, "Save snapshot (PNG)\tS", true, false);
                 add(m, C_COPY_FRAME, "Copy frame\tCtrl+Shift+C", true, false);
             }
             if let Some(sm) = speed {

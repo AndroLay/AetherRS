@@ -135,3 +135,59 @@ pub fn fit(bars: &[f32], n: usize) -> Vec<f32> {
         })
         .collect()
 }
+
+fn markers_path(audio: &Path) -> PathBuf {
+    let mut os = audio.as_os_str().to_os_string();
+    os.push(".markers");
+    PathBuf::from(os)
+}
+
+/// Load persisted timestamp markers (in seconds, sorted ascending) for a recording.
+pub fn load_markers(audio: &Path) -> Vec<f64> {
+    let Ok(txt) = std::fs::read_to_string(markers_path(audio)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<f64> = txt
+        .lines()
+        .filter_map(|l| l.trim().parse::<f64>().ok())
+        .filter(|t| t.is_finite() && *t >= 0.0)
+        .collect();
+    out.sort_by(|a, b| a.total_cmp(b));
+    out
+}
+
+/// Persist timestamp markers for a recording (removes sidecar when empty).
+pub fn save_markers(audio: &Path, markers: &[f64]) {
+    let p = markers_path(audio);
+    if markers.is_empty() {
+        let _ = std::fs::remove_file(p);
+        return;
+    }
+    let mut sorted = markers.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let body: String = sorted.iter().map(|t| format!("{t:.3}\n")).collect();
+    aether_core::save::keep(&p, body);
+}
+
+/// Create a free sibling file path like `Recording (Trimmed).m4a` or `Recording.wav`.
+pub fn derived_name(src: &Path, suffix: &str, ext: &str) -> PathBuf {
+    let dir = src.parent().unwrap_or_else(|| Path::new("."));
+    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Recording".into());
+    for n in 1u32.. {
+        let cand = if n == 1 {
+            if suffix.is_empty() {
+                dir.join(format!("{stem}.{ext}"))
+            } else {
+                dir.join(format!("{stem} ({suffix}).{ext}"))
+            }
+        } else if suffix.is_empty() {
+            dir.join(format!("{stem} ({n}).{ext}"))
+        } else {
+            dir.join(format!("{stem} ({suffix} {n}).{ext}"))
+        };
+        if !cand.exists() {
+            return cand;
+        }
+    }
+    dir.join(format!("{stem}.{ext}"))
+}

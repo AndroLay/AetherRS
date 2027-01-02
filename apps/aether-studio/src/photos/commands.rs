@@ -142,6 +142,8 @@ pub(super) fn hit_cmd(hit: Hit) -> u32 {
         | Hit::EditExportDpi(_)
         | Hit::EditExportScale(_)
         | Hit::EditExportRun
+        | Hit::EditMarkupTool(_)
+        | Hit::EditMarkupUndo
         | Hit::EditSlider(_)
         | Hit::EditSliderReset(_)
         | Hit::EditFilter(_)

@@ -47,6 +47,13 @@ pub(super) const C_RESUME: u32 = 35;
 pub(super) const C_CLEAR_RECENT: u32 = 36;
 pub(super) const C_ALWAYS_TOP: u32 = 37;
 pub(super) const C_COPY_FRAME: u32 = 38;
+pub(super) const C_SNAPSHOT: u32 = 39;
+pub(super) const C_LOOP_A: u32 = 40;
+pub(super) const C_LOOP_B: u32 = 41;
+pub(super) const C_LOOP_CLEAR: u32 = 42;
+pub(super) const C_SUB_EARLIER: u32 = 43;
+pub(super) const C_SUB_LATER: u32 = 44;
+pub(super) const C_SUB_SYNC_RESET: u32 = 45;
 pub(super) const C_ASPECT_BASE: u32 = 120;
 
 /// Files opened lately.
@@ -113,6 +120,28 @@ pub(super) fn command(h: HWND, id: u32) {
                 with(|p| p.say("No video frame available"));
             }
         }
+        C_SNAPSHOT => {
+            let frame = with(|p| p.gpu.read_current_frame_bgra()).flatten();
+            if let Some((bgra, w, hh)) = frame {
+                let copied = copy_bgra_to_clipboard(h, &bgra, w, hh);
+                match save_snapshot_png(&bgra, w, hh) {
+                    Ok(path) => {
+                        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "snapshot.png".into());
+                        let msg = if copied {
+                            format!("Saved {name} + copied")
+                        } else {
+                            format!("Saved {name}")
+                        };
+                        with(|p| p.say(msg));
+                    }
+                    Err(e) => {
+                        with(|p| p.say(if copied { "Copied frame (file save failed)".to_string() } else { e }));
+                    }
+                }
+            } else {
+                with(|p| p.say("No video frame available"));
+            }
+        }
         C_LOAD_SUB => {
             if let Some(sub_path) = dialogs::open_subtitle(h) {
                 if let Ok(raw) = std::fs::read_to_string(&sub_path) {
@@ -121,6 +150,7 @@ pub(super) fn command(h: HWND, id: u32) {
                     with(|p| {
                         p.subs = cues;
                         p.subs_on = true;
+                        p.sub_offset = 0.0;
                         p.say(if n > 0 { format!("Loaded {n} subtitle cues") } else { "No subtitles found in file".into() });
                         p.redraw();
                     });
@@ -216,6 +246,42 @@ pub(super) fn player_command(p: &mut Player, id: u32) {
         C_TOGGLE_SUB => {
             p.subs_on = !p.subs_on;
             p.say(if p.subs_on { "Subtitles: on" } else { "Subtitles: off" });
+            p.redraw();
+        }
+        C_SUB_EARLIER | C_SUB_LATER => {
+            let delta = if id == C_SUB_EARLIER { -0.5 } else { 0.5 };
+            p.sub_offset = ((p.sub_offset + delta) * 10.0).round() / 10.0;
+            p.say(format!("Subtitle sync: {:+.1}s", p.sub_offset));
+            p.redraw();
+        }
+        C_SUB_SYNC_RESET => {
+            p.sub_offset = 0.0;
+            p.say("Subtitle sync: 0.0s");
+            p.redraw();
+        }
+        C_LOOP_A => {
+            let t = p.time();
+            p.loop_a = Some(t);
+            if p.loop_b.is_some_and(|b| b <= t + 0.25) {
+                p.loop_b = None;
+            }
+            p.say(format!("Loop A set at {}", super::meta::clock(t)));
+            p.redraw();
+        }
+        C_LOOP_B => {
+            let t = p.time();
+            if p.loop_a.is_none() {
+                p.loop_a = Some(0.0);
+            }
+            p.loop_b = Some(t);
+            let a = p.loop_a.unwrap_or(0.0);
+            p.say(format!("A-B Loop: {} – {}", super::meta::clock(a.min(t)), super::meta::clock(a.max(t))));
+            p.redraw();
+        }
+        C_LOOP_CLEAR => {
+            p.loop_a = None;
+            p.loop_b = None;
+            p.say("A-B Loop cleared");
             p.redraw();
         }
         C_SLOWER | C_FASTER => {
@@ -382,10 +448,15 @@ pub(super) fn key_cmd(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<u32
     let k = VIRTUAL_KEY(vk);
     Some(match k {
         VK_RETURN if alt => C_FULL,
+        VK_LEFT if alt => C_SUB_EARLIER,
+        VK_RIGHT if alt => C_SUB_LATER,
+        VIRTUAL_KEY(0x30) if alt => C_SUB_SYNC_RESET,
         VK_SPACE => C_PLAY_PAUSE,
+        VK_P if ctrl && shift => C_MINI,
         VK_P if ctrl => C_PLAY_PAUSE,
         VK_K if !ctrl => C_PLAY_PAUSE,
         VK_S if ctrl => C_STOP,
+        VK_S if !ctrl && !alt => C_SNAPSHOT,
         VK_B if ctrl => C_PREV,
         VK_F if ctrl => C_NEXT,
         VK_LEFT if ctrl => C_PREV,
@@ -412,6 +483,9 @@ pub(super) fn key_cmd(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<u32
         VK_C if !ctrl => C_ASPECT_CYCLE,
         VK_V if !ctrl => C_TOGGLE_SUB,
         VK_Q => C_CLOSE,
+        VK_OEM_4 if shift => C_LOOP_A,
+        VK_OEM_6 if shift => C_LOOP_B,
+        VK_OEM_5 => C_LOOP_CLEAR,
         VK_OEM_4 => C_SLOWER,
         VK_OEM_6 => C_FASTER,
         VK_BACK => C_NORMAL,

@@ -658,6 +658,140 @@ pub fn wave(path: &Path, go_on: impl Fn() -> bool) -> Option<Wave> {
     }
 }
 
+/// Decode an audio file into 48 kHz 16-bit interleaved PCM `(samples, channels)` via Media Foundation.
+fn decode_pcm_48k(path: &Path) -> Result<(Vec<i16>, usize), String> {
+    let _m = Media::start();
+    // SAFETY: Media Foundation reader used strictly on the calling thread; locked buffers unlocked cleanly.
+    unsafe {
+        let r = MFCreateSourceReaderFromURL(&HSTRING::from(path.to_string_lossy().as_ref()), None)
+            .map_err(|_| "Could not open audio file".to_string())?;
+        let stream = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+        let _ = r.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false);
+        r.SetStreamSelection(stream, true).map_err(|_| "No audio stream found".to_string())?;
+
+        // Probe native channel count (1 or 2) while standardizing to 48 kHz 16-bit PCM for Writer.
+        let ch = r
+            .GetNativeMediaType(stream, 0)
+            .ok()
+            .and_then(|mt| mt.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS).ok())
+            .map(|c| if c >= 2 { 2usize } else { 1usize })
+            .unwrap_or(1);
+
+        let want = MFCreateMediaType().map_err(|_| "Could not configure decoder".to_string())?;
+        want.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).map_err(|_| "Media type error".to_string())?;
+        want.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM).map_err(|_| "Media type error".to_string())?;
+        want.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16).map_err(|_| "Media type error".to_string())?;
+        want.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE).map_err(|_| "Media type error".to_string())?;
+        want.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, ch as u32).map_err(|_| "Media type error".to_string())?;
+        r.SetCurrentMediaType(stream, None, &want).map_err(|_| "Unsupported audio format".to_string())?;
+
+        let mut pcm = Vec::new();
+        loop {
+            let (mut flags, mut s) = (0u32, None);
+            r.ReadSample(stream, 0, None, Some(&mut flags), None, Some(&mut s))
+                .map_err(|_| "Error reading audio samples".to_string())?;
+            if let Some(b) = s.and_then(|s: IMFSample| s.ConvertToContiguousBuffer().ok()) {
+                let (mut p, mut n) = (std::ptr::null_mut::<u8>(), 0u32);
+                if b.Lock(&mut p, None, Some(&mut n)).is_ok() {
+                    let slice = std::slice::from_raw_parts(p as *const i16, n as usize / 2);
+                    pcm.extend_from_slice(slice);
+                    let _ = b.Unlock();
+                }
+            }
+            if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 {
+                break;
+            }
+        }
+        if pcm.is_empty() {
+            return Err("Audio file is empty".into());
+        }
+        Ok((pcm, ch))
+    }
+}
+
+/// Write 16-bit PCM samples as a standard RIFF WAVE file.
+fn write_wav(path: &Path, pcm: &[i16], rate: u32, ch: usize) -> Result<(), String> {
+    use std::io::Write;
+    let data_bytes = (pcm.len() * 2) as u32;
+    let block_align = (ch * 2) as u16;
+    let byte_rate = rate * block_align as u32;
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|_| "Could not create WAV file".to_string())?);
+    let mut w = |b: &[u8]| f.write_all(b).map_err(|_| "Could not write WAV file".to_string());
+    w(b"RIFF")?;
+    w(&(36u32.saturating_add(data_bytes)).to_le_bytes())?;
+    w(b"WAVE")?;
+    w(b"fmt ")?;
+    w(&16u32.to_le_bytes())?;
+    w(&1u16.to_le_bytes())?;
+    w(&(ch as u16).to_le_bytes())?;
+    w(&rate.to_le_bytes())?;
+    w(&byte_rate.to_le_bytes())?;
+    w(&block_align.to_le_bytes())?;
+    w(&16u16.to_le_bytes())?;
+    w(b"data")?;
+    w(&data_bytes.to_le_bytes())?;
+    for &s in pcm {
+        w(&s.to_le_bytes())?;
+    }
+    f.flush().map_err(|_| "Could not finalize WAV file".to_string())
+}
+
+/// Encode 48 kHz 16-bit PCM samples to M4A/AAC via Media Foundation `IMFSinkWriter`.
+fn write_m4a(path: &Path, pcm: &[i16], ch: usize) -> Result<(), String> {
+    let _m = Media::start();
+    let mut w = Writer::open(path, ch).map_err(|_| "Could not initialize M4A encoder".to_string())?;
+    let chunk = (RATE as usize / 10) * ch;
+    for part in pcm.chunks(chunk.max(ch)) {
+        w.write(part).map_err(|_| "Error encoding M4A audio".to_string())?;
+    }
+    w.finish().map_err(|_| "Could not finalize M4A file".to_string())
+}
+
+/// Peak-normalize PCM samples to -1.0 dB (`~0.891` full-scale) with soft limiting. Returns applied gain in dB.
+fn normalize_pcm(pcm: &mut [i16]) -> f32 {
+    let peak = pcm.iter().map(|&s| (s as i32).abs()).max().unwrap_or(0);
+    if peak < 16 {
+        return 0.0;
+    }
+    let target = 29_200.0f32; // -1 dBFS
+    let gain = (target / peak as f32).clamp(0.25, 16.0);
+    let db = 20.0 * gain.log10();
+    for s in pcm.iter_mut() {
+        let v = (*s as f32 / 32768.0) * gain;
+        *s = round_off(v);
+    }
+    db
+}
+
+/// Trim `[start_sec, end_sec]` (optional), optionally auto-normalize, and export to M4A/AAC or WAV.
+/// Returns `(saved_seconds, gain_db)`.
+pub fn process_recording(
+    src: &Path,
+    trim: Option<(f64, f64)>,
+    normalize: bool,
+    as_wav: bool,
+    out: &Path,
+) -> Result<(f64, f32), String> {
+    let (mut pcm, ch) = decode_pcm_48k(src)?;
+    let total_frames = pcm.len() / ch.max(1);
+    if let Some((a, b)) = trim {
+        let f0 = ((a.max(0.0) * RATE as f64).round() as usize).min(total_frames);
+        let f1 = ((b.max(a) * RATE as f64).round() as usize).min(total_frames);
+        if f1 <= f0 + (RATE as usize / 20) {
+            return Err("Trim selection is too short".into());
+        }
+        pcm = pcm[f0 * ch..f1 * ch].to_vec();
+    }
+    let gain_db = if normalize { normalize_pcm(&mut pcm) } else { 0.0 };
+    if as_wav {
+        write_wav(out, &pcm, RATE, ch)?;
+    } else {
+        write_m4a(out, &pcm, ch)?;
+    }
+    let secs = (pcm.len() / ch.max(1)) as f64 / RATE as f64;
+    Ok((secs, gain_db))
+}
+
 /// The player asks for its state when it needs it, so events are not used.
 #[implement(IMFMediaEngineNotify)]
 struct Quiet;

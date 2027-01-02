@@ -23,10 +23,15 @@ pub struct NativeDecoded {
 
 /// Returns true if `ext` (lowercase without dot) is handled by our native decoders.
 pub fn is_native_ext(ext: &str) -> bool {
-    matches!(ext, "psd" | "tga" | "hdr" | "icns")
+    matches!(ext, "psd" | "tga" | "hdr" | "icns" | "svg")
 }
 
-/// Decode a PSD, TGA, Radiance HDR, or Apple ICNS file into premultiplied BGRA.
+/// Returns true if `ext` is a camera RAW format that may contain an embedded full-size JPEG preview.
+pub fn is_raw_ext(ext: &str) -> bool {
+    matches!(ext, "cr2" | "cr3" | "nef" | "arw" | "dng" | "raf" | "orf" | "rw2")
+}
+
+/// Decode a PSD, TGA, Radiance HDR, Apple ICNS, or SVG file into premultiplied BGRA.
 pub fn decode_native(f: &IWICImagingFactory, path: &str) -> Result<NativeDecoded, String> {
     let ext = super::img::ext_of(path);
     let data = std::fs::read(path).map_err(|e| format!("Could not read file: {e}"))?;
@@ -35,7 +40,196 @@ pub fn decode_native(f: &IWICImagingFactory, path: &str) -> Result<NativeDecoded
         "tga" => decode_tga(&data),
         "hdr" => decode_hdr(&data),
         "icns" => decode_icns(f, &data),
+        "svg" => decode_svg(f, &data),
         _ => Err(format!("Unsupported native format: .{ext}")),
+    }
+}
+
+/// Extract and decode the largest embedded JPEG preview inside a Camera RAW file (`CR2/CR3/NEF/ARW/DNG/RAF/ORF/RW2`).
+pub fn decode_raw_preview(f: &IWICImagingFactory, path: &str) -> Result<NativeDecoded, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("Could not read RAW file: {e}"))?;
+    if meta.len() > 160 * 1024 * 1024 {
+        return Err("RAW file is too large for embedded preview extraction.".into());
+    }
+    let data = std::fs::read(path).map_err(|e| format!("Could not read RAW file: {e}"))?;
+    // Scan for embedded JPEG SOI (`FF D8 FF E0/E1/DB/C0`) .. EOI (`FF D9`) segments and pick the largest valid one.
+    let mut best: Option<(Vec<u8>, u32, u32)> = None;
+    let mut pos = 0usize;
+    let mut tries = 0usize;
+    while pos + 16 < data.len() && tries < 24 {
+        let Some(rel) = data[pos..].windows(3).position(|w| w == [0xFF, 0xD8, 0xFF]) else {
+            break;
+        };
+        let start = pos + rel;
+        let next_m = data.get(start + 3).copied().unwrap_or(0);
+        if matches!(next_m, 0xE0 | 0xE1 | 0xE2 | 0xDB | 0xC0 | 0xC2 | 0xFE) {
+            // Find matching EOI (`FF D9`) within a reasonable window (up to 12 MB).
+            let max_end = (start + 12 * 1024 * 1024).min(data.len());
+            // Search backward from a plausible end or forward past the header for EOI.
+            let mut scan = start + 4;
+            let mut eoi = None;
+            while scan + 2 <= max_end {
+                if data[scan] == 0xFF && data[scan + 1] == 0xD9 {
+                    eoi = Some(scan + 2);
+                    // Only accept substantial previews (> 8 KB) to skip tiny 160x120 EXIF thumbnails when larger exists.
+                    if scan + 2 - start >= 8 * 1024 {
+                        break;
+                    }
+                }
+                scan += 1;
+            }
+            if let Some(end) = eoi {
+                tries += 1;
+                if let Some((px, w, h)) = decode_blob_wic(f, &data[start..end]) {
+                    let area = (w as u64) * (h as u64);
+                    if best.as_ref().is_none_or(|(_, bw, bh)| area > (*bw as u64) * (*bh as u64)) {
+                        best = Some((px, w, h));
+                    }
+                }
+                pos = end;
+                continue;
+            }
+        }
+        pos = start + 3;
+    }
+    let Some((px, w, h)) = best else {
+        return Err("No embedded preview found in RAW file. Install Microsoft Raw Image Extension for full RAW decode.".into());
+    };
+    Ok(NativeDecoded { w, h, px, layers: Vec::new() })
+}
+
+/// Native SVG renderer via Windows Direct2D `ID2D1DeviceContext5::CreateSvgDocument` (zero external SVG crates).
+pub fn decode_svg(f: &IWICImagingFactory, data: &[u8]) -> Result<NativeDecoded, String> {
+    use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_SIZE_F};
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1CreateFactory, ID2D1Bitmap1, ID2D1Device5, ID2D1DeviceContext5, ID2D1Factory6,
+        D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET,
+        D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+        D2D1_MAP_OPTIONS_READ,
+    };
+    use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0};
+    use windows::Win32::Graphics::Direct3D11::{
+        D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+
+    if data.is_empty() || data.len() > 24 * 1024 * 1024 {
+        return Err("Invalid or overly large SVG file.".into());
+    }
+    let (vw, vh) = parse_svg_dimensions(data);
+    let max_side = 1400.0f32;
+    let scale = (max_side / vw.max(vh).max(1.0)).min(4.0).max(0.1);
+    let tw = ((vw * scale).round() as u32).clamp(64, 1600);
+    let th = ((vh * scale).round() as u32).clamp(64, 1600);
+
+    // SAFETY: local D3D11 WARP + D2D1DeviceContext5 offscreen SVG rasterizer scoped strictly to this call.
+    let res: windows::core::Result<Vec<u8>> = (|| unsafe {
+        let st = f.CreateStream()?;
+        st.InitializeFromMemory(data)?;
+        let istream: IStream = st.cast()?;
+
+        let mut d3d_dev = None;
+        let fl = [D3D_FEATURE_LEVEL_11_0];
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_WARP,
+            windows::Win32::Foundation::HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            Some(&fl),
+            D3D11_SDK_VERSION,
+            Some(&mut d3d_dev),
+            None,
+            None,
+        )?;
+        let d3d_dev = d3d_dev.ok_or_else(windows::core::Error::empty)?;
+        let dxgi: IDXGIDevice = d3d_dev.cast()?;
+        let d2d_fac: ID2D1Factory6 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+        let d2d_dev: ID2D1Device5 = d2d_fac.CreateDevice(&dxgi)?;
+        let dc: ID2D1DeviceContext5 = d2d_dev.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+
+        let vp = D2D_SIZE_F { width: tw as f32, height: th as f32 };
+        let svg_doc = dc.CreateSvgDocument(&istream, vp)?;
+
+        let fmt = D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        };
+        let target_props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: fmt,
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+            ..Default::default()
+        };
+        let target: ID2D1Bitmap1 = dc.CreateBitmap(
+            windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U { width: tw, height: th },
+            None,
+            0,
+            &target_props,
+        )?;
+        dc.SetTarget(&target);
+        dc.BeginDraw();
+        dc.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+        dc.DrawSvgDocument(&svg_doc);
+        dc.EndDraw(None, None)?;
+
+        let cpu_props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: fmt,
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_NONE,
+            ..Default::default()
+        };
+        let cpu_bmp: ID2D1Bitmap1 = dc.CreateBitmap(
+            windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U { width: tw, height: th },
+            None,
+            0,
+            &cpu_props,
+        )?;
+        cpu_bmp.CopyFromBitmap(None, &target, None)?;
+        let mapped = cpu_bmp.Map(D2D1_MAP_OPTIONS_READ)?;
+        let mut out = vec![0u8; (tw as usize) * (th as usize) * 4];
+        let row_bytes = (tw as usize) * 4;
+        for y in 0..th as usize {
+            let src_row = std::slice::from_raw_parts(mapped.bits.add(y * mapped.pitch as usize), row_bytes);
+            out[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(src_row);
+        }
+        cpu_bmp.Unmap()?;
+        Ok(out)
+    })();
+    let px = res.map_err(|_| "Could not render SVG document via Direct2D.".to_string())?;
+    Ok(NativeDecoded { w: tw, h: th, px, layers: Vec::new() })
+}
+
+fn parse_svg_dimensions(data: &[u8]) -> (f32, f32) {
+    let head = String::from_utf8_lossy(&data[..data.len().min(4096)]);
+    if let Some(pos) = head.find("viewBox=") {
+        let rest = &head[pos + 8..];
+        let q = rest.as_bytes().first().copied().unwrap_or(b'"') as char;
+        if let Some(inner) = rest.strip_prefix(q).and_then(|r| r.split(q).next()) {
+            let nums: Vec<f32> = inner
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .filter(|s| !s.is_empty())
+                .filter_map(|s| s.parse::<f32>().ok())
+                .collect();
+            if nums.len() >= 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+                return (nums[2], nums[3]);
+            }
+        }
+    }
+    let grab_attr = |name: &str| -> Option<f32> {
+        let needle = format!("{name}=");
+        let pos = head.find(&needle)?;
+        let rest = &head[pos + needle.len()..];
+        let q = rest.as_bytes().first().copied()? as char;
+        let inner = rest.strip_prefix(q)?.split(q).next()?;
+        let num_s: String = inner.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        num_s.parse::<f32>().ok().filter(|&v| v > 0.0)
+    };
+    match (grab_attr("width"), grab_attr("height")) {
+        (Some(w), Some(h)) => (w, h),
+        _ => (1024.0, 1024.0),
     }
 }
 
