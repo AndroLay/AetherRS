@@ -91,12 +91,11 @@ AetherRS.
 NAMES
 ==============================================================================
 
-AetherRS is an independent project. It is not affiliated with, endorsed by, or
-sponsored by Microsoft, Google, Apple, or any other company. Windows, File
-Explorer, Task Manager, Xbox Game Bar, Outlook, Google Calendar, iCloud, and
-other names belong to their owners. They are only used to say what AetherRS
-works with. Offering an app to install does not mean a partnership with its
-maker.
+AetherRS is an independent open-source project. It is not affiliated with,
+endorsed by, or sponsored by any operating system vendor, software publisher,
+or third-party project. All third-party product names, service names, and
+trademarks referenced for compatibility belong to their respective owners.
+Offering an app to install does not imply any partnership with its maker.
 
 
 LICENSE TEXTS
