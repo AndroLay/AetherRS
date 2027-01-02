@@ -687,6 +687,10 @@ impl Player {
         self.sync_timeline();
         self.keep_awake();
         self.want_frame();
+        if self.video_mode() {
+            self.last_move = Instant::now();
+            self.timer(T_HIDE, 400);
+        }
         self.redraw();
     }
 
@@ -720,8 +724,13 @@ impl Player {
         self.keep_awake();
         if !on {
             self.bar_hidden = false;
-            self.kill(T_HIDE);
-        } else if self.wants_frames() {
+            self.last_move = Instant::now();
+            if self.video_mode() {
+                self.timer(T_HIDE, 400);
+            } else {
+                self.kill(T_HIDE);
+            }
+        } else if self.video_mode() {
             self.timer(T_HIDE, 400);
         }
         self.redraw();
@@ -964,7 +973,8 @@ impl Player {
     }
 
     /// Bar visible: hidden completely in Library when nothing is loaded (`0:00`), and auto-hidden
-    /// over playing video after ~1.5s of cursor idle for 100% unobstructed playback.
+    /// over video after cursor idle (`FADE_AFTER_SECS` playing, `FADE_PAUSED_AFTER_SECS` paused)
+    /// for 100% unobstructed playback and clean paused screenshots.
     pub fn bar_visible(&self) -> bool {
         !self.queue.is_empty() && !self.bar_hidden
     }
@@ -975,16 +985,17 @@ impl Player {
             self.bar_hidden = false;
             self.redraw();
         }
-        if self.wants_frames() {
+        if self.video_mode() {
             self.timer(T_HIDE, 400);
         } else {
             self.kill(T_HIDE);
         }
     }
 
-    /// Called by `T_HIDE`: fade the bar over a playing video after `FADE_AFTER_SECS` without mouse movement.
+    /// Called by `T_HIDE`: fade the video HUD after cursor idle (`FADE_AFTER_SECS` while playing,
+    /// `FADE_PAUSED_AFTER_SECS` while paused so paused frames can be screenshotted cleanly).
     pub fn hide_tick(&mut self) {
-        if !self.wants_frames() {
+        if !self.video_mode() {
             self.kill(T_HIDE);
             if self.bar_hidden {
                 self.bar_hidden = false;
@@ -996,12 +1007,16 @@ impl Player {
             let (_, h) = self.client();
             self.mouse.1 >= h - BAR * self.scale && self.mouse.1 <= h
         };
-        let held = self.queue_open || self.menu_open || self.drag.is_some() || over_bar;
-        let hide = fade_due(self.last_move.elapsed().as_secs_f32(), self.wants_frames(), held);
+        let held = self.queue_open || self.lib_open || self.menu_open || self.drag.is_some() || over_bar;
+        let hide = fade_due(self.last_move.elapsed().as_secs_f32(), self.playing, held);
         if hide != self.bar_hidden {
             self.bar_hidden = hide;
             if hide {
                 self.kill(T_HIDE);
+                if self.mouse.0 >= 0.0 {
+                    // Hide a stationary pointer over the video frame immediately (WM_SETCURSOR only fires on move).
+                    unsafe { windows::Win32::UI::WindowsAndMessaging::SetCursor(None) };
+                }
             }
             self.redraw();
         }
@@ -1070,13 +1085,18 @@ fn queue_file() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("AetherRS").join("Media Player").join("queue.txt"))
 }
 
-/// Idle time before the bar fades while a video plays.
+/// Idle time before the video HUD fades while a video plays.
 pub const FADE_AFTER_SECS: f32 = 1.5;
 
-/// True when the bar should fade: a video is playing, the pointer has been idle long enough,
-/// and no open popup, drag or pointer over the bar keeps it visible.
+/// Idle time before the video HUD fades while a video is paused (for clean screenshots).
+pub const FADE_PAUSED_AFTER_SECS: f32 = 3.0;
+
+/// True when the video HUD should fade: the pointer has been idle long enough (`FADE_AFTER_SECS`
+/// while playing, `FADE_PAUSED_AFTER_SECS` while paused), and no open popup, drag or pointer over
+/// the bar keeps it visible.
 pub fn fade_due(idle_secs: f32, playing: bool, held: bool) -> bool {
-    playing && !held && idle_secs >= FADE_AFTER_SECS
+    let after = if playing { FADE_AFTER_SECS } else { FADE_PAUSED_AFTER_SECS };
+    !held && idle_secs >= after
 }
 
 /// Save the queue, the current item, and its position (first lines: `pos`, `seconds`; then one path per line).

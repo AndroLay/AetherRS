@@ -565,6 +565,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         p.hot = None;
                         p.tip = None;
                     }
+                    if p.video_mode() && !p.bar_hidden {
+                        p.timer(T_HIDE, 400);
+                    }
                     p.redraw();
                 });
                 LRESULT(0)
