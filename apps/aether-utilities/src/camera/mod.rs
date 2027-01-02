@@ -706,17 +706,34 @@ impl AppState {
         c.clear(bg);
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
         let white = rgba(255, 255, 255, 1.0);
-        let dim = rgba(255, 255, 255, 0.786);
-        let off = rgba(255, 255, 255, 0.36);
-        let hot_bg = rgba(255, 255, 255, 0.061);
-        let press_bg = rgba(255, 255, 255, 0.04);
+        let dim = rgba(226, 230, 240, 0.78);
+        let off = rgba(255, 255, 255, 0.34);
+        let hot_bg = rgba(255, 255, 255, 0.13);
+        let press_bg = rgba(255, 255, 255, 0.08);
+        let edge_soft = rgba(255, 255, 255, 0.14);
+        let edge_hot = rgba(255, 255, 255, 0.24);
+        let glass_bg = rgba(22, 22, 34, 0.90);
+        let acc = accent();
+        let on_acc = if acc.r * 0.299 + acc.g * 0.587 + acc.b * 0.114 > 0.58 {
+            rgba(16, 16, 22, 1.0)
+        } else {
+            white
+        };
+        let acc_hot = Color {
+            r: (acc.r + (1.0 - acc.r) * 0.14).clamp(0.0, 1.0),
+            g: (acc.g + (1.0 - acc.g) * 0.14).clamp(0.0, 1.0),
+            b: (acc.b + (1.0 - acc.b) * 0.14).clamp(0.0, 1.0),
+            a: 1.0,
+        };
         let s = self.scale;
         let icons = Font::new("Segoe Fluent Icons", 16.0, 400, true, s);
         let icons_s = Font::new("Segoe Fluent Icons", 12.0, 400, true, s);
         let icons_shutter = Font::new("Segoe Fluent Icons", 20.0, 400, true, s);
-        let icons_huge = Font::new("Segoe Fluent Icons", 48.0, 400, true, s);
-        let body = Font::new("Segoe UI Variable Text", 14.0, 400, true, s);
-        let caption = Font::new("Segoe UI Variable Text", 12.0, 400, true, s);
+        let icons_huge = Font::new("Segoe Fluent Icons", 40.0, 400, true, s);
+        let body = Font::new("Segoe UI Variable Text", 13.5, 400, true, s);
+        let btn_f = Font::new("Segoe UI Variable Text", 13.0, 600, true, s);
+        let caption = Font::new("Segoe UI Variable Text", 12.0, 500, true, s);
+        let mono = Font::new("Cascadia Mono", 12.5, 600, true, s);
         let badge = Font::new("Segoe UI Variable Text", 10.0, 600, true, s);
         let title = Font::new("Segoe UI Variable Display", 20.0, 600, true, s);
         let count_f = Font::new("Segoe UI Variable Display", 96.0, 600, true, s);
@@ -726,11 +743,12 @@ impl AppState {
         let pressed = self.pressed;
         let recording = self.rec.is_some();
 
-        // Preview (uniform-to-fill, rounded corners), grid, or the error message.
+        // Preview (uniform-to-fill, rounded corners), grid, or empty/error state card.
         if let Some(f) = &self.frame {
-            c.image_fill(&f.px, f.w, f.h, area, self.mirror, false, true, 8.0, self.zoom);
+            c.image_fill(&f.px, f.w, f.h, area, self.mirror, false, true, 10.0, self.zoom);
+            c.stroke(area, 10.0, rgba(255, 255, 255, 0.10), 1.0);
             if self.grid {
-                let line = rgba(255, 255, 255, 0.5);
+                let line = rgba(255, 255, 255, 0.45);
                 for i in 1..3 {
                     let x = area.left + (area.right - area.left) * i as f32 / 3.0;
                     let y = area.top + (area.bottom - area.top) * i as f32 / 3.0;
@@ -739,62 +757,117 @@ impl AppState {
                 }
             }
         } else if let Some((t, b)) = &self.error {
+            c.fill(area, 10.0, rgba(255, 255, 255, 0.025));
+            c.stroke(area, 10.0, rgba(255, 255, 255, 0.08), 1.0);
             let cy = (area.top + area.bottom) / 2.0;
-            let mw = (area.right - area.left - 64.0).clamp(160.0, 520.0);
+            let mw = (area.right - area.left - 80.0).clamp(180.0, 440.0);
             let l = (area.left + area.right - mw) / 2.0;
             let mut lines: Vec<String> = Vec::new();
             for para in b.split('\n') {
-                lines.extend(wrap(c, para, &body, mw));
+                lines.extend(wrap(c, para, &body, mw - 36.0));
             }
-            let total = 70.0 + 44.0 + lines.len() as f32 * 20.0 + 48.0;
+            let btn_h = if !self.no_hw { 52.0 } else { 0.0 };
+            let total = 78.0 + 36.0 + lines.len() as f32 * 20.0 + btn_h;
+            let card_r = rect(l - 24.0, cy - total / 2.0 - 22.0, l + mw + 24.0, cy + total / 2.0 + 22.0);
+            crate::chrome::draw_card(c, card_r, 14.0, true, rgba(26, 26, 40, 0.92), edge_soft);
             let mut y = cy - total / 2.0;
-            c.text("\u{E722}", &icons_huge, rect(l, y, l + mw, y + 60.0), dim);
-            y += 70.0;
-            c.text(t, &title, rect(l, y, l + mw, y + 32.0), white);
-            y += 44.0;
+            let mid = (area.left + area.right) / 2.0;
+            c.circle(mid, y + 32.0, 32.0, rgba(255, 255, 255, 0.06));
+            c.stroke(rect(mid - 32.0, y, mid + 32.0, y + 64.0), 32.0, edge_soft, 1.0);
+            c.text("\u{E722}", &icons_huge, rect(l, y + 4.0, l + mw, y + 60.0), dim);
+            y += 76.0;
+            c.text(t, &title, rect(l, y, l + mw, y + 30.0), white);
+            y += 36.0;
             for ln in lines {
                 c.text(&ln, &body, rect(l, y, l + mw, y + 20.0), dim);
                 y += 20.0;
             }
             if !self.no_hw {
-                y += 16.0;
-                let mid = (area.left + area.right) / 2.0;
+                y += 18.0;
                 let rr = if self.privacy_block {
-                    rect(mid + 6.0, y, mid + 150.0, y + 34.0)
+                    rect(mid + 6.0, y, mid + 148.0, y + 34.0)
                 } else {
-                    rect(mid - 64.0, y, mid + 64.0, y + 34.0)
+                    rect(mid - 68.0, y, mid + 68.0, y + 34.0)
                 };
                 if self.privacy_block {
-                    let sr = rect(mid - 150.0, y, mid - 6.0, y + 34.0);
-                    c.fill(sr, 6.0, if pressed == Some(Hit::Privacy) { press_bg } else if hover == Some(Hit::Privacy) { rgba(255, 255, 255, 0.14) } else { rgba(255, 255, 255, 0.09) });
-                    c.stroke(sr, 6.0, rgba(255, 255, 255, 0.16), 1.0);
-                    c.text("Privacy settings", &body, sr, white);
+                    let sr = rect(mid - 148.0, y, mid - 6.0, y + 34.0);
+                    let s_hov = hover == Some(Hit::Privacy);
+                    let s_prs = pressed == Some(Hit::Privacy);
+                    c.fill(sr, 7.0, if s_prs { press_bg } else if s_hov { hot_bg } else { rgba(255, 255, 255, 0.07) });
+                    c.stroke(sr, 7.0, if s_hov || s_prs { edge_hot } else { edge_soft }, 1.0);
+                    c.text("Privacy settings", &btn_f, sr, white);
                     hits.push((sr, Hit::Privacy));
                 }
-                c.fill(rr, 6.0, if pressed == Some(Hit::Retry) { press_bg } else if hover == Some(Hit::Retry) { rgba(255, 255, 255, 0.14) } else { rgba(255, 255, 255, 0.09) });
-                c.stroke(rr, 6.0, rgba(255, 255, 255, 0.16), 1.0);
-                c.text("Try again", &body, rr, white);
+                let r_hov = hover == Some(Hit::Retry);
+                let r_prs = pressed == Some(Hit::Retry);
+                let r_bg = if r_prs {
+                    Color { r: acc.r * 0.85, g: acc.g * 0.85, b: acc.b * 0.85, a: 1.0 }
+                } else if r_hov {
+                    acc_hot
+                } else {
+                    acc
+                };
+                c.fill(rr, 7.0, r_bg);
+                c.stroke(rr, 7.0, Color { a: if r_hov { 0.30 } else { 0.16 }, ..on_acc }, 1.0);
+                c.text("Try again", &btn_f, rr, on_acc);
                 hits.push((rr, Hit::Retry));
             }
+        } else {
+            c.fill(area, 10.0, rgba(255, 255, 255, 0.025));
+            c.stroke(area, 10.0, rgba(255, 255, 255, 0.08), 1.0);
+            let mid_x = (area.left + area.right) / 2.0;
+            let mid_y = (area.top + area.bottom) / 2.0;
+            let card_r = rect(mid_x - 132.0, mid_y - 54.0, mid_x + 132.0, mid_y + 54.0);
+            crate::chrome::draw_card(c, card_r, 12.0, true, rgba(26, 26, 40, 0.90), edge_soft);
+            c.circle(mid_x, mid_y - 14.0, 20.0, Color { a: 0.18, ..acc });
+            c.text("\u{E722}", &icons_shutter, rect(mid_x - 20.0, mid_y - 34.0, mid_x + 20.0, mid_y + 6.0), acc);
+            c.text("Starting camera\u{2026}", &caption, rect(card_r.left + 12.0, mid_y + 16.0, card_r.right - 12.0, mid_y + 38.0), dim);
         }
 
         // Capture flash over the preview.
         if let Some(t) = self.flash {
             let ms = t.elapsed().as_millis() as f32;
             if ms < 220.0 {
-                c.fill(area, 8.0, rgba(255, 255, 255, 0.85 * (1.0 - ms / 220.0)));
+                c.fill(area, 10.0, rgba(255, 255, 255, 0.85 * (1.0 - ms / 220.0)));
             } else {
                 self.flash = None;
             }
         }
 
-        // Flat icon button (WinUI subtle button): transparent at rest, light fill on hover.
+        // Top-bar status indicator pill (centered above preview).
+        {
+            let (dot_col, status_txt) = if let Some(r) = &self.rec {
+                let secs = r.start.elapsed().as_secs();
+                (rgba(232, 17, 35, 1.0), format!("REC  {:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60))
+            } else if self.frame.is_some() {
+                let dev = self.cam_names.get(self.cam_idx).map(|s| s.as_str()).unwrap_or("Camera");
+                let mode_s = if self.mode == Mode::Photo { "Photo" } else { "Video" };
+                let label = if dev.len() > 26 { format!("{mode_s}  \u{00B7}  Live") } else { format!("{dev}  \u{00B7}  {mode_s}") };
+                (rgba(38, 212, 126, 1.0), label)
+            } else if self.error.is_some() {
+                (rgba(242, 172, 62, 1.0), "Camera unavailable".to_string())
+            } else {
+                (acc, "Connecting\u{2026}".to_string())
+            };
+            let st_font = if self.rec.is_some() { &mono } else { &caption };
+            let sw = (c.text_w(&status_txt, st_font) + 34.0).min((area.right - area.left).max(120.0));
+            let mid_x = (area.left + area.right) / 2.0;
+            let sp = rect(mid_x - sw / 2.0, 14.0, mid_x + sw / 2.0, 42.0);
+            c.fill(sp, 14.0, glass_bg);
+            c.stroke(sp, 14.0, if recording { rgba(232, 17, 35, 0.55) } else { edge_soft }, 1.0);
+            c.circle(sp.left + 13.0, (sp.top + sp.bottom) / 2.0, 4.0, dot_col);
+            c.text(&status_txt, st_font, rect(sp.left + 22.0, sp.top, sp.right - 10.0, sp.bottom), white);
+        }
+
+        // Flat icon button (Obsidian subtle button): transparent at rest, crisp glass pill on hover/press.
         let icon_btn = |hits: &mut Vec<(Rect, Hit)>, cx: f32, cy: f32, g: &str, hit: Hit, enabled: bool| {
             let r = rect(cx - 18.0, cy - 16.0, cx + 18.0, cy + 16.0);
             if enabled && pressed == Some(hit) {
-                c.fill(r, 4.0, press_bg);
+                c.fill(r, 7.0, press_bg);
+                c.stroke(r, 7.0, edge_hot, 1.0);
             } else if enabled && hover == Some(hit) {
-                c.fill(r, 4.0, hot_bg);
+                c.fill(r, 7.0, hot_bg);
+                c.stroke(r, 7.0, edge_soft, 1.0);
             }
             c.text(g, &icons, r, if enabled { white } else { off });
             if enabled {
@@ -803,9 +876,9 @@ impl AppState {
         };
 
         // Top corners: Settings, Change camera.
-        icon_btn(&mut hits, 24.0, 20.0, "\u{E713}", Hit::Settings, !recording);
+        icon_btn(&mut hits, 24.0, 28.0, "\u{E713}", Hit::Settings, !recording);
         if self.cam_names.len() > 1 {
-            icon_btn(&mut hits, w - 42.0, 24.0, "\u{E89E}", Hit::Switch, !recording);
+            icon_btn(&mut hits, w - 42.0, 28.0, "\u{E89E}", Hit::Switch, !recording);
         }
 
         // Left column: camera options for the current mode.
@@ -826,37 +899,36 @@ impl AppState {
                     c.circle(16.0 + 15.0 * t, ly - 28.0 + 15.0 * t, 0.65, white);
                 }
             } else {
-                let br = rect(30.0, ly - 32.0, 44.0, ly - 22.0);
-                c.fill(br, 5.0, white);
-                c.text(&d.to_string(), &badge, br, rgba(0, 0, 0, 1.0));
+                let br = rect(30.0, ly - 32.0, 44.0, ly - 20.0);
+                c.fill(br, 6.0, acc);
+                c.text(&format!("{d}s"), &badge, br, on_acc);
             }
             icon_btn(&mut hits, 24.0, ly + 20.0, "\u{E8A3}", Hit::Zoom, true);
             if self.zoom > 1.01 && !self.zoom_open {
-                let zr = rect(4.0, ly + 36.0, 44.0, ly + 50.0);
-                c.fill(zr, 7.0, accent());
-                c.text(&format!("{:.1}x", self.zoom), &badge, zr, white);
+                let zr = rect(4.0, ly + 38.0, 44.0, ly + 52.0);
+                c.fill(zr, 7.0, acc);
+                c.text(&format!("{:.1}x", self.zoom), &badge, zr, on_acc);
             }
             if self.zoom_open {
                 // Zoom flyout: vertical slider from 1x (bottom) to 4x (top).
                 let fr = rect(52.0, ly - 86.0, 100.0, ly + 106.0);
-                c.fill(rect(fr.left, fr.top + 2.0, fr.right, fr.bottom + 2.0), 8.0, rgba(0, 0, 0, 0.3));
-                c.fill(fr, 8.0, rgba(44, 44, 44, 1.0));
-                c.stroke(fr, 8.0, rgba(255, 255, 255, 0.08), 1.0);
+                c.fill(rect(fr.left, fr.top + 3.0, fr.right, fr.bottom + 3.0), 10.0, rgba(0, 0, 0, 0.42));
+                crate::chrome::draw_card(c, fr, 10.0, true, rgba(24, 24, 38, 0.96), edge_soft);
                 let (t0, t1) = (fr.top + 16.0, fr.bottom - 40.0);
                 let tx = (fr.left + fr.right) / 2.0;
                 let k = (self.zoom - 1.0) / 3.0;
                 let ty = t1 - (t1 - t0) * k;
-                c.fill(rect(tx - 2.0, t0, tx + 2.0, t1), 2.0, rgba(255, 255, 255, 0.54));
-                c.fill(rect(tx - 2.0, ty, tx + 2.0, t1), 2.0, accent());
-                c.circle(tx, ty, 10.0, rgba(69, 69, 69, 1.0));
-                c.circle(tx, ty, if hover == Some(Hit::ZoomBar) { 7.0 } else { 6.0 }, accent());
-                c.text(&format!("{:.1}x", self.zoom), &caption, rect(fr.left, fr.bottom - 34.0, fr.right, fr.bottom - 10.0), white);
+                c.fill(rect(tx - 2.0, t0, tx + 2.0, t1), 2.0, rgba(255, 255, 255, 0.24));
+                c.fill(rect(tx - 2.0, ty, tx + 2.0, t1), 2.0, acc);
+                c.circle(tx, ty, 10.0, rgba(46, 46, 62, 1.0));
+                c.circle(tx, ty, if hover == Some(Hit::ZoomBar) { 7.0 } else { 6.0 }, acc);
+                c.text(&format!("{:.1}x", self.zoom), &mono, rect(fr.left, fr.bottom - 34.0, fr.right, fr.bottom - 10.0), white);
                 hits.push((rect(fr.left, t0 - 8.0, fr.right, t1 + 8.0), Hit::ZoomBar));
             }
         }
 
         // Right column: mode carousel around the shutter, last capture at the bottom.
-        let cx = w - 42.0;
+        let cx = w - 44.0;
         let cy = h / 2.0;
         let mi = MODES.iter().position(|m| *m == self.mode).unwrap_or(1);
         if !recording {
@@ -870,33 +942,101 @@ impl AppState {
             icon_btn(&mut hits, cx, cy + 94.0, "\u{E70D}", Hit::ModeDown, mi + 1 < MODES.len());
         }
         let live = self.frame.is_some();
-        let sr = rect(cx - 31.0, cy - 31.0, cx + 31.0, cy + 31.0);
+        let sr = rect(cx - 32.0, cy - 32.0, cx + 32.0, cy + 32.0);
+        // Outer shutter bezel ring for crisp contrast against dark backdrop
+        c.stroke(
+            sr,
+            32.0,
+            if recording {
+                rgba(232, 17, 35, 0.85)
+            } else if !live {
+                rgba(255, 255, 255, 0.22)
+            } else if hover == Some(Hit::Shutter) {
+                white
+            } else {
+                rgba(255, 255, 255, 0.72)
+            },
+            2.0,
+        );
         if recording {
-            c.circle(cx, cy, 31.0, rgba(196, 43, 28, 1.0));
-            c.fill(rect(cx - 8.0, cy - 8.0, cx + 8.0, cy + 8.0), 2.0, white);
+            let stop_bg = if pressed == Some(Hit::Shutter) {
+                rgba(166, 28, 22, 1.0)
+            } else if hover == Some(Hit::Shutter) {
+                rgba(224, 38, 34, 1.0)
+            } else {
+                rgba(204, 34, 28, 1.0)
+            };
+            c.circle(cx, cy, 26.0, stop_bg);
+            c.fill(rect(cx - 8.5, cy - 8.5, cx + 8.5, cy + 8.5), 3.0, white);
+        } else if self.mode == Mode::Video {
+            let vid_bg = if !live {
+                rgba(204, 34, 28, 0.34)
+            } else if pressed == Some(Hit::Shutter) {
+                rgba(176, 26, 22, 1.0)
+            } else if hover == Some(Hit::Shutter) {
+                rgba(238, 44, 38, 1.0)
+            } else {
+                rgba(218, 36, 30, 1.0)
+            };
+            c.circle(cx, cy, 26.0, vid_bg);
+            c.text(mode_glyph(self.mode), &icons_shutter, sr, if live { white } else { rgba(255, 255, 255, 0.55) });
         } else {
             let fillc = if !live {
-                rgba(255, 255, 255, 0.36)
+                rgba(255, 255, 255, 0.26)
             } else if pressed == Some(Hit::Shutter) {
-                rgba(204, 204, 204, 1.0)
+                rgba(210, 214, 222, 1.0)
             } else if hover == Some(Hit::Shutter) {
-                rgba(240, 240, 240, 1.0)
+                rgba(255, 255, 255, 1.0)
             } else {
-                rgba(226, 226, 226, 1.0)
+                rgba(238, 240, 246, 1.0)
             };
-            c.circle(cx, cy, 31.0, fillc);
+            c.circle(cx, cy, 26.0, fillc);
             let g = if self.countdown.is_some() { "\u{E711}" } else { mode_glyph(self.mode) };
-            c.text(g, &icons_shutter, sr, rgba(26, 26, 26, if live { 1.0 } else { 0.6 }));
+            c.text(g, &icons_shutter, sr, rgba(16, 18, 26, if live { 1.0 } else { 0.55 }));
         }
         if live {
             hits.push((sr, Hit::Shutter));
         }
         if let Some((t, _)) = &self.last {
-            let tr = rect(cx - 24.0, h - 64.0, cx + 24.0, h - 20.0);
-            c.image_fill(&t.px, t.w, t.h, tr, false, true, true, 4.0, 1.0);
-            let edge = if hover == Some(Hit::Thumb) { white } else { rgba(255, 255, 255, 0.78) };
-            c.stroke(tr, 4.0, edge, 1.0);
+            let tr = rect(cx - 24.0, h - 64.0, cx + 24.0, h - 18.0);
+            c.image_fill(&t.px, t.w, t.h, tr, false, true, true, 6.0, 1.0);
+            let edge = if hover == Some(Hit::Thumb) { white } else { rgba(255, 255, 255, 0.65) };
+            c.stroke(tr, 6.0, edge, if hover == Some(Hit::Thumb) { 1.5 } else { 1.0 });
             hits.push((tr, Hit::Thumb));
+        }
+
+        // Bottom control bar: frosted Obsidian mode pill switcher (Photo / Video).
+        if !recording {
+            let mid_x = (area.left + area.right) / 2.0;
+            let bar_w = 196.0f32.min((area.right - area.left).max(120.0));
+            let bar = rect(mid_x - bar_w / 2.0, area.bottom + 11.0, mid_x + bar_w / 2.0, h - 11.0);
+            if bar.bottom - bar.top >= 24.0 {
+                let rad = ((bar.bottom - bar.top) * 0.5).min(18.0);
+                c.fill(bar, rad, glass_bg);
+                c.stroke(bar, rad, edge_soft, 1.0);
+                let pw = (bar_w - 8.0) * 0.5;
+                for (i, m) in MODES.into_iter().enumerate() {
+                    let pill = rect(bar.left + 4.0 + pw * i as f32, bar.top + 3.0, bar.left + 4.0 + pw * (i + 1) as f32, bar.bottom - 3.0);
+                    let active = self.mode == m;
+                    let hit = Hit::ModeIcon(i);
+                    let hov = hover == Some(hit);
+                    let prs = pressed == Some(hit);
+                    let prad = ((pill.bottom - pill.top) * 0.5).min(14.0);
+                    if active {
+                        c.fill(pill, prad, if hov { acc_hot } else { acc });
+                        c.stroke(pill, prad, Color { a: 0.20, ..on_acc }, 1.0);
+                    } else if prs {
+                        c.fill(pill, prad, press_bg);
+                    } else if hov {
+                        c.fill(pill, prad, hot_bg);
+                    }
+                    let ink = if active { on_acc } else if hov { white } else { dim };
+                    let label = if m == Mode::Photo { "Photo" } else { "Video" };
+                    c.text(mode_glyph(m), &icons_s, rect(pill.left + 10.0, pill.top, pill.left + 28.0, pill.bottom), ink);
+                    c.text(label, if active { &btn_f } else { &caption }, rect(pill.left + 24.0, pill.top, pill.right - 6.0, pill.bottom), ink);
+                    hits.push((pill, hit));
+                }
+            }
         }
 
         // Recording time, bottom center of the preview.
@@ -904,10 +1044,11 @@ impl AppState {
             let secs = r.start.elapsed().as_secs();
             let label = format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60);
             let mid = (area.left + area.right) / 2.0;
-            let pill = rect(mid - 52.0, area.bottom - 44.0, mid + 52.0, area.bottom - 16.0);
-            c.fill(pill, 14.0, rgba(0, 0, 0, 0.55));
-            c.circle(pill.left + 14.0, (pill.top + pill.bottom) / 2.0, 4.0, rgba(232, 17, 35, 1.0));
-            c.text(&label, &body, rect(pill.left + 20.0, pill.top, pill.right, pill.bottom), white);
+            let pill = rect(mid - 56.0, area.bottom - 44.0, mid + 56.0, area.bottom - 14.0);
+            c.fill(pill, 15.0, rgba(16, 16, 24, 0.82));
+            c.stroke(pill, 15.0, rgba(232, 17, 35, 0.55), 1.0);
+            c.circle(pill.left + 15.0, (pill.top + pill.bottom) / 2.0, 4.0, rgba(232, 17, 35, 1.0));
+            c.text(&label, &mono, rect(pill.left + 22.0, pill.top, pill.right - 8.0, pill.bottom), white);
         }
 
         // Photo timer countdown.
@@ -920,15 +1061,14 @@ impl AppState {
             if at.elapsed().as_millis() < 2500 {
                 let tw = c.text_w(t, &body) + 32.0;
                 let mid = (area.left + area.right) / 2.0;
-                let r = rect(mid - tw / 2.0, area.bottom - 52.0, mid + tw / 2.0, area.bottom - 20.0);
-                c.fill(r, 4.0, rgba(44, 44, 44, 0.96));
-                c.stroke(r, 4.0, rgba(255, 255, 255, 0.08), 1.0);
-                c.text(t, &body, r, white);
+                let r = rect(mid - tw / 2.0, area.bottom - 52.0, mid + tw / 2.0, area.bottom - 18.0);
+                c.fill(r, 9.0, rgba(22, 22, 34, 0.94));
+                c.stroke(r, 9.0, edge_soft, 1.0);
+                c.text(t, &caption, r, white);
             } else {
                 self.toast = None;
             }
         }
-        let _ = icons_s;
 
         self.hits = hits;
     }

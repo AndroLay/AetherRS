@@ -16,11 +16,13 @@ struct Ui<'a> {
     edit: Option<Edit>,
     hits: Vec<(Rect, Hit)>,
     accent: Color,
+    accent_hot: Color,
     on_accent: Color,
     text: Color,
     sub: Color,
     card: Color,
     line: Color,
+    line_hot: Color,
     btn: Color,
     hot: Color,
 }
@@ -45,9 +47,12 @@ impl Ui<'_> {
 
     fn button(&mut self, r: Rect, label: &str, strong: bool, h: Hit) {
         let hot = self.hover == Some(h);
-        self.c.fill(r, 6.0, if strong { self.accent } else if hot { self.hot } else { self.btn });
-        if !strong {
-            self.c.stroke(r, 6.0, self.line, 1.0);
+        if strong {
+            self.c.fill(r, 7.0, if hot { self.accent_hot } else { self.accent });
+            self.c.stroke(r, 7.0, Color { a: if hot { 0.30 } else { 0.16 }, ..self.on_accent }, 1.0);
+        } else {
+            self.c.fill(r, 7.0, if hot { self.hot } else { self.btn });
+            self.c.stroke(r, 7.0, if hot { self.line_hot } else { self.line }, 1.0);
         }
         self.c.text(label, &self.f.btn, r, if strong { self.on_accent } else { self.text });
         self.hit(r, h);
@@ -55,10 +60,12 @@ impl Ui<'_> {
 
     /// A button with a sign instead of words.
     fn sign(&mut self, r: Rect, glyph: &str, h: Hit) {
-        if self.hover == Some(h) {
+        let hot = self.hover == Some(h);
+        if hot {
             self.c.fill(r, 6.0, self.hot);
+            self.c.stroke(r, 6.0, self.line_hot, 1.0);
         }
-        self.c.text(glyph, &self.f.ico, r, if self.hover == Some(h) { self.text } else { self.sub });
+        self.c.text(glyph, &self.f.ico, r, if hot { self.text } else { self.sub });
         self.hit(r, h);
     }
 
@@ -125,7 +132,11 @@ impl Ui<'_> {
 
     fn switch(&mut self, right: f32, cy: f32, on: bool, h: Hit) {
         let r = rect(right - 42.0, cy - 11.0, 42.0, 22.0);
-        self.c.fill(r, 11.0, if on { self.accent } else { self.hot });
+        let hot = self.hover == Some(h);
+        self.c.fill(r, 11.0, if on { if hot { self.accent_hot } else { self.accent } } else if hot { self.hot } else { self.btn });
+        if !on {
+            self.c.stroke(r, 11.0, if hot { self.line_hot } else { self.line }, 1.0);
+        }
         self.c.circle(if on { r.right - 11.0 } else { r.left + 11.0 }, cy, 7.5, if on { self.on_accent } else { self.text });
         self.hit(r, h);
     }
@@ -136,11 +147,18 @@ impl Ui<'_> {
             let r = rect(left + i as f32 * (w + 4.0), top, w, h);
             let on = days >> i & 1 == 1;
             let ht = hit(i as u8);
-            let chosen = if live { Color { a: 0.42, ..self.accent } } else { self.hot };
-            self.c.fill(r, 5.0, if on { chosen } else if self.hover == Some(ht) { self.hot } else { self.btn });
+            let hot = self.hover == Some(ht);
+            let chosen = if live { Color { a: if hot { 0.56 } else { 0.40 }, ..self.accent } } else { self.hot };
+            self.c.fill(r, 5.0, if on { chosen } else if hot { self.hot } else { self.btn });
+            if on && live {
+                self.c.stroke(r, 5.0, Color { a: if hot { 0.85 } else { 0.62 }, ..self.accent }, 1.0);
+            } else if hot {
+                self.c.stroke(r, 5.0, self.line_hot, 1.0);
+            }
             let name = crate::lang::tr(d);
             let short: String = if w < 26.0 { name.chars().take(2).collect() } else { name.chars().take(3).collect() };
-            self.c.text(crate::lang::keep(&short), &self.f.ring, rect(r.left, r.top, w, h), if on && live { self.text } else { self.sub });
+            let ink = if (on && live) || hot { self.text } else { self.sub };
+            self.c.text(crate::lang::keep(&short), &self.f.ring, rect(r.left, r.top, w, h), ink);
             self.hit(r, ht);
         }
     }
@@ -177,6 +195,16 @@ impl AppState {
         cv.backdrop(self.dark);
         let (dark, a) = (self.dark, self.accent);
         let white = |n: f32| rgba(255, 255, 255, n);
+        let accent_hot = if dark {
+            Color {
+                r: (a.r + (1.0 - a.r) * 0.14).clamp(0.0, 1.0),
+                g: (a.g + (1.0 - a.g) * 0.14).clamp(0.0, 1.0),
+                b: (a.b + (1.0 - a.b) * 0.14).clamp(0.0, 1.0),
+                a: 1.0,
+            }
+        } else {
+            Color { r: (a.r * 0.88).clamp(0.0, 1.0), g: (a.g * 0.88).clamp(0.0, 1.0), b: (a.b * 0.88).clamp(0.0, 1.0), a: 1.0 }
+        };
         let mut u = Ui {
             c: &cv,
             f: &self.fonts,
@@ -185,13 +213,15 @@ impl AppState {
             edit: self.edit,
             hits: Vec::new(),
             accent: a,
-            on_accent: if a.r * 0.3 + a.g * 0.59 + a.b * 0.11 > 0.6 { rgba(20, 20, 24, 1.0) } else { white(1.0) },
-            text: if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) },
-            sub: if dark { rgba(176, 180, 190, 1.0) } else { rgba(88, 92, 102, 1.0) },
+            accent_hot,
+            on_accent: if a.r * 0.299 + a.g * 0.587 + a.b * 0.114 > 0.58 { rgba(16, 16, 22, 1.0) } else { white(1.0) },
+            text: if dark { rgba(245, 246, 250, 1.0) } else { rgba(22, 24, 30, 1.0) },
+            sub: if dark { rgba(176, 181, 194, 1.0) } else { rgba(86, 92, 106, 1.0) },
             card: if dark { white(0.055) } else { white(0.84) },
-            line: if dark { white(0.08) } else { rgba(0, 0, 0, 0.08) },
-            btn: if dark { white(0.07) } else { rgba(0, 0, 0, 0.04) },
-            hot: if dark { white(0.15) } else { rgba(0, 0, 0, 0.10) },
+            line: if dark { white(0.09) } else { rgba(0, 0, 0, 0.09) },
+            line_hot: if dark { white(0.22) } else { rgba(0, 0, 0, 0.20) },
+            btn: if dark { white(0.08) } else { rgba(0, 0, 0, 0.045) },
+            hot: if dark { white(0.16) } else { rgba(0, 0, 0, 0.10) },
         };
 
         crate::chrome::draw_titlebar(
@@ -206,17 +236,22 @@ impl AppState {
             self.cap_hot,
         );
 
+        u.c.line(NAV + 1.0, 40.0, NAV + 1.0, self.h - 14.0, u.line, 1.0);
         for (i, p) in Page::ALL.into_iter().enumerate() {
             let r = rect(10.0, 46.0 + i as f32 * 40.0, NAV - 20.0, 34.0);
             let on = self.page == p;
-            if on || u.hover == Some(Hit::Nav(p)) {
-                u.c.fill(r, 8.0, if on { u.hot } else { u.btn });
-            }
+            let is_hot = u.hover == Some(Hit::Nav(p));
             if on {
-                u.c.fill(rect(r.left + 2.0, r.top + 9.0, 3.0, 16.0), 1.5, u.accent);
+                u.c.fill(r, 8.0, Color { a: if dark { 0.17 } else { 0.12 }, ..u.accent });
+                u.c.stroke(r, 8.0, Color { a: if is_hot { 0.52 } else { 0.34 }, ..u.accent }, 1.0);
+                u.c.fill(rect(r.left + 3.0, r.top + 7.0, 3.5, 20.0), 1.75, u.accent);
+            } else if is_hot {
+                u.c.fill(r, 8.0, u.hot);
+                u.c.stroke(r, 8.0, u.line, 1.0);
             }
-            u.c.text(p.icon(), &u.f.ico, rect(r.left + 10.0, r.top, 24.0, 34.0), if on { u.accent } else { u.sub });
-            u.c.text(p.label(), &u.f.body, row(r.left + 40.0, r.top + 7.0, r.right - 16.0, 20.0), if on { u.text } else { u.sub });
+            u.c.text(p.icon(), &u.f.ico, rect(r.left + 12.0, r.top, 24.0, 34.0), if on { u.accent } else if is_hot { u.text } else { u.sub });
+            let label_font = if on { &u.f.nav_active } else { &u.f.body };
+            u.c.text(p.label(), label_font, row(r.left + 42.0, r.top + 7.0, r.right - 16.0, 20.0), if on || is_hot { u.text } else { u.sub });
             // A dot says that something counts there.
             let live = match p {
                 Page::Focus => focus::current().running(),
@@ -438,26 +473,37 @@ impl AppState {
         }
         let (l, r) = (area.left + 20.0, area.right - 20.0);
         let third = (r - l) / 3.0;
-        for (i, s) in ["Lap", "Time", "Total"].into_iter().enumerate() {
-            u.c.text(s, &u.f.sub, row(l + i as f32 * third, y, l + (i as f32 + 1.0) * third, 20.0), u.sub);
-        }
+        u.c.text("Lap", &u.f.sub, row(l + 6.0, y, l + third, 20.0), u.sub);
+        let hw_t = u.c.text_w("Time", &u.f.sub);
+        u.c.text("Time", &u.f.sub, row((l + 2.0 * third - 12.0 - hw_t).max(l + third), y, l + 2.0 * third - 10.0, 20.0), u.sub);
+        let hw_tot = u.c.text_w("Total", &u.f.sub);
+        u.c.text("Total", &u.f.sub, row((r - 6.0 - hw_tot).max(l + 2.0 * third), y, r - 4.0, 20.0), u.sub);
+        u.c.line(l, y + 21.0, r, y + 21.0, u.line, 1.0);
         // The quickest and the slowest, as soon as there is something to compare.
         let ends = (self.sw_laps.len() > 2).then(|| (self.sw_laps.iter().map(|x| x.0).min(), self.sw_laps.iter().map(|x| x.0).max()));
-        let list = Rect { left: l, top: y + 24.0, right: r + 4.0, bottom: area.bottom - 8.0 };
+        let list = Rect { left: l, top: y + 26.0, right: r + 4.0, bottom: area.bottom - 8.0 };
         let first = u.list(top_row, self.sw_laps.len(), list, 26.0);
         for (i, (lap, total)) in self.sw_laps.iter().enumerate().skip(first) {
             let y = list.top + (i - first) as f32 * 26.0;
             if y + 26.0 > list.bottom + 1.0 {
                 break;
             }
+            if (i - first) % 2 == 1 {
+                u.c.fill(rect(l, y, r - l, 24.0), 4.0, Color { a: if u.dark { 0.035 } else { 0.025 }, ..u.text });
+            }
             let c = match ends {
                 Some((min, _)) if min == Some(*lap) => REST,
                 Some((_, max)) if max == Some(*lap) => rgba(232, 122, 74, 1.0),
                 _ => u.text,
             };
-            u.c.text(&(self.sw_laps.len() - i).to_string(), &u.f.body, row(l, y, l + third, 22.0), c);
-            u.c.text(&fmt_sw(*lap), &u.f.body, row(l + third, y, l + 2.0 * third, 22.0), c);
-            u.c.text(&fmt_sw(*total), &u.f.body, row(l + 2.0 * third, y, r, 22.0), u.sub);
+            let idx_s = format!("#{:02}", self.sw_laps.len() - i);
+            let lap_s = fmt_sw(*lap);
+            let tot_s = fmt_sw(*total);
+            u.c.text(&idx_s, &u.f.mono, row(l + 6.0, y + 2.0, l + third, 22.0), c);
+            let lw = u.c.text_w(&lap_s, &u.f.mono);
+            u.c.text(&lap_s, &u.f.mono, row((l + 2.0 * third - 12.0 - lw).max(l + third), y + 2.0, l + 2.0 * third - 10.0, 22.0), c);
+            let tw = u.c.text_w(&tot_s, &u.f.mono);
+            u.c.text(&tot_s, &u.f.mono, row((r - 6.0 - tw).max(l + 2.0 * third), y + 2.0, r - 4.0, 22.0), u.sub);
         }
     }
 
@@ -494,14 +540,15 @@ impl AppState {
                     break;
                 }
                 if u.hover == Some(Hit::CityAdd(i)) {
-                    u.c.fill(r, 7.0, u.btn);
+                    u.c.fill(r, 7.0, u.hot);
+                    u.c.stroke(r, 7.0, u.line, 1.0);
                 }
                 u.c.text(crate::lang::keep(&p.name), &u.f.body, row(r.left + 14.0, r.top + 2.0, r.right - 90.0, 20.0), u.text);
                 u.c.text(crate::lang::keep(&p.region), &u.f.sub, row(r.left + 14.0, r.top + 20.0, r.right - 90.0, 18.0), u.sub);
                 if let Some(t) = zones::there(&p.zone) {
                     let s = format!("{:02}:{:02}", t.hour, t.minute);
-                    let w = u.c.text_w(&s, &u.f.body) + 2.0;
-                    u.c.text(&s, &u.f.body, row(r.right - 14.0 - w, r.top + 10.0, r.right - 10.0, 20.0), u.sub);
+                    let w = u.c.text_w(&s, &u.f.mono) + 2.0;
+                    u.c.text(&s, &u.f.mono, row(r.right - 14.0 - w, r.top + 10.0, r.right - 10.0, 20.0), u.sub);
                 }
                 u.hit(r, Hit::CityAdd(i));
             }
@@ -555,7 +602,8 @@ fn sound_page(u: &mut Ui, area: Rect) {
     let mut line = |u: &mut Ui, label: &str, on: bool, h: Hit| {
         let q = Rect { left: r.left + 6.0, right: r.right - 6.0, top: y, bottom: y + step - 2.0 };
         if u.hover == Some(h) {
-            u.c.fill(q, 6.0, u.btn);
+            u.c.fill(q, 6.0, u.hot);
+            u.c.stroke(q, 6.0, u.line, 1.0);
         }
         let cy = (q.top + q.bottom) * 0.5;
         u.c.circle(q.left + 18.0, cy, 8.0, if on { u.accent } else { u.hot });

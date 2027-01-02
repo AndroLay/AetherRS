@@ -6,7 +6,7 @@ use aether_ui::{FontSpec, Rect, TextAlign};
 
 use super::data::Shown;
 use super::layout::bars;
-use super::paint::{Hit, Painter, SMALL_MIDDLE};
+use super::paint::{Hit, Painter, SMALL_MIDDLE, SMALL_SEMI_MIDDLE};
 use super::when::{self, Form};
 use super::App;
 
@@ -46,23 +46,33 @@ pub fn draw(p: &mut Painter, app: &App, r: Rect) {
             let hot = p.hit(cell, Hit::Day(day));
             let inside = (app.day_month()..next).contains(&day);
             if day == app.today {
-                p.dc.fill_rect(cell, th.accent_soft);
+                p.dc.fill_rect(cell, if hot { th.accent_soft.with_alpha((th.accent_soft.a + 0.06).min(1.0)) } else { th.accent_soft });
             } else if hot {
-                p.dc.fill_rect(cell, th.pill_bg);
+                p.dc.fill_rect(cell, th.pill_hover);
             } else if aether_ical::weekday(day) > 4 {
                 p.dc.fill_rect(cell, th.pill_bg.with_alpha(0.03));
             }
             if day == app.day {
-                p.dc.stroke_rounded(Rect::new(cell.x + 1.5, cell.y + 1.5, cell.w - 3.0, cell.h - 3.0), 6.0, th.accent.with_alpha(0.7), 1.2);
+                p.dc.stroke_rounded(Rect::new(cell.x + 1.5, cell.y + 1.5, cell.w - 3.0, cell.h - 3.0), 6.0, th.accent.with_alpha(0.80), 1.4);
+            } else if hot {
+                p.dc.stroke_rounded(Rect::new(cell.x + 1.5, cell.y + 1.5, cell.w - 3.0, cell.h - 3.0), 6.0, th.card_border, 1.0);
             }
             let number = CalDate::from_epoch_days(day).day.to_string();
             let spot = Rect::new(cell.right() - 32.0, y + 3.0, 26.0, 24.0);
             if day == app.today {
-                p.dc.fill_circle(spot.center_x(), spot.center_y(), 12.0, th.accent);
-                p.text(&number, spot, SMALL_MIDDLE, th.accent_ink);
-                p.text(&tr("Today"), Rect::new(cell.x + 9.0, spot.y, wide - 44.0, spot.h), FontSpec::caption(), th.accent);
+                p.dc.fill_circle(spot.center_x(), spot.center_y(), 12.0, if hot { th.accent_hover } else { th.accent });
+                p.text(&number, spot, SMALL_SEMI_MIDDLE, th.accent_ink);
+                let today_label = tr("Today");
+                let tw = (p.dc.measure_text_width(&today_label, FontSpec::caption()) + 12.0).min(wide - 46.0);
+                if tw >= 32.0 {
+                    let badge = Rect::new(cell.x + 7.0, spot.y + 3.0, tw, 18.0);
+                    p.dc.fill_rounded(badge, 9.0, th.accent.with_alpha(0.22));
+                    p.dc.stroke_rounded(badge, 9.0, th.accent.with_alpha(0.50), 1.0);
+                    p.text(&today_label, badge, FontSpec::caption().aligned(TextAlign::Center), th.accent);
+                }
             } else {
-                p.text(&number, spot, SMALL_MIDDLE, if inside { th.text_primary } else { th.text_muted.with_alpha(0.55) });
+                let num_ink = if inside || hot { th.text_primary } else { th.text_muted.with_alpha(0.55) };
+                p.text(&number, spot, if day == app.day { SMALL_SEMI_MIDDLE } else { SMALL_MIDDLE }, num_ink);
             }
         }
         let (all, more) = bars(&app.times, begin, 7, lanes);
@@ -93,6 +103,7 @@ pub fn event(p: &mut Painter, app: &App, r: Rect, of: usize, strong: bool) {
     let hot = p.hit(r, Hit::Event(of));
     let (surface, line) = p.colors(app.data.color(t.of), strong || hot);
     p.dc.fill_rounded(r, 5.0, surface);
+    p.dc.stroke_rounded(r, 5.0, line.with_alpha(if hot { 0.72 } else { 0.34 }), 1.0);
     if !strong {
         p.dc.fill_rounded(Rect::new(r.x, r.y + 2.0, 3.0, r.h - 4.0), 1.5, line);
     }
@@ -104,7 +115,8 @@ pub fn event(p: &mut Painter, app: &App, r: Rect, of: usize, strong: bool) {
         x += 13.0;
         ink = if done { p.th.text_muted } else { ink };
     }
-    p.text(&label(app, t), Rect::new(x, r.y, r.right() - 4.0 - x, r.h), FontSpec::small().aligned(TextAlign::Left), ink);
+    let font = if strong { FontSpec { weight: 600, ..FontSpec::small() } } else { FontSpec::small() };
+    p.text(&label(app, t), Rect::new(x, r.y, r.right() - 4.0 - x, r.h), font.aligned(TextAlign::Left), ink);
 }
 
 #[cfg(test)]

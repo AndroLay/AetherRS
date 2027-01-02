@@ -130,7 +130,7 @@ impl App {
             drag: None,
             undo: None,
             said: None,
-            scroll: ScrollArea::new(ScrollMode::OverlayAutoHide),
+            scroll: ScrollArea::new(ScrollMode::AlwaysSubtle),
             hour: 60.0,
             morning: true,
             see: None,

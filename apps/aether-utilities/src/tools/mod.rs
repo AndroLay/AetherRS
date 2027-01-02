@@ -67,6 +67,35 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
+/// High-contrast foreground text (white vs obsidian ink) over any accent fill using WCAG relative luminance.
+fn on_accent(c: Color) -> Color {
+    let lin = |v: f32| {
+        let v = v.clamp(0.0, 1.0);
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let lum = 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+    if lum > 0.22 { rgba(12, 11, 25, 1.0) } else { rgba(255, 255, 255, 1.0) }
+}
+
+/// Format an integer with ASCII comma thousand separators (e.g. `12,480`).
+fn fmt_int(n: u64) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(bytes.len() + bytes.len() / 3);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
+fn status_is_warn(msg: &str) -> bool {
+    let l = msg.to_ascii_lowercase();
+    l.contains("no ") || l.contains("not ") || l.contains("could not") || l.contains("fail") || l.contains("error") || l.contains("password") || l.contains("stopped")
+}
+
 #[derive(Clone, Copy)]
 struct Palette {
     well: Color,
@@ -104,8 +133,8 @@ impl Palette {
                 sub: rgba(183, 177, 211, 1.0),
                 muted: rgba(131, 125, 163, 1.0),
                 pill_bg: rgba(18, 16, 34, 0.94),
-                scroll_thumb: rgba(255, 255, 255, 0.18),
-                scroll_hot: rgba(255, 255, 255, 0.34),
+                scroll_thumb: rgba(255, 255, 255, 0.28),
+                scroll_hot: rgba(255, 255, 255, 0.50),
             }
         } else {
             // Soft cool blue matching the AetherRS logo (#EEF3FD ground, #3B7BFF tint) & aether-ui
@@ -123,8 +152,8 @@ impl Palette {
                 sub: rgba(78, 93, 123, 1.0),
                 muted: rgba(116, 132, 163, 1.0),
                 pill_bg: rgba(244, 248, 255, 0.95),
-                scroll_thumb: rgba(20, 34, 68, 0.20),
-                scroll_hot: rgba(20, 34, 68, 0.38),
+                scroll_thumb: rgba(20, 34, 68, 0.28),
+                scroll_hot: rgba(20, 34, 68, 0.50),
             }
         }
     }
@@ -1252,6 +1281,7 @@ impl AppState {
 
     fn draw_button(&mut self, c: &Canvas, pal: &Palette, f: &Font, r: Rect, label: &str, primary: bool, hit: Hit) {
         let hov = self.hover == hit;
+        let on_acc = on_accent(self.accent);
         let bg = if primary {
             if hov {
                 Color { r: (self.accent.r * 1.10).min(1.0), g: (self.accent.g * 1.10).min(1.0), b: (self.accent.b * 1.10).min(1.0), a: 1.0 }
@@ -1264,26 +1294,49 @@ impl AppState {
             pal.control
         };
         c.fill(r, 7.0, bg);
-        if !primary {
-            c.stroke(r, 7.0, pal.border, 1.0);
+        if primary {
+            c.stroke(r, 7.0, Color { a: if hov { 0.30 } else { 0.16 }, ..on_acc }, 1.0);
+        } else {
+            c.stroke(r, 7.0, if hov { Color { a: 0.45, ..self.accent } } else { pal.border }, 1.0);
         }
-        c.text(label, f, r, if primary { rgba(255, 255, 255, 1.0) } else { pal.text });
+        c.text(label, f, r, if primary { on_acc } else { pal.text });
         self.hits.push((r, hit));
     }
 
     fn draw_icon_btn(&mut self, c: &Canvas, pal: &Palette, f_ico: &Font, r: Rect, glyph: &str, active: bool, hit: Hit) {
         let hov = self.hover == hit;
         let bg = if active {
-            Color { a: if self.dark { 0.24 } else { 0.16 }, ..self.accent }
+            Color { a: if self.dark { if hov { 0.32 } else { 0.24 } } else if hov { 0.24 } else { 0.16 }, ..self.accent }
         } else if hov {
             pal.control_hov
         } else {
             pal.control
         };
         c.fill(r, 7.0, bg);
-        c.stroke(r, 7.0, if active { self.accent } else { pal.border }, 1.0);
-        c.text(glyph, f_ico, r, if active { self.accent } else { pal.text });
+        c.stroke(
+            r,
+            7.0,
+            if active { self.accent } else if hov { Color { a: 0.45, ..self.accent } } else { pal.border },
+            1.0,
+        );
+        c.text(glyph, f_ico, r, if active { self.accent } else if hov { pal.text } else { pal.sub });
         self.hits.push((r, hit));
+    }
+
+    fn draw_status_line(&self, c: &Canvas, pal: &Palette, f: &Font, r: Rect) {
+        if self.status.is_empty() {
+            return;
+        }
+        let warn = status_is_warn(&self.status);
+        let dot_c = if warn { rgba(239, 146, 72, 1.0) } else { self.accent };
+        let cy = (r.top + r.bottom) * 0.5;
+        c.circle(r.left + 4.0, cy, 3.0, dot_c);
+        c.text(
+            crate::lang::keep(&self.status),
+            f,
+            Rect { left: r.left + 12.0, top: r.top, right: r.right, bottom: r.bottom },
+            if warn { dot_c } else { pal.text },
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1361,8 +1414,23 @@ impl AppState {
         let ty = track.top + (view_h - th) * frac;
         let thumb = Rect { left: track.left, top: ty, right: track.right, bottom: ty + th };
         let (hx, hy) = self.hover_pos;
-        let hot = self.pdf_dragging_sb || (hx >= track.left - 4.0 && hx <= track.right + 4.0 && hy >= track.top && hy <= track.bottom);
-        c.fill(thumb, (thumb.right - thumb.left) * 0.5, if hot { pal.scroll_hot } else { pal.scroll_thumb });
+        let dragging = self.pdf_dragging_sb && (track.left - self.pdf_sb_track.left).abs() < 1.0;
+        let hot = dragging || (hx >= track.left - 5.0 && hx <= track.right + 4.0 && hy >= track.top && hy <= track.bottom);
+        let rad = (track.right - track.left) * 0.5;
+        let track_c = if self.dark {
+            rgba(255, 255, 255, if hot { 0.08 } else { 0.045 })
+        } else {
+            rgba(20, 34, 68, if hot { 0.08 } else { 0.045 })
+        };
+        c.fill(track, rad, track_c);
+        let thumb_c = if dragging {
+            Color { a: 0.90, ..self.accent }
+        } else if hot {
+            pal.scroll_hot
+        } else {
+            pal.scroll_thumb
+        };
+        c.fill(thumb, rad, thumb_c);
         thumb
     }
 
@@ -1399,17 +1467,19 @@ impl AppState {
             c.stroke(strip_r, 8.0, pal.border_soft, 1.0);
             let mut x = strip_r.left + 3.0;
             let iw = ((strip_r.right - strip_r.left - 6.0) / tabs.len() as f32).max(28.0);
+            let on_acc = on_accent(self.accent);
             for (tab, lbl) in tabs {
                 let r = Rect { left: x, top: strip_r.top + 2.5, right: x + iw, bottom: strip_r.bottom - 2.5 };
                 x += iw;
                 let active = self.tab == tab;
                 let hov = self.hover == Hit::Tab(tab);
                 if active {
-                    c.fill(r, 6.0, Color { a: if self.dark { 0.88 } else { 1.0 }, ..self.accent });
+                    c.fill(r, 6.0, self.accent);
+                    c.stroke(r, 6.0, Color { a: 0.22, ..on_acc }, 1.0);
                 } else if hov {
                     c.fill(r, 6.0, pal.control_hov);
                 }
-                c.text(lbl, &f_btn, r, if active { rgba(255, 255, 255, 1.0) } else { pal.sub });
+                c.text(lbl, &f_btn, r, if active { on_acc } else if hov { pal.text } else { pal.sub });
                 self.hits.push((r, Hit::Tab(tab)));
             }
         }
@@ -1450,8 +1520,9 @@ impl AppState {
         let open_x = if has_pdf { 46.0 } else { 12.0 };
         let open_w = if self.w >= 760.0 { 72.0 } else { 32.0 };
         let open_r = Rect { left: open_x, top: by, right: open_x + open_w, bottom: by + bh };
-        c.fill(open_r, 7.0, if self.hover == Hit::PdfOpen { pal.control_hov } else { pal.control });
-        c.stroke(open_r, 7.0, pal.border, 1.0);
+        let open_hov = self.hover == Hit::PdfOpen;
+        c.fill(open_r, 7.0, if open_hov { pal.control_hov } else { pal.control });
+        c.stroke(open_r, 7.0, if open_hov { Color { a: 0.50, ..self.accent } } else { pal.border }, 1.0);
         if open_w > 40.0 {
             c.text("\u{E8E5}", f_ico, Rect { left: open_r.left + 6.0, top: open_r.top, right: open_r.left + 26.0, bottom: open_r.bottom }, self.accent);
             c.text("Open", f_btn, Rect { left: open_r.left + 22.0, top: open_r.top, right: open_r.right - 4.0, bottom: open_r.bottom }, pal.text);
@@ -1487,11 +1558,17 @@ impl AppState {
             );
             let mut rx = sr.right - 24.0;
             let go_r = Rect { left: rx, top: sr.top, right: sr.right, bottom: sr.bottom };
+            if self.hover == Hit::PdfSearchRun {
+                c.fill(Rect { left: go_r.left + 1.0, top: go_r.top + 3.0, right: go_r.right - 3.0, bottom: go_r.bottom - 3.0 }, 5.0, pal.control_hov);
+            }
             c.text("\u{E721}", f_ico, go_r, if self.hover == Hit::PdfSearchRun || self.pdf_searching { self.accent } else { pal.muted });
             self.hits.push((go_r, Hit::PdfSearchRun));
             if has_q {
                 rx -= 20.0;
                 let clr_r = Rect { left: rx, top: sr.top, right: rx + 20.0, bottom: sr.bottom };
+                if self.hover == Hit::PdfSearchClear {
+                    c.fill(Rect { left: clr_r.left + 1.0, top: clr_r.top + 4.0, right: clr_r.right - 1.0, bottom: clr_r.bottom - 4.0 }, 4.0, pal.control_hov);
+                }
                 c.text("\u{E711}", &Font::new("Segoe Fluent Icons", 9.5, 400, true, self.scale), clr_r, if self.hover == Hit::PdfSearchClear { pal.text } else { pal.muted });
                 self.hits.push((clr_r, Hit::PdfSearchClear));
             }
@@ -1499,6 +1576,12 @@ impl AppState {
                 let nxt_r = Rect { left: rx - 18.0, top: sr.top, right: rx, bottom: sr.bottom };
                 let prv_r = Rect { left: nxt_r.left - 18.0, top: sr.top, right: nxt_r.left, bottom: sr.bottom };
                 let f_nav = Font::new("Segoe Fluent Icons", 9.0, 400, true, self.scale);
+                if self.hover == Hit::PdfMatchPrev {
+                    c.fill(Rect { left: prv_r.left + 1.0, top: prv_r.top + 4.0, right: prv_r.right - 1.0, bottom: prv_r.bottom - 4.0 }, 4.0, pal.control_hov);
+                }
+                if self.hover == Hit::PdfMatchNext {
+                    c.fill(Rect { left: nxt_r.left + 1.0, top: nxt_r.top + 4.0, right: nxt_r.right - 1.0, bottom: nxt_r.bottom - 4.0 }, 4.0, pal.control_hov);
+                }
                 c.text("\u{E76B}", &f_nav, prv_r, if self.hover == Hit::PdfMatchPrev { self.accent } else { pal.sub });
                 c.text("\u{E76C}", &f_nav, nxt_r, if self.hover == Hit::PdfMatchNext { self.accent } else { pal.sub });
                 self.hits.push((prv_r, Hit::PdfMatchPrev));
@@ -1570,8 +1653,8 @@ impl AppState {
         // Empty State
         let Some(meta) = self.pdf_meta.clone() else {
             c.fill(Rect { left: 0.0, top: view_top, right: self.w, bottom: self.h }, 0.0, pal.well);
-            let cw = 390.0f32.min(self.w - 48.0);
-            let ch = 224.0;
+            let cw = 412.0f32.min(self.w - 48.0);
+            let ch = 248.0;
             let card_r = Rect {
                 left: (self.w - cw) * 0.5,
                 top: view_top + ((self.h - view_top) - ch) * 0.44,
@@ -1579,7 +1662,7 @@ impl AppState {
                 bottom: view_top + ((self.h - view_top) + ch) * 0.44,
             };
             chrome::draw_card(c, card_r, 14.0, self.dark, pal.card, pal.border);
-            let icon_box = Rect { left: card_r.left + cw * 0.5 - 26.0, top: card_r.top + 30.0, right: card_r.left + cw * 0.5 + 26.0, bottom: card_r.top + 82.0 };
+            let icon_box = Rect { left: card_r.left + cw * 0.5 - 26.0, top: card_r.top + 28.0, right: card_r.left + cw * 0.5 + 26.0, bottom: card_r.top + 80.0 };
             c.fill(icon_box, 13.0, Color { a: if self.dark { 0.22 } else { 0.14 }, ..self.accent });
             c.text("\u{EA90}", &Font::new("Segoe Fluent Icons", 24.0, 400, true, self.scale), icon_box, self.accent);
             c.text(
@@ -1596,9 +1679,16 @@ impl AppState {
             );
             let bw = 118.0;
             let bx0 = card_r.left + (cw - bw * 2.0 - 10.0) * 0.5;
-            let by0 = card_r.bottom - 54.0;
+            let by0 = card_r.bottom - 72.0;
             self.draw_button(c, pal, f_btn, Rect { left: bx0, top: by0, right: bx0 + bw, bottom: by0 + 34.0 }, "Open PDF", true, Hit::PdfOpen);
             self.draw_button(c, pal, f_btn, Rect { left: bx0 + bw + 10.0, top: by0, right: bx0 + bw * 2.0 + 10.0, bottom: by0 + 34.0 }, "Merge PDFs...", false, Hit::PdfMerge);
+            c.line(card_r.left + 20.0, card_r.bottom - 28.0, card_r.right - 20.0, card_r.bottom - 28.0, pal.border_soft, 1.0);
+            c.text(
+                "Ctrl+O Open  ·  Ctrl+F Search  ·  Ctrl+P Print  ·  Ctrl+Scroll Zoom",
+                &Font::new("Segoe UI Variable Text", 10.5, 400, true, self.scale),
+                Rect { left: card_r.left + 12.0, top: card_r.bottom - 24.0, right: card_r.right - 12.0, bottom: card_r.bottom - 6.0 },
+                pal.muted,
+            );
             self.paint_pdf_more_menu(c, pal, f_body, more_r, false);
             return;
         };
@@ -1618,16 +1708,33 @@ impl AppState {
                 let hw = (sw_r.right - sw_r.left - 4.0) * 0.5;
                 let p_r = Rect { left: sw_r.left + 2.0, top: sw_r.top + 2.0, right: sw_r.left + 2.0 + hw, bottom: sw_r.bottom - 2.0 };
                 let m_r = Rect { left: p_r.right, top: sw_r.top + 2.0, right: sw_r.right - 2.0, bottom: sw_r.bottom - 2.0 };
-                if self.pdf_side_tab == SidebarTab::Pages { c.fill(p_r, 5.0, pal.control_hov); } else { c.fill(m_r, 5.0, pal.control_hov); }
-                c.text("Pages", f_tiny, p_r, if self.pdf_side_tab == SidebarTab::Pages { pal.text } else { pal.sub });
-                c.text(&format!("Hits ({})", self.pdf_hits.len()), f_tiny, m_r, if self.pdf_side_tab == SidebarTab::Matches { pal.text } else { pal.sub });
+                let pages_on = self.pdf_side_tab == SidebarTab::Pages;
+                let p_hov = self.hover == Hit::PdfSideTab(SidebarTab::Pages);
+                let m_hov = self.hover == Hit::PdfSideTab(SidebarTab::Matches);
+                let act_bg = Color { a: if self.dark { 0.24 } else { 0.16 }, ..self.accent };
+                let act_bd = Color { a: 0.65, ..self.accent };
+                if pages_on {
+                    c.fill(p_r, 5.0, act_bg);
+                    c.stroke(p_r, 5.0, act_bd, 1.0);
+                } else if p_hov {
+                    c.fill(p_r, 5.0, pal.control_hov);
+                }
+                if !pages_on {
+                    c.fill(m_r, 5.0, act_bg);
+                    c.stroke(m_r, 5.0, act_bd, 1.0);
+                } else if m_hov {
+                    c.fill(m_r, 5.0, pal.control_hov);
+                }
+                c.text("Pages", f_tiny, p_r, if pages_on || p_hov { pal.text } else { pal.sub });
+                c.text(&format!("Hits ({})", fmt_int(self.pdf_hits.len() as u64)), f_tiny, m_r, if !pages_on || m_hov { pal.text } else { pal.sub });
                 self.hits.push((p_r, Hit::PdfSideTab(SidebarTab::Pages)));
                 self.hits.push((m_r, Hit::PdfSideTab(SidebarTab::Matches)));
                 list_top += 34.0;
             } else {
-                c.text(&format!("THUMBNAILS ({})", meta.page_count), f_tiny, Rect { left: 10.0, top: list_top, right: sr.right - 10.0, bottom: list_top + 16.0 }, pal.muted);
+                c.text(&format!("THUMBNAILS ({})", fmt_int(meta.page_count as u64)), f_tiny, Rect { left: 10.0, top: list_top, right: sr.right - 10.0, bottom: list_top + 16.0 }, pal.muted);
                 list_top += 22.0;
             }
+            c.line(10.0, list_top - 2.0, sr.right - 10.0, list_top - 2.0, pal.border_soft, 1.0);
 
             let clip_r = Rect { left: 0.0, top: list_top, right: sr.right - 1.0, bottom: sr.bottom };
             c.set_clip(Some(clip_r));
@@ -1642,10 +1749,13 @@ impl AppState {
                     if rr.bottom >= clip_r.top && rr.top <= clip_r.bottom {
                         let active = self.pdf_active_hit == Some(hi);
                         let hov = self.hover == Hit::PdfSearchJump(hi);
-                        c.fill(rr, 7.0, if active { Color { a: if self.dark { 0.24 } else { 0.14 }, ..self.accent } } else if hov { pal.control_hov } else { pal.card });
+                        c.fill(rr, 7.0, if active { Color { a: if self.dark { 0.22 } else { 0.14 }, ..self.accent } } else if hov { pal.control_hov } else { pal.card });
                         c.stroke(rr, 7.0, if active { self.accent } else { pal.border_soft }, if active { 1.4 } else { 1.0 });
-                        c.text(&format!("Page {}", hit.page_index + 1), f_tiny, Rect { left: rr.left + 8.0, top: rr.top + 5.0, right: rr.right - 8.0, bottom: rr.top + 20.0 }, self.accent);
-                        c.text(crate::lang::keep(&hit.snippet), f_sub, Rect { left: rr.left + 8.0, top: rr.top + 22.0, right: rr.right - 8.0, bottom: rr.bottom - 6.0 }, pal.sub);
+                        if active {
+                            c.fill(Rect { left: rr.left + 1.0, top: rr.top + 8.0, right: rr.left + 4.0, bottom: rr.bottom - 8.0 }, 1.5, self.accent);
+                        }
+                        c.text(&format!("Page {}", hit.page_index + 1), f_tiny, Rect { left: rr.left + 10.0, top: rr.top + 5.0, right: rr.right - 8.0, bottom: rr.top + 20.0 }, self.accent);
+                        c.text(crate::lang::keep(&hit.snippet), f_sub, Rect { left: rr.left + 10.0, top: rr.top + 22.0, right: rr.right - 8.0, bottom: rr.bottom - 6.0 }, pal.sub);
                         self.hits.push((rr, Hit::PdfSearchJump(hi)));
                     }
                     hy += 58.0;
@@ -1656,6 +1766,7 @@ impl AppState {
                 let total_th = meta.page_count as f32 * item_h + 12.0;
                 self.pdf_side_scroll_most = (total_th - (clip_r.bottom - clip_r.top)).max(0.0);
                 self.pdf_side_scroll = self.pdf_side_scroll.clamp(0.0, self.pdf_side_scroll_most);
+                let on_acc = on_accent(self.accent);
                 for i in 0..meta.page_count {
                     let ty = list_top + 6.0 + i as f32 * item_h - self.pdf_side_scroll;
                     if ty + item_h < clip_r.top || ty > clip_r.bottom {
@@ -1667,7 +1778,14 @@ impl AppState {
                     let tx = (sr.right - tw) * 0.5;
                     let box_r = Rect { left: tx, top: ty, right: tx + tw, bottom: ty + th };
                     let active = i == self.pdf_page;
-                    let click_r = Rect { left: 10.0, top: ty - 4.0, right: sr.right - 10.0, bottom: ty + th + 24.0 };
+                    let hov = self.hover == Hit::PdfThumb(i);
+                    let click_r = Rect { left: 8.0, top: ty - 4.0, right: sr.right - 10.0, bottom: ty + th + 24.0 };
+                    if active {
+                        c.fill(click_r, 8.0, Color { a: if self.dark { 0.14 } else { 0.09 }, ..self.accent });
+                        c.fill(Rect { left: 3.0, top: ty + 14.0, right: 6.0, bottom: ty + th - 6.0 }, 1.5, self.accent);
+                    } else if hov {
+                        c.fill(click_r, 8.0, pal.control_hov);
+                    }
                     if let Some(im) = self.rotated_thumb(i) {
                         c.image(&im.px, im.w as i32, im.h as i32, box_r, false, true);
                     } else {
@@ -1677,18 +1795,18 @@ impl AppState {
                     c.stroke(
                         Rect { left: box_r.left - 2.0, top: box_r.top - 2.0, right: box_r.right + 2.0, bottom: box_r.bottom + 2.0 },
                         5.0,
-                        if active { self.accent } else if self.hover == Hit::PdfThumb(i) { pal.sub } else { pal.border_soft },
+                        if active { self.accent } else if hov { pal.sub } else { pal.border_soft },
                         if active { 2.0 } else { 1.0 },
                     );
                     let badge_r = Rect { left: (sr.right - 28.0) * 0.5, top: box_r.bottom + 5.0, right: (sr.right + 28.0) * 0.5, bottom: box_r.bottom + 22.0 };
                     if active { c.fill(badge_r, 8.5, self.accent); }
-                    c.text(&format!("{}", i + 1), f_tiny, badge_r, if active { rgba(255, 255, 255, 1.0) } else { pal.sub });
+                    c.text(&format!("{}", i + 1), f_tiny, badge_r, if active { on_acc } else if hov { pal.text } else { pal.sub });
                     self.hits.push((click_r, Hit::PdfThumb(i)));
                 }
                 total_th
             };
             c.set_clip(None);
-            let side_track = Rect { left: sr.right - 6.0, top: list_top + 4.0, right: sr.right - 2.0, bottom: sr.bottom - 4.0 };
+            let side_track = Rect { left: sr.right - 7.5, top: list_top + 4.0, right: sr.right - 2.0, bottom: sr.bottom - 4.0 };
             let _ = self.draw_scrollbar(c, pal, side_track, content_h, self.pdf_side_scroll);
         }
 
@@ -1761,33 +1879,42 @@ impl AppState {
         c.set_clip(None);
 
         // Draggable vertical scrollbar for document canvas
-        let sb_track = Rect { left: view.right - 9.0, top: view.top + 6.0, right: view.right - 2.0, bottom: view.bottom - 6.0 };
+        let sb_track = Rect { left: view.right - 10.0, top: view.top + 6.0, right: view.right - 2.0, bottom: view.bottom - 6.0 };
         self.pdf_sb_track = sb_track;
         self.pdf_sb_thumb = self.draw_scrollbar(c, pal, sb_track, layout.total_h, self.scroll);
 
-        // Floating Bottom Status Pill
+        // Floating Bottom Status Pill with shortcut & transient feedback indicator
         let name = meta.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let pill_txt = if !self.status.is_empty() {
+        let has_transient = !self.status.is_empty();
+        let pill_txt = if has_transient {
             format!("{}  ·  {}", name, self.status)
-        } else if let Some(ref _sel) = self.pdf_sel {
-            format!("{}  ·  Page {} / {}  ·  Ctrl+C to copy", name, self.pdf_page + 1, meta.page_count)
+        } else if self.pdf_sel.is_some() {
+            format!("{}  ·  Page {} / {}  ·  Ctrl+C Copy  ·  Esc Clear", name, self.pdf_page + 1, meta.page_count)
         } else if let Some(ai) = self.pdf_active_hit {
-            format!("{}  ·  Match {} / {}  ·  Page {} / {}", name, ai + 1, self.pdf_hits.len(), self.pdf_page + 1, meta.page_count)
+            format!("{}  ·  Match {} / {}  ·  Enter/F3 Next  ·  Page {} / {}", name, ai + 1, self.pdf_hits.len(), self.pdf_page + 1, meta.page_count)
         } else if self.pdf_ocr_pending.contains(&self.pdf_page) {
             format!("{}  ·  Page {} / {}  ·  Indexing text…", name, self.pdf_page + 1, meta.page_count)
+        } else if view_w >= 640.0 {
+            format!("{}  ·  Page {} / {}  ·  {}  ·  Ctrl+F Search", name, self.pdf_page + 1, meta.page_count, self.zoom_label())
         } else {
             format!("{}  ·  Page {} / {}  ·  {}", name, self.pdf_page + 1, meta.page_count, self.zoom_label())
         };
-        let pill_w = (c.text_w(crate::lang::keep(&pill_txt), f_sub) + 28.0).clamp(160.0, (view_w - 36.0).max(160.0));
+        let dot_pad = if has_transient { 12.0 } else { 0.0 };
+        let pill_w = (c.text_w(crate::lang::keep(&pill_txt), f_sub) + 28.0 + dot_pad).clamp(160.0, (view_w - 36.0).max(160.0));
         let pill_r = Rect {
             left: view.left + (view_w - pill_w) * 0.5,
             top: view.bottom - 38.0,
             right: view.left + (view_w + pill_w) * 0.5,
             bottom: view.bottom - 12.0,
         };
+        let warn = has_transient && status_is_warn(&self.status);
+        let dot_c = if warn { rgba(239, 146, 72, 1.0) } else { self.accent };
         c.fill(pill_r, 13.0, pal.pill_bg);
-        c.stroke(pill_r, 13.0, pal.border, 1.0);
-        c.text(crate::lang::keep(&pill_txt), f_sub, Rect { left: pill_r.left + 12.0, top: pill_r.top, right: pill_r.right - 12.0, bottom: pill_r.bottom }, pal.text);
+        c.stroke(pill_r, 13.0, if has_transient { Color { a: 0.55, ..dot_c } } else { pal.border }, 1.0);
+        if has_transient {
+            c.circle(pill_r.left + 13.0, (pill_r.top + pill_r.bottom) * 0.5, 3.0, dot_c);
+        }
+        c.text(crate::lang::keep(&pill_txt), f_sub, Rect { left: pill_r.left + 12.0 + dot_pad, top: pill_r.top, right: pill_r.right - 12.0, bottom: pill_r.bottom }, pal.text);
 
         // Floating Menus
         self.paint_pdf_more_menu(c, pal, f_body, more_r, true);
@@ -1879,7 +2006,9 @@ impl AppState {
         self.draw_icon_btn(c, pal, f_ico, Rect { left: lr - 28.0, top: sy - 2.0, right: lr, bottom: sy + 26.0 }, "\u{E72C}", false, Hit::ScanRefresh);
         sy += 20.0;
         c.text("Direct WIA 2.0 native capture", f_sub, Rect { left: lx, top: sy, right: lr, bottom: sy + 18.0 }, pal.sub);
-        sy += 28.0;
+        sy += 24.0;
+        c.line(lx, sy, lr, sy, pal.border_soft, 1.0);
+        sy += 10.0;
 
         c.text("Device", f_sub, Rect { left: lx, top: sy, right: lr, bottom: sy + 16.0 }, pal.sub);
         sy += 20.0;
@@ -1893,9 +2022,13 @@ impl AppState {
             for (i, sc) in self.scanners.iter().take(3).enumerate() {
                 let rr = Rect { left: lx, top: sy, right: lr, bottom: sy + 36.0 };
                 let sel = i == self.scanner_idx;
-                c.fill(rr, 8.0, if sel { pal.control_hov } else { pal.sub_card });
-                c.stroke(rr, 8.0, if sel { self.accent } else { pal.border_soft }, if sel { 1.4 } else { 1.0 });
-                c.text(crate::lang::keep(&sc.name), f_body, Rect { left: rr.left + 10.0, top: rr.top, right: rr.right - 10.0, bottom: rr.bottom }, pal.text);
+                let hov = self.hover == Hit::ScanDevice(i);
+                c.fill(rr, 8.0, if sel { Color { a: if self.dark { 0.16 } else { 0.10 }, ..self.accent } } else if hov { pal.control_hov } else { pal.sub_card });
+                c.stroke(rr, 8.0, if sel { self.accent } else if hov { pal.border } else { pal.border_soft }, if sel { 1.4 } else { 1.0 });
+                if sel {
+                    c.fill(Rect { left: rr.left + 1.0, top: rr.top + 7.0, right: rr.left + 4.0, bottom: rr.bottom - 7.0 }, 1.5, self.accent);
+                }
+                c.text(crate::lang::keep(&sc.name), f_body, Rect { left: rr.left + 12.0, top: rr.top, right: rr.right - 10.0, bottom: rr.bottom }, pal.text);
                 self.hits.push((rr, Hit::ScanDevice(i)));
                 sy += 42.0;
             }
@@ -1913,14 +2046,13 @@ impl AppState {
             self.draw_button(c, pal, f_btn, Rect { left: lx + nbw + 6.0, top: sy, right: lx + nbw * 2.0 + 6.0, bottom: sy + 28.0 }, "Next", false, Hit::ScanNext);
             self.draw_button(c, pal, f_btn, Rect { left: lx + nbw * 2.0 + 12.0, top: sy, right: lr, bottom: sy + 28.0 }, "Remove", false, Hit::ScanDeletePage);
             sy += 34.0;
-            c.text(&format!("Page {} of {}", self.scan_idx + 1, self.scan_pages.len()), f_sub, Rect { left: lx, top: sy, right: lr, bottom: sy + 18.0 }, pal.sub);
+            c.text(&format!("Page {} of {}  ·  ←/→ Switch", self.scan_idx + 1, self.scan_pages.len()), f_sub, Rect { left: lx, top: sy, right: lr, bottom: sy + 18.0 }, pal.sub);
         }
 
-        if !self.status.is_empty() {
-            c.text(crate::lang::keep(&self.status), f_sub, Rect { left: lx, top: left_r.bottom - 106.0, right: lr, bottom: left_r.bottom - 88.0 }, pal.sub);
-        }
-        self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 82.0, right: lr, bottom: left_r.bottom - 50.0 }, "Open Picture...", false, Hit::ScanImport);
-        self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 44.0, right: lr, bottom: left_r.bottom - 12.0 }, "Start Scan", true, Hit::ScanAcquire);
+        self.draw_status_line(c, pal, f_sub, Rect { left: lx, top: left_r.bottom - 108.0, right: lr, bottom: left_r.bottom - 90.0 });
+        c.line(lx, left_r.bottom - 88.0, lr, left_r.bottom - 88.0, pal.border_soft, 1.0);
+        self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 80.0, right: lr, bottom: left_r.bottom - 48.0 }, "Open Picture...", false, Hit::ScanImport);
+        self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 42.0, right: lr, bottom: left_r.bottom - 12.0 }, "Start Scan", true, Hit::ScanAcquire);
 
         // Preview Well
         c.fill(preview_r, 12.0, pal.well);
@@ -1958,25 +2090,32 @@ impl AppState {
             self.draw_button(c, pal, f_btn, Rect { left: or_ - 144.0, top: ocr_r.top + 10.0, right: or_ - 76.0, bottom: ocr_r.top + 34.0 }, "Copy", false, Hit::ScanCopyOcr);
             self.draw_button(c, pal, f_btn, Rect { left: or_ - 70.0, top: ocr_r.top + 10.0, right: or_, bottom: ocr_r.top + 34.0 }, "Save .txt", false, Hit::ScanSaveOcr);
         }
-        let body_r = Rect { left: ox, top: ocr_r.top + 42.0, right: or_, bottom: ocr_r.bottom - 12.0 };
+        c.line(ox, ocr_r.top + 40.0, or_, ocr_r.top + 40.0, pal.border_soft, 1.0);
+        let body_r = Rect { left: ox, top: ocr_r.top + 46.0, right: or_, bottom: ocr_r.bottom - 12.0 };
+        let mut ocr_content_h = 0.0f32;
         c.set_clip(Some(body_r));
         if self.scan_ocr_busy {
             c.text("Reading text from page...", f_body, body_r, pal.sub);
         } else if self.scan_ocr_text.is_empty() {
-            wrapped(c, "Click Read text to extract words offline. Nothing leaves this PC.", f_body, body_r, pal.muted);
+            wrapped(c, "Click Read text to extract words offline (Ctrl+C to copy). Nothing leaves this PC.", f_body, body_r, pal.muted);
         } else {
             let lines: Vec<&str> = self.scan_ocr_text.lines().collect();
-            self.scroll_most = (lines.len() as f32 * 19.0 - (body_r.bottom - body_r.top)).max(0.0);
+            ocr_content_h = lines.len() as f32 * 19.0;
+            self.scroll_most = (ocr_content_h - (body_r.bottom - body_r.top)).max(0.0);
             self.scroll = self.scroll.clamp(0.0, self.scroll_most);
+            let txt_r = if self.scroll_most > 0.0 { body_r.right - 10.0 } else { body_r.right };
             let mut ly = body_r.top - self.scroll;
             for line in lines {
                 if ly + 19.0 >= body_r.top && ly <= body_r.bottom {
-                    c.text(crate::lang::keep(line), f_body, Rect { left: body_r.left, top: ly, right: body_r.right, bottom: ly + 19.0 }, pal.text);
+                    c.text(crate::lang::keep(line), f_body, Rect { left: body_r.left, top: ly, right: txt_r, bottom: ly + 19.0 }, pal.text);
                 }
                 ly += 19.0;
             }
         }
         c.set_clip(None);
+        if ocr_content_h > 0.0 {
+            let _ = self.draw_scrollbar(c, pal, Rect { left: or_ - 5.5, top: body_r.top + 2.0, right: or_, bottom: body_r.bottom - 2.0 }, ocr_content_h, self.scroll);
+        }
     }
 
     fn paint_backup(&mut self, c: &Canvas, pal: &Palette, f_sec: &Font, f_body: &Font, f_sub: &Font, f_btn: &Font, f_ico: &Font) {
@@ -2000,26 +2139,29 @@ impl AppState {
         let bw = (c.text_w(&badge_txt, f_btn) + 20.0).max(60.0);
         let badge_r = Rect { left: lr - bw, top: left_r.top + 16.0, right: lr, bottom: left_r.top + 38.0 };
         c.fill(badge_r, 11.0, Color { a: if self.dark { 0.22 } else { 0.14 }, ..self.accent });
-        c.text(&badge_txt, f_btn, badge_r, if self.dark { rgba(220, 210, 255, 1.0) } else { self.accent });
+        c.stroke(badge_r, 11.0, Color { a: 0.40, ..self.accent }, 1.0);
+        c.text(&badge_txt, f_btn, badge_r, if self.dark { pal.text } else { self.accent });
+        c.line(lx, left_r.top + 46.0, lr, left_r.top + 46.0, pal.border_soft, 1.0);
 
-        let list_r = Rect { left: lx, top: left_r.top + 52.0, right: lr, bottom: left_r.bottom - 54.0 };
+        let list_r = Rect { left: lx, top: left_r.top + 54.0, right: lr, bottom: left_r.bottom - 56.0 };
         self.bk_list_rect = list_r;
         let total_fh = self.bk_folders.len() as f32 * 54.0;
         self.bk_scroll_most = (total_fh - (list_r.bottom - list_r.top)).max(0.0);
         self.bk_scroll = self.bk_scroll.clamp(0.0, self.bk_scroll_most);
         c.set_clip(Some(list_r));
+        let on_acc = on_accent(self.accent);
         let mut fy = list_r.top - self.bk_scroll;
         for (i, f) in self.bk_folders.iter().enumerate() {
-            let rr = Rect { left: lx, top: fy, right: lr - if self.bk_scroll_most > 0.0 { 10.0 } else { 0.0 }, bottom: fy + 48.0 };
+            let rr = Rect { left: lx, top: fy, right: lr - if self.bk_scroll_most > 0.0 { 11.0 } else { 0.0 }, bottom: fy + 48.0 };
             if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
                 let is_custom = self.bk_custom_folders.contains(&f.path);
                 let hov = self.hover == Hit::BkFolderToggle(i);
                 c.fill(rr, 9.0, if hov { pal.control_hov } else { pal.sub_card });
-                c.stroke(rr, 9.0, if f.checked { Color { a: 0.42, ..self.accent } } else { pal.border_soft }, 1.0);
+                c.stroke(rr, 9.0, if f.checked { Color { a: 0.45, ..self.accent } } else if hov { pal.border } else { pal.border_soft }, 1.0);
                 let cb = Rect { left: rr.left + 12.0, top: rr.top + 15.0, right: rr.left + 30.0, bottom: rr.top + 33.0 };
                 if f.checked {
                     c.fill(cb, 5.0, self.accent);
-                    c.text("\u{E73E}", f_ico, cb, rgba(255, 255, 255, 1.0));
+                    c.text("\u{E73E}", f_ico, cb, on_acc);
                 } else {
                     c.stroke(cb, 5.0, pal.muted, 1.3);
                 }
@@ -2030,7 +2172,7 @@ impl AppState {
                 let sw = c.text_w(&sz, f_sub) + 4.0;
                 let tx_r = if is_custom && !self.bk_running { rr.right - 30.0 } else { rr.right - 12.0 };
                 c.text(&sz, f_sub, Rect { left: tx_r - sw, top: rr.top + 8.0, right: tx_r, bottom: rr.top + 25.0 }, pal.sub);
-                let fc = format!("{} files", f.files);
+                let fc = format!("{} files", fmt_int(f.files));
                 let fw = c.text_w(&fc, f_sub) + 4.0;
                 c.text(&fc, f_sub, Rect { left: tx_r - fw, top: rr.top + 26.0, right: tx_r, bottom: rr.top + 43.0 }, pal.muted);
                 if !self.bk_running {
@@ -2045,8 +2187,9 @@ impl AppState {
             fy += 54.0;
         }
         c.set_clip(None);
-        let _ = self.draw_scrollbar(c, pal, Rect { left: lr - 6.0, top: list_r.top + 2.0, right: lr - 2.0, bottom: list_r.bottom - 2.0 }, total_fh, self.bk_scroll);
+        let _ = self.draw_scrollbar(c, pal, Rect { left: lr - 6.5, top: list_r.top + 2.0, right: lr - 1.0, bottom: list_r.bottom - 2.0 }, total_fh, self.bk_scroll);
 
+        c.line(lx, left_r.bottom - 52.0, lr, left_r.bottom - 52.0, pal.border_soft, 1.0);
         if !self.bk_running {
             self.draw_button(c, pal, f_btn, Rect { left: lx, top: left_r.bottom - 44.0, right: lx + 128.0, bottom: left_r.bottom - 14.0 }, "Add Folder...", false, Hit::BkAddFolder);
         }
@@ -2061,8 +2204,9 @@ impl AppState {
             self.draw_icon_btn(c, pal, f_ico, Rect { left: rr_x - 28.0, top: right_r.top + 14.0, right: rr_x, bottom: right_r.top + 40.0 }, "\u{E72C}", false, Hit::BkRefresh);
         }
         c.text("Incremental backup — never modifies sources", f_sub, Rect { left: rx, top: right_r.top + 36.0, right: rr_x, bottom: right_r.top + 54.0 }, pal.sub);
+        c.line(rx, right_r.top + 58.0, rr_x, right_r.top + 58.0, pal.border_soft, 1.0);
 
-        let mut dy = right_r.top + 64.0;
+        let mut dy = right_r.top + 66.0;
         if self.bk_scanning {
             let sr = Rect { left: rx, top: dy, right: rr_x, bottom: dy + 48.0 };
             c.fill(sr, 9.0, pal.sub_card);
@@ -2078,10 +2222,14 @@ impl AppState {
         } else {
             for (i, d) in self.bk_drives.iter().enumerate() {
                 let active = self.bk_custom_dest.is_none() && self.bk_drive_idx == Some(i);
+                let hov = self.hover == Hit::BkDrive(i);
                 let box_h = if active { 84.0 } else { 52.0 };
                 let dr = Rect { left: rx, top: dy, right: rr_x, bottom: dy + box_h };
-                c.fill(dr, 10.0, pal.sub_card);
-                c.stroke(dr, 10.0, if active { self.accent } else { pal.border_soft }, if active { 1.5 } else { 1.0 });
+                c.fill(dr, 10.0, if active { Color { a: if self.dark { 0.12 } else { 0.08 }, ..self.accent } } else if hov { pal.control_hov } else { pal.sub_card });
+                c.stroke(dr, 10.0, if active { self.accent } else if hov { pal.border } else { pal.border_soft }, if active { 1.5 } else { 1.0 });
+                if active {
+                    c.fill(Rect { left: dr.left + 1.0, top: dr.top + 10.0, right: dr.left + 4.0, bottom: dr.bottom - 10.0 }, 1.5, self.accent);
+                }
                 let head = format!("{} ({})", d.label, d.root.to_string_lossy().trim_end_matches('\\'));
                 c.text(crate::lang::keep(&head), f_body, Rect { left: dr.left + 14.0, top: dr.top + 8.0, right: dr.right - 110.0, bottom: dr.top + 28.0 }, pal.text);
                 let free_s = format!("{} free", aether_core::fmt::fmt_bytes(d.free_bytes));
@@ -2104,8 +2252,9 @@ impl AppState {
             }
             if let Some(ref p) = self.bk_custom_dest {
                 let cr = Rect { left: rx, top: dy, right: rr_x, bottom: dy + 48.0 };
-                c.fill(cr, 10.0, pal.sub_card);
+                c.fill(cr, 10.0, Color { a: if self.dark { 0.12 } else { 0.08 }, ..self.accent });
                 c.stroke(cr, 10.0, self.accent, 1.4);
+                c.fill(Rect { left: cr.left + 1.0, top: cr.top + 8.0, right: cr.left + 4.0, bottom: cr.bottom - 8.0 }, 1.5, self.accent);
                 c.text(&format!("Folder: {}", p.to_string_lossy()), f_sub, Rect { left: cr.left + 14.0, top: cr.top + 6.0, right: cr.right - 14.0, bottom: cr.top + 26.0 }, self.accent);
                 c.text(&format!("{} selected", aether_core::fmt::fmt_bytes(selected_bytes)), f_sub, Rect { left: cr.left + 14.0, top: cr.top + 26.0, right: cr.right - 14.0, bottom: cr.top + 42.0 }, pal.sub);
                 dy += 58.0;
@@ -2113,11 +2262,11 @@ impl AppState {
         }
 
         if let Some(ref prog) = self.bk_progress {
-            let pr = Rect { left: rx, top: dy, right: rr_x, bottom: (dy + 114.0).min(right_r.bottom - 60.0) };
+            let pr = Rect { left: rx, top: dy, right: rr_x, bottom: (dy + 114.0).min(right_r.bottom - 76.0) };
             c.fill(pr, 9.0, pal.sub_card);
             c.stroke(pr, 9.0, pal.border_soft, 1.0);
-            c.text(&format!("Copied: {} ({})", prog.copied_files, aether_core::fmt::fmt_bytes(prog.copied_bytes)), f_body, Rect { left: pr.left + 12.0, top: pr.top + 8.0, right: pr.right - 12.0, bottom: pr.top + 26.0 }, pal.text);
-            c.text(&format!("Already up-to-date: {}", prog.skipped_files), f_sub, Rect { left: pr.left + 12.0, top: pr.top + 28.0, right: pr.right - 12.0, bottom: pr.top + 46.0 }, pal.sub);
+            c.text(&format!("Copied: {} ({})", fmt_int(prog.copied_files), aether_core::fmt::fmt_bytes(prog.copied_bytes)), f_body, Rect { left: pr.left + 12.0, top: pr.top + 8.0, right: pr.right - 12.0, bottom: pr.top + 26.0 }, pal.text);
+            c.text(&format!("Already up-to-date: {}", fmt_int(prog.skipped_files)), f_sub, Rect { left: pr.left + 12.0, top: pr.top + 28.0, right: pr.right - 12.0, bottom: pr.top + 46.0 }, pal.sub);
             let total_files: u64 = self.bk_folders.iter().filter(|f| f.checked).map(|f| f.files).sum();
             let done_files = prog.copied_files + prog.skipped_files + prog.failed_files + prog.cloud_files;
             let bar_frac = if prog.done { 1.0 } else if total_files > 0 { (done_files as f32 / total_files as f32).clamp(0.02, 0.99) } else { 0.0 };
@@ -2127,16 +2276,15 @@ impl AppState {
                 c.fill(Rect { right: bar.left + (bar.right - bar.left) * bar_frac, ..bar }, 3.0, self.accent);
             }
             if prog.failed_files > 0 || prog.cloud_files > 0 {
-                c.text(&format!("Skipped: {} unreadable, {} cloud-only", prog.failed_files, prog.cloud_files), f_sub, Rect { left: pr.left + 12.0, top: pr.top + 66.0, right: pr.right - 12.0, bottom: pr.top + 84.0 }, rgba(224, 158, 60, 1.0));
+                c.text(&format!("Skipped: {} unreadable, {} cloud-only", fmt_int(prog.failed_files), fmt_int(prog.cloud_files)), f_sub, Rect { left: pr.left + 12.0, top: pr.top + 66.0, right: pr.right - 12.0, bottom: pr.top + 84.0 }, rgba(224, 158, 60, 1.0));
             }
             if !prog.current_file.is_empty() {
                 c.text(crate::lang::keep(&prog.current_file), f_sub, Rect { left: pr.left + 12.0, top: pr.bottom - 24.0, right: pr.right - 12.0, bottom: pr.bottom - 6.0 }, pal.muted);
             }
         }
 
-        if !self.status.is_empty() {
-            c.text(crate::lang::keep(&self.status), f_sub, Rect { left: rx, top: right_r.bottom - 72.0, right: rr_x, bottom: right_r.bottom - 52.0 }, pal.sub);
-        }
+        self.draw_status_line(c, pal, f_sub, Rect { left: rx, top: right_r.bottom - 74.0, right: rr_x, bottom: right_r.bottom - 56.0 });
+        c.line(rx, right_r.bottom - 52.0, rr_x, right_r.bottom - 52.0, pal.border_soft, 1.0);
         if self.bk_running {
             self.draw_button(c, pal, f_btn, Rect { left: rx, top: right_r.bottom - 46.0, right: rr_x, bottom: right_r.bottom - 12.0 }, "Stop Backup", true, Hit::BkCancel);
         } else if self.bk_progress.as_ref().is_some_and(|p| p.done && p.error.is_none()) {
@@ -2169,11 +2317,27 @@ impl AppState {
         c.stroke(sw_r, 8.0, pal.border_soft, 1.0);
         let sw_t = Rect { left: sw_r.left + 2.0, top: sw_r.top + 2.0, right: sw_r.left + 76.0, bottom: sw_r.bottom - 2.0 };
         let sw_w = Rect { left: sw_t.right, top: sw_r.top + 2.0, right: sw_r.right - 2.0, bottom: sw_r.bottom - 2.0 };
-        c.fill(if self.qr_mode == QrMode::Text { sw_t } else { sw_w }, 6.0, self.accent);
-        c.text("Text / Link", f_btn, sw_t, if self.qr_mode == QrMode::Text { rgba(255, 255, 255, 1.0) } else { pal.sub });
-        c.text("Wi-Fi", f_btn, sw_w, if self.qr_mode == QrMode::Wifi { rgba(255, 255, 255, 1.0) } else { pal.sub });
+        let on_acc = on_accent(self.accent);
+        let t_on = self.qr_mode == QrMode::Text;
+        let t_hov = self.hover == Hit::QrModeBtn(QrMode::Text);
+        let w_hov = self.hover == Hit::QrModeBtn(QrMode::Wifi);
+        if t_on {
+            c.fill(sw_t, 6.0, self.accent);
+            c.stroke(sw_t, 6.0, Color { a: 0.22, ..on_acc }, 1.0);
+        } else if t_hov {
+            c.fill(sw_t, 6.0, pal.control_hov);
+        }
+        if !t_on {
+            c.fill(sw_w, 6.0, self.accent);
+            c.stroke(sw_w, 6.0, Color { a: 0.22, ..on_acc }, 1.0);
+        } else if w_hov {
+            c.fill(sw_w, 6.0, pal.control_hov);
+        }
+        c.text("Text / Link", f_btn, sw_t, if t_on { on_acc } else if t_hov { pal.text } else { pal.sub });
+        c.text("Wi-Fi", f_btn, sw_w, if !t_on { on_acc } else if w_hov { pal.text } else { pal.sub });
         self.hits.push((sw_t, Hit::QrModeBtn(QrMode::Text)));
         self.hits.push((sw_w, Hit::QrModeBtn(QrMode::Wifi)));
+        c.line(lx, left_r.top + 48.0, lr, left_r.top + 48.0, pal.border_soft, 1.0);
 
         let mut qy = left_r.top + 56.0;
         match self.qr_mode {
@@ -2201,11 +2365,14 @@ impl AppState {
                 for (i, (sec, lbl)) in [(WifiSec::Wpa, "WPA2 / WPA3"), (WifiSec::Wep, "WEP"), (WifiSec::Open, "Open")].into_iter().enumerate() {
                     let b = Rect { left: sr.left + 2.0 + i as f32 * seg_w, top: sr.top + 2.0, right: sr.left + 2.0 + (i + 1) as f32 * seg_w, bottom: sr.bottom - 2.0 };
                     let active = self.qr_sec == sec;
+                    let hov = self.hover == Hit::QrSecBtn(sec);
                     if active {
-                        c.fill(b, 6.0, pal.control_hov);
+                        c.fill(b, 6.0, Color { a: if self.dark { 0.24 } else { 0.14 }, ..self.accent });
                         c.stroke(b, 6.0, self.accent, 1.0);
+                    } else if hov {
+                        c.fill(b, 6.0, pal.control_hov);
                     }
-                    c.text(lbl, f_btn, b, if active { pal.text } else { pal.sub });
+                    c.text(lbl, f_btn, b, if active || hov { pal.text } else { pal.sub });
                     self.hits.push((b, Hit::QrSecBtn(sec)));
                 }
             }
@@ -2244,6 +2411,7 @@ impl AppState {
         let rx = right_r.left + 18.0;
         let rr_x = right_r.right - 18.0;
         c.text("Read QR Code", f_sec, Rect { left: rx, top: right_r.top + 16.0, right: rr_x, bottom: right_r.top + 38.0 }, pal.text);
+        c.line(rx, right_r.top + 46.0, rr_x, right_r.top + 46.0, pal.border_soft, 1.0);
 
         let drop_r = Rect { left: rx, top: right_r.top + 54.0, right: rr_x, bottom: right_r.bottom - 118.0 };
         c.fill(drop_r, 10.0, pal.well);
@@ -2276,9 +2444,7 @@ impl AppState {
         if self.qr_decoded.starts_with("http://") || self.qr_decoded.starts_with("https://") {
             self.draw_button(c, pal, f_btn, Rect { left: rr_x - 94.0, top: right_r.bottom - 32.0, right: rr_x, bottom: right_r.bottom - 8.0 }, "Open Link", true, Hit::QrOpenLink);
         }
-        if !self.status.is_empty() {
-            c.text(crate::lang::keep(&self.status), f_sub, Rect { left: rx, top: right_r.bottom - 30.0, right: rr_x - 104.0, bottom: right_r.bottom - 10.0 }, pal.sub);
-        }
+        self.draw_status_line(c, pal, f_sub, Rect { left: rx, top: right_r.bottom - 30.0, right: rr_x - 104.0, bottom: right_r.bottom - 10.0 });
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Hit {

@@ -510,7 +510,7 @@ fn paint(h: HWND, dc: HDC) {
     // Measure horizontal extent of the expanded tree so Shift+wheel / touchpad can pan deep or long labels.
     let mut widest = cw;
     for row in &st.flat {
-        let tx0 = pad_x + px(6, dpi) + row.depth * px(14, dpi) + px(18, dpi) + iw + px(9, dpi);
+        let tx0 = pad_x + px(7, dpi) + row.depth * px(14, dpi) + px(18, dpi) + iw + px(9, dpi);
         let lbl_tr = crate::lang::tr(&row.label);
         let lw = chrome::text_width(mem, &to_wide(&lbl_tr), f_on);
         widest = widest.max(tx0 + lw + pad_x + px(12, dpi));
@@ -525,7 +525,10 @@ fn paint(h: HWND, dc: HDC) {
     let sx = st.scroll_x;
 
     let focused = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } == h;
-    let left_mid = if max_sx > 0 { DT_LEFT | DT_VCENTER } else { DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS };
+    let total_h = total_height(&st.flat, dpi);
+    let has_vscroll = total_h > ch;
+    let vscroll_pad = if has_vscroll { px(6, dpi) } else { 0 };
+    let left_mid = if sx > 0 { DT_LEFT | DT_VCENTER } else { DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS };
     let mut cy = px(6, dpi) - st.scroll;
     for (i, row) in st.flat.iter().enumerate() {
         let rh = row_h(row, dpi);
@@ -539,7 +542,7 @@ fn paint(h: HWND, dc: HDC) {
         }
         if row.gap {
             let y = cy + gap / 2;
-            chrome::fill(mem, &RECT { left: pad_x + px(8, dpi), top: y, right: cw - pad_x - px(8, dpi), bottom: y + 1 }, p.line);
+            chrome::fill(mem, &RECT { left: pad_x + px(8, dpi), top: y, right: cw - pad_x - vscroll_pad - px(8, dpi), bottom: y + 1 }, p.line);
         }
         let is_hot = st.hover == i as i32 && !st.hover_split;
         // This PC and Network are opened by PIDL and have no path of their own.
@@ -549,7 +552,12 @@ fn paint(h: HWND, dc: HDC) {
             _ => None,
         };
         let active = path_matches(&st.active_path, row.path.as_deref().or(place));
-        let bx = RECT { left: pad_x, top: cy + gap + px(1, dpi), right: cw - pad_x, bottom: cy + rh - px(1, dpi) };
+        let bx = RECT {
+            left: pad_x,
+            top: cy + gap + px(1, dpi),
+            right: (cw - pad_x - vscroll_pad).max(pad_x + px(40, dpi)),
+            bottom: cy + rh - px(1, dpi),
+        };
         if uia::asked() {
             let id = uia::id_of(&(row.depth, &row.path, &row.label));
             told.push(Item { focused: focused && st.key_row == i as i32, ..Item::new(id, Role::Choice(active), area(&bx)) });
@@ -572,24 +580,24 @@ fn paint(h: HWND, dc: HDC) {
         }
         if active {
             let mid = (bx.top + bx.bottom) / 2;
-            let half = px(8, dpi);
+            let half = if row.drive_space.is_some() { px(10, dpi) } else { px(8, dpi) };
             chrome::round_fill(
                 mem,
-                &RECT { left: bx.left, top: mid - half, right: bx.left + px(3, dpi), bottom: mid + half },
+                &RECT { left: bx.left + px(2, dpi), top: mid - half, right: bx.left + px(5, dpi), bottom: mid + half },
                 px(2, dpi),
                 acc,
             );
         }
 
         let saved_dc = unsafe { SaveDC(mem) };
-        let _ = unsafe { IntersectClipRect(mem, bx.left + px(4, dpi), bx.top, bx.right - px(4, dpi), bx.bottom) };
+        let _ = unsafe { IntersectClipRect(mem, bx.left + px(5, dpi), bx.top, bx.right - px(4, dpi), bx.bottom) };
 
-        let x0 = bx.left + px(6, dpi) + row.depth * px(14, dpi) - sx;
+        let x0 = bx.left + px(7, dpi) + row.depth * px(14, dpi) - sx;
         let line_b = if row.drive_space.is_some() { bx.top + px(25, dpi) } else { bx.bottom };
         if row.has_children {
             let glyph = if row.expanded { "\u{E70D}" } else { "\u{E76C}" };
             let r = RECT { left: x0, top: bx.top, right: x0 + px(14, dpi), bottom: line_b };
-            chrome::text(mem, &r, glyph, if is_hot { p.text } else { p.dim }, f_chev, DT_CENTER | DT_VCENTER);
+            chrome::text(mem, &r, glyph, if is_hot || active { p.text } else { p.dim }, f_chev, DT_CENTER | DT_VCENTER);
         }
 
         let ix = x0 + px(18, dpi);
@@ -603,11 +611,17 @@ fn paint(h: HWND, dc: HDC) {
             chrome::round_fill(mem, &RECT { left: l, top: mid - d / 2, right: l + d, bottom: mid - d / 2 + d }, d / 2, row.tint);
         } else {
             let r = RECT { left: ix, top: bx.top, right: ix + iw, bottom: line_b };
-            chrome::text(mem, &r, row.glyph, p.sub, f_ico, DT_CENTER | DT_VCENTER);
+            let gc = if active { acc } else if is_hot { p.text } else { p.sub };
+            chrome::text(mem, &r, row.glyph, gc, f_ico, DT_CENTER | DT_VCENTER);
         }
 
         let tx = ix + iw + px(9, dpi);
-        let tr = RECT { left: tx, top: bx.top, right: (bx.right - px(8, dpi)).max(tx + widest), bottom: line_b };
+        let tr = RECT {
+            left: tx,
+            top: bx.top,
+            right: if sx > 0 { (bx.right - px(8, dpi)).max(tx + widest) } else { (bx.right - px(8, dpi)).max(tx) },
+            bottom: line_b,
+        };
         chrome::text(mem, &tr, &row.label, p.text, if active { f_on } else { f_lbl }, left_mid);
 
         // Usage bar and free space under drives.
@@ -616,9 +630,9 @@ fn paint(h: HWND, dc: HDC) {
             let bh = px(4, dpi).max(3);
             let bar = RECT {
                 left: tx,
-                top: line_b,
+                top: line_b - px(1, dpi),
                 right: (bx.right - px(10, dpi)).max(tx + px(24, dpi)),
-                bottom: line_b + bh,
+                bottom: line_b - px(1, dpi) + bh,
             };
             chrome::round_fill(mem, &bar, bh / 2, p.sep);
             let fw = (((bar.right - bar.left) as f64) * frac).round() as i32;
@@ -633,8 +647,8 @@ fn paint(h: HWND, dc: HDC) {
                 _ => free,
             };
             let cap = format!("{free} of {all} free");
-            let sr = RECT { left: tx, top: bar.bottom + px(1, dpi), right: bar.right, bottom: bx.bottom - px(1, dpi) };
-            chrome::text(mem, &sr, &cap, p.sub, f_sub, left_mid);
+            let sr = RECT { left: tx, top: bar.bottom + px(2, dpi), right: bar.right, bottom: bx.bottom - px(1, dpi) };
+            chrome::text(mem, &sr, &cap, p.sub, f_sub, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
         }
         if saved_dc != 0 {
             let _ = unsafe { RestoreDC(mem, saved_dc) };
@@ -642,15 +656,43 @@ fn paint(h: HWND, dc: HDC) {
         cy += rh;
     }
 
+    // Slim vertical scrollbar thumb when the expanded tree exceeds viewport height.
+    if let Some((thumb_y, thumb_h)) = aether_core::ScrollbarMetrics::compute_i32(
+        px(6, dpi),
+        (ch - px(12, dpi)).max(px(20, dpi)),
+        ch,
+        total_h,
+        st.scroll,
+        px(24, dpi),
+    ) {
+        let tw = px(3, dpi).max(2);
+        let thumb_col = if st.hover >= 0 || st.scroll > 0 {
+            chrome::blend(p.dim, p.sub, 0.35)
+        } else {
+            chrome::blend(p.tabrow, p.dim, 0.65)
+        };
+        chrome::round_fill(
+            mem,
+            &RECT { left: cw - px(4, dpi) - tw, top: thumb_y, right: cw - px(4, dpi), bottom: thumb_y + thumb_h },
+            tw / 2,
+            thumb_col,
+        );
+    }
+
     // Subtle horizontal scroll indicator along the bottom when wide tree items exceed the sidebar width.
     if max_sx > 0 && (sx > 0 || st.hover >= 0) {
         let track_l = pad_x;
-        let track_w = (cw - pad_x * 2).max(px(24, dpi));
+        let track_w = (cw - pad_x * 2 - vscroll_pad).max(px(24, dpi));
         let thumb_w = ((track_w as f64 * (cw as f64 / widest as f64)).round() as i32).clamp(px(22, dpi), track_w);
         let frac = sx as f64 / max_sx as f64;
         let thumb_x = track_l + ((track_w - thumb_w) as f64 * frac).round() as i32;
         let th = px(3, dpi).max(2);
-        chrome::round_fill(mem, &RECT { left: thumb_x, top: ch - th - px(2, dpi), right: thumb_x + thumb_w, bottom: ch - px(2, dpi) }, th / 2, p.dim);
+        chrome::round_fill(
+            mem,
+            &RECT { left: thumb_x, top: ch - th - px(2, dpi), right: thumb_x + thumb_w, bottom: ch - px(2, dpi) },
+            th / 2,
+            chrome::blend(p.dim, p.sub, 0.35),
+        );
     }
 
     // The splitter is invisible until the pointer reaches it.

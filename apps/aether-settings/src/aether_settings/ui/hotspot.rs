@@ -6,12 +6,9 @@ impl App {
     pub(super) fn draw_hotspot_card(&self, e: usize, x0: f32, x1: f32, y: f32) {
         let p = self.pal;
         let rh = self.heights[e];
-        let card_r = rf(x0 + 4.0, y + 4.0, x1 - 4.0, y + rh - 4.0);
-        self.fill(card_r, 12.0, p.card);
+        let card_r = rf(x0, y, x1, y + rh);
         if self.guide_target_entry() == Some(e) {
-            self.stroke(card_r, 12.0, p.accent, 2.0);
-        } else {
-            self.stroke(card_r, 12.0, p.line, 1.0);
+            self.stroke(rf(card_r.left + 2.0, card_r.top + 2.0, card_r.right - 2.0, card_r.bottom - 2.0), 12.0, p.accent, 2.0);
         }
 
         let h = aether_shell_core::quick::hotspot::hotspot();
@@ -167,12 +164,18 @@ impl App {
             bands.push((2, "5 GHz"));
         }
         for (bid, blbl) in bands {
-            let bw = (self.text_w(blbl, &self.fonts.small) + 20.0).max(52.0);
+            let bw = (self.text_w(blbl, &self.fonts.pill) + 22.0).max(56.0);
             let br = rf(bx, ry + 2.0, bx + bw, ry + 30.0);
             let sel = band_val == bid;
-            self.fill(br, 7.0, if sel { alpha(p.accent, 0.22) } else { mix(p.btn, p.btn_hot, self.heat(Hit::HotspotBand(bid))) });
-            self.stroke(br, 7.0, if sel { p.accent } else { p.line }, if sel { 1.3 } else { 1.0 });
-            self.text(blbl, &self.fonts.center, br, if sel { p.accent } else { p.text });
+            let hk = self.heat(Hit::HotspotBand(bid));
+            if sel {
+                self.glow(br, 7.0, 1.0);
+                self.stroke(rf(br.left + 0.5, br.top + 0.5, br.right - 0.5, br.bottom - 0.5), 6.5, alpha(p.on_accent, 0.22), 1.0);
+            } else {
+                self.fill(br, 7.0, mix(p.btn, p.btn_hot, hk));
+                self.stroke(rf(br.left + 0.5, br.top + 0.5, br.right - 0.5, br.bottom - 0.5), 6.5, mix(p.line, alpha(p.accent, 0.45), hk), 1.0);
+            }
+            self.text(blbl, if sel { &self.fonts.pill } else { &self.fonts.center }, br, if sel { p.on_accent } else { p.text });
             self.push_hit(Hit::HotspotBand(bid), br);
             bx += bw + 6.0;
         }
@@ -181,13 +184,17 @@ impl App {
         let ref_w = 78.0;
         let save_r = rf(rx1 - save_w, ry + 2.0, rx1, ry + 30.0);
         let ref_r = rf(save_r.left - ref_w - 6.0, ry + 2.0, save_r.left - 6.0, ry + 30.0);
-        self.fill(ref_r, 7.0, mix(p.btn, p.btn_hot, self.heat(Hit::HotspotRefresh)));
-        self.stroke(ref_r, 7.0, p.line, 1.0);
+        let rk = self.heat(Hit::HotspotRefresh);
+        self.fill(ref_r, 7.0, mix(p.btn, p.btn_hot, rk));
+        self.stroke(rf(ref_r.left + 0.5, ref_r.top + 0.5, ref_r.right - 0.5, ref_r.bottom - 0.5), 6.5, mix(p.line, alpha(p.accent, 0.45), rk), 1.0);
         self.text("Refresh", &self.fonts.center, ref_r, p.text);
         self.push_hit(Hit::HotspotRefresh, ref_r);
 
-        self.fill(save_r, 7.0, p.accent);
-        self.text("Save changes", &self.fonts.center, save_r, p.on_accent);
+        let sk = self.heat(Hit::HotspotSave);
+        self.glow(save_r, 8.0, 1.0);
+        self.fill(save_r, 8.0, D2D1_COLOR_F { a: 0.12 * sk, ..p.on_accent });
+        self.stroke(rf(save_r.left + 0.5, save_r.top + 0.5, save_r.right - 0.5, save_r.bottom - 0.5), 7.5, alpha(p.on_accent, 0.22), 1.0);
+        self.text("Save changes", &self.fonts.pill, save_r, p.on_accent);
         self.push_hit(Hit::HotspotSave, save_r);
     }
 

@@ -6,7 +6,7 @@
 
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
-use super::rows::{bits, gb, pct, rate, Col, Row};
+use super::rows::{bits, fmt_int, gb, pct, rate, Col, Row};
 use super::ui::{page_index, App, Btn, Hit, Page, HEAD_H, PAGES, ROW_H, TITLE_H};
 use crate::canvas::{rgb, Font};
 
@@ -25,6 +25,8 @@ const BAR_H: f32 = 42.0;
 const DIV_Y: f32 = TITLE_H + 52.0;
 /// Content starts directly beneath the CommandBar divider (edge-to-edge for tables).
 const BODY_Y: f32 = DIV_Y + 1.0;
+/// Compact Obsidian status footer height on table pages.
+const FOOTER_H: f32 = 28.0;
 
 /// Graph color per resource type (exact Windows 11 Task Manager dark/light hues).
 fn kind_color(kind: usize, dark: bool) -> D2D1_COLOR_F {
@@ -42,21 +44,21 @@ fn kind_color(kind: usize, dark: bool) -> D2D1_COLOR_F {
     }
 }
 
-/// Authentic Windows 11 Task Manager tiered amber heat scale.
-/// Keeps idle zero cells clean on the surface while ramping active usage cleanly.
+/// Tiered heat tint alpha for active resource cells.
+/// Keeps idle zero cells clean on the surface (`0.0`) while ramping active usage without washing out text contrast.
 fn heat_alpha(v: f32, dark: bool) -> f32 {
-    if v < 0.006 {
-        if dark { 0.07 } else { 0.09 }
+    if v < 0.005 {
+        0.0
     } else if v < 0.05 {
-        if dark { 0.13 } else { 0.16 }
+        if dark { 0.08 } else { 0.09 }
     } else if v < 0.18 {
-        if dark { 0.24 } else { 0.30 }
+        if dark { 0.15 } else { 0.17 }
     } else if v < 0.45 {
-        if dark { 0.38 } else { 0.46 }
+        if dark { 0.24 } else { 0.26 }
     } else if dark {
-        0.54
+        0.33
     } else {
-        0.62
+        0.36
     }
 }
 
@@ -168,8 +170,9 @@ impl App {
             Page::Settings => self.draw_settings(x0, w, h),
             _ => {
                 let (cols, rows) = self.table();
-                // Edge-to-edge full-bleed DataGrid directly on the Layer-1 surface (matching Windows 11 Task Manager).
-                self.draw_table(rf(x0 + 1.0, BODY_Y, w, h), &cols, &rows);
+                // Edge-to-edge full-bleed DataGrid directly on the Layer-1 surface above the status footer.
+                self.draw_table(rf(x0 + 1.0, BODY_Y, w, (h - FOOTER_H).max(BODY_Y + 60.0)), &cols, &rows);
+                self.draw_footer(x0 + 1.0, w, h, rows.len());
             }
         }
         self.draw_status(x0, w, h);
@@ -190,11 +193,12 @@ impl App {
     fn draw_nav(&self, h: f32) {
         let p = self.pal;
         let nw = self.nav_w();
-        let glass_hot = if self.dark { alpha(rgb(255, 255, 255), 0.055) } else { alpha(rgb(0, 0, 0), 0.04) };
-        let glass_sel = if self.dark { alpha(rgb(255, 255, 255), 0.065) } else { alpha(rgb(0, 0, 0), 0.05) };
+        let glass_hot = if self.dark { alpha(rgb(255, 255, 255), 0.065) } else { alpha(rgb(0, 0, 0), 0.045) };
+        let nav_sel_bg = alpha(p.accent, if self.dark { 0.14 } else { 0.10 });
+        let nav_sel_stroke = alpha(p.accent, if self.dark { 0.30 } else { 0.24 });
         let hb = rf(4.0, TITLE_H + 4.0, 44.0, TITLE_H + 40.0);
         if self.is_hot(&Hit::NavToggle) {
-            self.cv_fill(hb, 4.0, glass_hot);
+            self.cv_fill(hb, 6.0, glass_hot);
         }
         self.cv_text("\u{E700}", &self.fonts.icon, hb, p.text);
         self.push(Hit::NavToggle, hb);
@@ -202,17 +206,21 @@ impl App {
             let y = Self::nav_item_y(*pg, i, h);
             let r = rf(4.0, y, nw - 4.0, y + 38.0);
             let on = self.page == *pg;
+            let hot = self.is_hot(&Hit::Nav(i));
             if on {
-                self.cv_fill(r, 4.0, glass_sel);
-                // Authentic WinUI 3 NavigationView: 3px accent indicator pill; icon itself stays crisp primary text color.
-                self.cv_fill(rf(4.0, y + 11.0, 7.0, y + 27.0), 1.5, p.accent);
-            } else if self.is_hot(&Hit::Nav(i)) {
-                self.cv_fill(r, 4.0, glass_hot);
+                self.cv_fill(r, 6.0, nav_sel_bg);
+                self.cv_stroke(r, 6.0, nav_sel_stroke, 1.0);
+                // Unified Obsidian 3px left accent indicator pill across all 8 tabs.
+                self.cv_fill(rf(4.0, y + 9.0, 7.0, y + 29.0), 1.5, p.accent);
+            } else if hot {
+                self.cv_fill(r, 6.0, glass_hot);
             }
-            self.cv_text(&icon.to_string(), &self.fonts.icon, rf(4.0, y, 44.0, y + 38.0), p.text);
+            let ic_col = if on { p.accent } else if hot { p.text } else { p.sub };
+            self.cv_text(&icon.to_string(), &self.fonts.icon, rf(4.0, y, 44.0, y + 38.0), ic_col);
             if self.nav_wide {
                 let f = if on { &self.fonts.semi } else { &self.fonts.body };
-                self.cv_text(label, f, rf(50.0, y, nw - 10.0, y + 38.0), p.text);
+                let tx_col = if on || hot { p.text } else { p.sub };
+                self.cv_text(label, f, rf(50.0, y, nw - 10.0, y + 38.0), tx_col);
             }
             self.push(Hit::Nav(i), r);
         }
@@ -311,18 +319,39 @@ impl App {
             let bw = if icon_only { 36.0 } else { tw + 38.0 };
             let r = rf(x - bw, btn_t, x, btn_b);
             let hot = *enabled && self.is_hot(&Hit::Btn(*b));
-            // Borderless transparent at rest (exact WinUI 3 CommandBar), subtle fill only on hover.
-            if hot {
-                self.cv_fill(r, 4.0, p.hot);
+            let active_pill = *enabled && *b == Btn::ToggleCore && self.per_core;
+            let danger = *enabled && *b == Btn::EndTask;
+            if active_pill {
+                self.cv_fill(r, 6.0, alpha(p.accent, if hot { 0.24 } else { 0.16 }));
+                self.cv_stroke(r, 6.0, alpha(p.accent, 0.55), 1.0);
+            } else if hot && danger {
+                self.cv_fill(r, 6.0, alpha(p.bad, if self.dark { 0.18 } else { 0.12 }));
+                self.cv_stroke(r, 6.0, alpha(p.bad, 0.45), 1.0);
+            } else if hot {
+                self.cv_fill(r, 6.0, p.hot);
+                self.cv_stroke(r, 6.0, p.line, 1.0);
+            } else if *enabled && *b == Btn::RunTask {
+                self.cv_fill(r, 6.0, p.btn);
+                self.cv_stroke(r, 6.0, p.card_stroke, 1.0);
             }
             let ic_col = if !*enabled {
                 p.faint
+            } else if active_pill {
+                p.accent
+            } else if hot && danger {
+                p.bad
             } else if *b == Btn::Efficiency {
                 p.leaf
             } else {
                 p.text
             };
-            let tx_col = if *enabled { p.text } else { p.faint };
+            let tx_col = if !*enabled {
+                p.faint
+            } else if hot && danger {
+                p.bad
+            } else {
+                p.text
+            };
             if icon_only {
                 self.cv_text(&icon.to_string(), &self.fonts.icon_s, r, ic_col);
             } else {
@@ -344,7 +373,7 @@ impl App {
         }
     }
 
-    /// Interactive Windows 11 overlay scrollbar: thin at rest, expands cleanly on hover/drag.
+    /// Visible thin Obsidian scrollbar: always legible track & thumb at rest, expands on hover, accent-tinted on drag.
     fn draw_scrollbar(&self, right_edge: f32, top: f32, view: f32, content: f32, scroll: f32) {
         if content <= view + 0.5 {
             self.sb_geom.set((top, view, top, view));
@@ -356,20 +385,27 @@ impl App {
         let max_s = (content - view).max(1.0);
         let ty = top + 2.0 + (track_h - th) * (scroll / max_s).clamp(0.0, 1.0);
         self.sb_geom.set((top + 2.0, track_h, ty, th));
-        let expanded = self.sb_drag.is_some() || matches!(self.hot, Some(Hit::ScrollThumb | Hit::ScrollTrack));
-        let track_r = rf(right_edge - 12.0, top + 2.0, right_edge - 1.0, top + view - 2.0);
-        if expanded {
-            let tbg = if self.dark { alpha(rgb(255, 255, 255), 0.05) } else { alpha(rgb(0, 0, 0), 0.04) };
-            self.cv_fill(track_r, 5.0, tbg);
-        }
-        let tw = if expanded { 6.0 } else { 3.0 };
-        let thumb_r = rf(right_edge - 3.0 - tw, ty, right_edge - 3.0, ty + th);
-        let col = if self.sb_drag.is_some() {
-            alpha(p.sub, 0.82)
-        } else if expanded {
-            alpha(p.sub, 0.65)
+        let dragging = self.sb_drag.is_some();
+        let expanded = dragging || matches!(self.hot, Some(Hit::ScrollThumb | Hit::ScrollTrack));
+        let track_r = rf(right_edge - 11.0, top + 2.0, right_edge - 2.0, top + view - 2.0);
+        let track_a = if expanded {
+            if self.dark { 0.075 } else { 0.06 }
+        } else if self.dark {
+            0.032
         } else {
-            alpha(p.sub, 0.40)
+            0.03
+        };
+        let tbg = if self.dark { alpha(rgb(255, 255, 255), track_a) } else { alpha(rgb(0, 0, 0), track_a) };
+        self.cv_fill(track_r, 4.5, tbg);
+        let tw = if expanded { 7.0 } else { 4.5 };
+        let inset = if expanded { 3.0 } else { 4.25 };
+        let thumb_r = rf(right_edge - inset - tw, ty, right_edge - inset, ty + th);
+        let col = if dragging {
+            alpha(p.accent, 0.92)
+        } else if expanded {
+            alpha(p.sub, 0.80)
+        } else {
+            alpha(p.sub, 0.52)
         };
         self.cv_fill(thumb_r, tw / 2.0, col);
         self.push(Hit::ScrollTrack, track_r);
@@ -412,21 +448,25 @@ impl App {
 
         // Flat edge-to-edge column headers directly on the Layer-1 surface.
         let (sc, desc) = self.sort[i];
+        let body_view_est = (area.bottom - (area.top + head_h + 1.0)).max(1.0);
+        let has_sb = rows.len() as f32 * ROW_H > body_view_est + 0.5;
         for (ci, c) in cols.iter().enumerate() {
             let r = rf(xs[ci], area.top, xs[ci + 1], area.top + head_h);
+            let sorted = sc == ci;
             if self.is_hot(&Hit::Head(ci)) {
                 self.cv_fill(r, 0.0, p.hot);
+            } else if sorted {
+                self.cv_fill(r, 0.0, alpha(p.accent, if self.dark { 0.06 } else { 0.045 }));
             }
-            let pad = rf(r.left + 10.0, r.top, r.right - 10.0, r.bottom);
-            let sorted = sc == ci;
+            let r_pad = if has_sb && ci + 1 == cols.len() { 18.0 } else { 10.0 };
+            let pad = rf(r.left + 10.0, r.top, r.right - r_pad, r.bottom);
             let chevron = if desc { "\u{E70D}" } else { "\u{E70E}" };
             if sorted {
-                // Exact Windows 11 Task Manager sort chevron: small subtle arrow centered at top of the sorted column.
-                self.cv_text(chevron, &self.fonts.icon_xs, rf(r.left, r.top + 1.0, r.right, r.top + 11.0), p.sub);
+                self.cv_text(chevron, &self.fonts.icon_xs, rf(r.left, r.top + 1.0, r.right, r.top + 11.0), p.accent);
             }
             if let Some(t) = &c.total {
-                let top = rf(pad.left, r.top + 9.0, pad.right, r.top + 33.0);
-                let bot = rf(pad.left, r.top + 33.0, pad.right, r.bottom - 3.0);
+                let top = rf(pad.left, r.top + 8.0, pad.right, r.top + 31.0);
+                let bot = rf(pad.left, r.top + 31.0, pad.right, r.bottom - 6.0);
                 let lbl_col = if sorted { p.text } else { p.sub };
                 if c.right {
                     self.text_right(t, &self.fonts.col_num, top, p.text);
@@ -435,6 +475,21 @@ impl App {
                     self.cv_text(t, &self.fonts.col_num, top, p.text);
                     self.cv_text(c.title, &self.fonts.small, bot, lbl_col);
                 }
+                // Crisp micro utilization bar along bottom of total-bearing resource columns.
+                if let Some(frac) = c.pct {
+                    let bar_l = r.left + 10.0;
+                    let bar_r = r.right - r_pad;
+                    if bar_r > bar_l + 8.0 {
+                        let bar_y = r.bottom - 4.0;
+                        let track_c = if self.dark { alpha(rgb(255, 255, 255), 0.08) } else { alpha(rgb(0, 0, 0), 0.08) };
+                        self.cv_fill(rf(bar_l, bar_y, bar_r, bar_y + 2.5), 1.25, track_c);
+                        let fw = ((bar_r - bar_l) * frac.clamp(0.0, 1.0)).max(if frac > 0.005 { 3.0 } else { 0.0 });
+                        if fw > 0.0 {
+                            let fc = if frac >= 0.90 { p.bad } else if frac >= 0.72 { p.warn } else { p.accent };
+                            self.cv_fill(rf(bar_l, bar_y, bar_l + fw, bar_y + 2.5), 1.25, fc);
+                        }
+                    }
+                }
             } else {
                 let lbl_col = if sorted { p.text } else { p.sub };
                 let tr = rf(pad.left, r.top + if has_totals { 28.0 } else { 2.0 }, pad.right, r.bottom - 2.0);
@@ -442,6 +497,9 @@ impl App {
                     self.text_right(c.title, &self.fonts.small, tr, lbl_col);
                 } else {
                     self.cv_text(c.title, &self.fonts.small, tr, lbl_col);
+                }
+                if sorted {
+                    self.cv_fill(rf(r.left + 1.0, r.bottom - 2.0, r.right - 1.0, r.bottom), 1.0, p.accent);
                 }
             }
             if ci > 0 {
@@ -482,13 +540,21 @@ impl App {
             }
             let rr = rf(body.left, y, body.right, y + ROW_H);
             if row.section {
-                // Clean flat Windows 11 group row (no heavy dark shaded bar).
+                // Clean collapsible group header row with chevron + subtle bottom hairline.
                 let sec_hit = Hit::Section(row.id.clone());
                 if self.is_hot(&sec_hit) {
                     self.cv_fill(rr, 0.0, p.hot);
                 }
+                let open = row.expand.unwrap_or(true);
+                self.cv_text(
+                    if open { "\u{E70D}" } else { "\u{E76C}" },
+                    &self.fonts.icon_xs,
+                    rf(rr.left + 8.0, y, rr.left + 26.0, y + ROW_H),
+                    p.sub,
+                );
                 let label = row.cells.first().map(String::as_str).unwrap_or("");
-                self.cv_text(label, &self.fonts.sec, rf(rr.left + 12.0, y, rr.right - 12.0, y + ROW_H), p.text);
+                self.cv_text(label, &self.fonts.sec, rf(rr.left + 28.0, y, rr.right - 12.0, y + ROW_H), p.text);
+                self.cv_line(rr.left + 10.0, y + ROW_H - 0.5, rr.right - 10.0, y + ROW_H - 0.5, p.row_line);
                 self.push(sec_hit, rf(rr.left, y.max(body.top), rr.right, (y + ROW_H).min(body.bottom)));
                 continue;
             }
@@ -498,6 +564,7 @@ impl App {
             let hovered = !selected && self.is_hot(&hit);
             if selected {
                 self.cv_fill(rr, 0.0, p.sel);
+                self.cv_fill(rf(body.left + 1.0, y + 4.0, body.left + 4.0, y + ROW_H - 4.0), 1.5, p.accent);
             } else if hovered {
                 self.cv_fill(rr, 0.0, p.hot);
             }
@@ -505,7 +572,7 @@ impl App {
 
             for (ci, cell) in row.cells.iter().enumerate() {
                 let (cl, cr) = (xs[ci], xs[ci + 1]);
-                // Subtle vertical gridlines between metric columns .
+                // Subtle vertical gridlines between metric columns.
                 if let Some(fmc) = first_metric_col {
                     if ci >= fmc {
                         self.cv_line(cl, y, cl, y + ROW_H, p.row_line);
@@ -515,7 +582,12 @@ impl App {
                     if v >= 0.0 {
                         let a = heat_alpha(v, self.dark);
                         if a > 0.0 {
-                            self.cv_fill(rf(cl + 1.0, y, cr, y + ROW_H), 0.0, alpha(p.heat, a));
+                            let tint_c = if v >= 0.90 { p.bad } else if v >= 0.70 { p.warn } else { p.heat };
+                            self.cv_fill(rf(cl + 1.0, y, cr, y + ROW_H), 0.0, alpha(tint_c, a));
+                            if v >= 0.02 {
+                                let bw = ((cr - cl - 2.0) * v.clamp(0.0, 1.0)).max(2.0);
+                                self.cv_fill(rf(cl + 1.0, y + ROW_H - 2.0, cl + 1.0 + bw, y + ROW_H), 0.0, alpha(tint_c, if self.dark { 0.72 } else { 0.65 }));
+                            }
                         }
                     }
                 }
@@ -543,13 +615,14 @@ impl App {
                         tl += 22.0;
                     }
                 }
-                let tr = rf(tl, y, cr - 10.0, y + ROW_H);
+                let r_pad = if has_sb && ci + 1 == cols.len() { 18.0 } else { 10.0 };
+                let tr = rf(tl, y, cr - r_pad, y + ROW_H);
                 if status_col == Some(ci) && !cell.is_empty() {
                     if cell == "Efficiency mode" {
                         self.cv_text("\u{EC0A}", &self.fonts.icon_s, rf(tl, y, tl + 16.0, y + ROW_H), p.leaf);
                         self.cv_text(cell, &self.fonts.small, rf(tl + 20.0, y, cr - 8.0, y + ROW_H), p.text);
                     } else if self.page == Page::Services {
-                        let c = if cell == "Running" { p.text } else { p.sub };
+                        let c = if cell == "Running" { p.ok } else { p.sub };
                         self.cv_text(cell, &self.fonts.body, tr, c);
                     } else {
                         self.cv_text(cell, &self.fonts.body, tr, p.text);
@@ -562,7 +635,7 @@ impl App {
                     } else {
                         p.text
                     };
-                    self.text_right(cell, &self.fonts.body, tr, c);
+                    self.text_right(cell, &self.fonts.num, tr, c);
                 } else {
                     self.cv_text(cell, &self.fonts.body, tr, p.text);
                 }
@@ -617,7 +690,7 @@ impl App {
         self.graph_card_ex(r, vals, secondary, None, color, grid);
     }
 
-    /// Precision Windows 11 Task Manager chart: crisp 0px corners, 10x12 scrolling grid, translucent area fill, 1px resource border.
+    /// Precision Obsidian Performance chart card: tinted chart well, subtle rounded corners, scrolling 10x12 grid, 1px resource rim.
     fn graph_card_ex(
         &self,
         r: D2D_RECT_F,
@@ -627,42 +700,43 @@ impl App {
         color: D2D1_COLOR_F,
         grid: bool,
     ) {
-        let bg = if self.dark { rgb(30, 30, 30) } else { rgb(255, 255, 255) };
-        self.cv_fill(r, 0.0, bg);
-        if grid {
-            let gc = alpha(color, if self.dark { 0.14 } else { 0.16 });
-            // Fine 10-row horizontal grid matching native Windows 11 Task Manager.
-            for k in 1..10 {
-                let y = r.top + (r.bottom - r.top) * k as f32 / 10.0;
-                self.cv_line(r.left + 1.0, y, r.right - 1.0, y, gc);
-            }
-            // Smoothly scrolling vertical gridlines (12 divisions shifting left every tick).
-            let divs = 12usize;
-            let step = (r.right - r.left) / divs as f32;
-            let shift = ((self.m.tick_count % 5) as f32 / 5.0) * step;
-            for k in 1..=divs {
-                let x = r.left + k as f32 * step - shift;
-                if x > r.left + 1.0 && x < r.right - 1.0 {
-                    self.cv_line(x, r.top + 1.0, x, r.bottom - 1.0, gc);
-                }
-            }
-        }
+        let rad = if grid { 6.0 } else { 4.0 };
+        let bg = if self.dark { aether_core::canvas::tint(true, 0.025) } else { rgb(255, 255, 255) };
+        self.cv_fill(r, rad, bg);
         if let Some(cv) = &self.cv {
             cv.set_clip(Some(r));
-            let top_a = if self.dark { 0.24 } else { 0.20 };
-            let bot_a = if self.dark { 0.10 } else { 0.08 };
-            let lw = if grid { 1.35 } else { 1.1 };
-            cv.area_grad(r, 0.0, vals, alpha(color, top_a), alpha(color, bot_a), color, lw);
+            if grid {
+                let gc = alpha(color, if self.dark { 0.13 } else { 0.15 });
+                // Fine 10-row horizontal grid matching native Windows 11 Task Manager.
+                for k in 1..10 {
+                    let y = r.top + (r.bottom - r.top) * k as f32 / 10.0;
+                    cv.line(r.left + 1.0, y, r.right - 1.0, y, gc, 1.0);
+                }
+                // Smoothly scrolling vertical gridlines (12 divisions shifting left every tick).
+                let divs = 12usize;
+                let step = (r.right - r.left) / divs as f32;
+                let shift = ((self.m.tick_count % 5) as f32 / 5.0) * step;
+                for k in 1..=divs {
+                    let x = r.left + k as f32 * step - shift;
+                    if x > r.left + 1.0 && x < r.right - 1.0 {
+                        cv.line(x, r.top + 1.0, x, r.bottom - 1.0, gc, 1.0);
+                    }
+                }
+            }
+            let top_a = if self.dark { 0.28 } else { 0.22 };
+            let bot_a = if self.dark { 0.08 } else { 0.06 };
+            let lw = if grid { 1.45 } else { 1.15 };
+            cv.area_grad(r, rad, vals, alpha(color, top_a), alpha(color, bot_a), color, lw);
             if let Some(kern) = kernel_fill {
                 let kc = if self.dark { rgb(135, 195, 255) } else { rgb(0, 82, 148) };
-                cv.area_grad(r, 0.0, kern, alpha(kc, 0.36), alpha(kc, 0.14), kc, 1.1);
+                cv.area_grad(r, rad, kern, alpha(kc, 0.36), alpha(kc, 0.14), kc, 1.1);
             }
             if let Some(sec) = dashed_sec {
-                cv.curve(r, 0.0, sec, color, 1.35, true);
+                cv.curve(r, rad, sec, color, 1.35, true);
             }
             cv.set_clip(None);
         }
-        self.cv_stroke(r, 0.0, alpha(color, if grid { 0.80 } else { 0.72 }), 1.0);
+        self.cv_stroke(r, rad, alpha(color, if grid { 0.62 } else { 0.56 }), 1.0);
     }
 
     fn draw_perf(&self, x0: f32, w: f32, h: f32) {
@@ -672,7 +746,7 @@ impl App {
         let lw = 228.0;
         let top = BODY_Y + 8.0;
         let sb_x = x0 + 10.0;
-        // Resource sidebar items: clean flat Win11 selection highlight + sharp-bordered mini sparklines.
+        // Resource sidebar items: unified 3px left indicator pill + tinted Obsidian active card + mini sparklines.
         for (i, it) in items.iter().enumerate() {
             let y = top + i as f32 * 64.0;
             if y + 36.0 > h - 8.0 {
@@ -681,15 +755,18 @@ impl App {
             let r = rf(sb_x, y, sb_x + lw, y + 60.0);
             let c = kind_color(it.kind, self.dark);
             if i == sel {
-                self.cv_fill(r, 4.0, p.sel);
+                self.cv_fill(r, 6.0, alpha(c, if self.dark { 0.14 } else { 0.10 }));
+                self.cv_stroke(r, 6.0, alpha(c, if self.dark { 0.42 } else { 0.34 }), 1.0);
+                self.cv_fill(rf(r.left + 1.0, y + 12.0, r.left + 4.0, y + 48.0), 1.5, c);
             } else if self.is_hot(&Hit::PerfItem(i)) {
-                self.cv_fill(r, 4.0, p.hot);
+                self.cv_fill(r, 6.0, p.hot);
+                self.cv_stroke(r, 6.0, p.card_stroke, 1.0);
             }
-            self.graph_card(rf(r.left + 8.0, y + 8.0, r.left + 70.0, y + 52.0), &it.hist, None, c, false);
-            self.cv_text(&it.name, &self.fonts.semi, rf(r.left + 80.0, y + 6.0, r.right - 6.0, y + 25.0), p.text);
+            self.graph_card(rf(r.left + 10.0, y + 8.0, r.left + 72.0, y + 52.0), &it.hist, None, c, false);
+            self.cv_text(&it.name, &self.fonts.semi, rf(r.left + 82.0, y + 6.0, r.right - 6.0, y + 25.0), p.text);
             let mut lines = it.sub.lines();
-            self.cv_text(lines.next().unwrap_or(""), &self.fonts.small, rf(r.left + 80.0, y + 25.0, r.right - 6.0, y + 41.0), p.sub);
-            self.cv_text(lines.next().unwrap_or(""), &self.fonts.tiny, rf(r.left + 80.0, y + 41.0, r.right - 6.0, y + 56.0), p.sub);
+            self.cv_text(lines.next().unwrap_or(""), &self.fonts.small, rf(r.left + 82.0, y + 25.0, r.right - 6.0, y + 41.0), p.sub);
+            self.cv_text(lines.next().unwrap_or(""), &self.fonts.tiny, rf(r.left + 82.0, y + 41.0, r.right - 6.0, y + 56.0), p.sub);
             self.push(Hit::PerfItem(i), r);
         }
         // Subtle 1px divider between sidebar and detail pane.
@@ -770,8 +847,9 @@ impl App {
                 let cached = (m.mem.cached as f64).min(m.mem.avail as f64);
                 let w_used = (bw * (used / tot) as f32).clamp(0.0, bw);
                 let w_cached = (bw * (cached / tot) as f32).clamp(0.0, (bw - w_used).max(0.0));
-                let bg = if self.dark { rgb(30, 30, 30) } else { rgb(255, 255, 255) };
-                self.cv_fill(bar, 0.0, bg);
+                let bg = if self.dark { aether_core::canvas::tint(true, 0.025) } else { rgb(255, 255, 255) };
+                self.cv_fill(bar, 4.0, bg);
+                self.clip(Some(bar));
                 if w_used > 1.0 {
                     self.cv_fill(rf(bar.left, bar.top, bar.left + w_used, bar.bottom), 0.0, alpha(color, 0.50));
                     self.cv_line(bar.left + w_used, bar.top, bar.left + w_used, bar.bottom, color);
@@ -780,7 +858,8 @@ impl App {
                     self.cv_fill(rf(bar.left + w_used, bar.top, bar.left + w_used + w_cached, bar.bottom), 0.0, alpha(color, 0.22));
                     self.cv_line(bar.left + w_used + w_cached, bar.top, bar.left + w_used + w_cached, bar.bottom, alpha(color, 0.7));
                 }
-                self.cv_stroke(bar, 0.0, alpha(color, 0.80), 1.0);
+                self.clip(None);
+                self.cv_stroke(bar, 4.0, alpha(color, 0.62), 1.0);
                 let ly = cy + 47.0;
                 let mut lx = gx;
                 for (dot, txt) in [
@@ -892,29 +971,36 @@ impl App {
             }
         }
 
-        // Authentic Windows 11 compact two-column bottom stats flow (no artificial divider, no wide dead gap!).
-        let sy = g_bot + 22.0;
+        // Polished Obsidian KPI & hardware specs footer card.
+        let card_t = g_bot + 20.0;
+        let card_b = (h - 10.0).max(card_t + 150.0);
+        let card = rf(gx, card_t, gr, card_b);
+        self.cv_fill(card, 6.0, p.card);
+        self.cv_stroke(card, 6.0, p.card_stroke, 1.0);
+
+        let sy = card_t + 10.0;
+        let kx0 = gx + 14.0;
         let kpi_w = if it.kind == 0 { 122.0f32 } else { 174.0f32 };
         let kpi = |col: usize, row: usize, k: &str, v: &str| {
-            let x = gx + col as f32 * kpi_w;
-            let y = sy + row as f32 * 50.0;
+            let x = kx0 + col as f32 * kpi_w;
+            let y = sy + row as f32 * 46.0;
             self.cv_text(k, &self.fonts.small, rf(x, y, x + kpi_w - 8.0, y + 15.0), p.sub);
-            self.cv_text(v, &self.fonts.kpi, rf(x, y + 16.0, x + kpi_w - 6.0, y + 43.0), p.text);
+            self.cv_text(v, &self.fonts.kpi, rf(x, y + 15.0, x + kpi_w - 6.0, y + 41.0), p.text);
         };
         let mut specs: Vec<(&str, String)> = Vec::new();
-        let mut kpi_block_w = 388.0f32;
+        let mut kpi_block_w = 398.0f32;
         match it.kind {
             0 => {
                 kpi(0, 0, "Utilization", &format!("{:.0}%", m.cpu));
                 kpi(1, 0, "Speed", &format!("{:.2} GHz", m.cpu_mhz as f64 / 1000.0));
-                kpi(0, 1, "Processes", &m.mem.processes.to_string());
-                kpi(1, 1, "Threads", &m.mem.threads.to_string());
-                kpi(2, 1, "Handles", &m.mem.handles.to_string());
+                kpi(0, 1, "Processes", &fmt_int(m.mem.processes as u64));
+                kpi(1, 1, "Threads", &fmt_int(m.mem.threads as u64));
+                kpi(2, 1, "Handles", &fmt_int(m.mem.handles as u64));
                 kpi(0, 2, "Up time", &hms(super::sys::uptime_ms()));
                 specs.push(("Base speed:", format!("{:.2} GHz", m.cpu_max_mhz as f64 / 1000.0)));
-                specs.push(("Sockets:", m.sockets.to_string()));
-                specs.push(("Cores:", m.cores.to_string()));
-                specs.push(("Logical processors:", m.ncpu.to_string()));
+                specs.push(("Sockets:", fmt_int(m.sockets as u64)));
+                specs.push(("Cores:", fmt_int(m.cores as u64)));
+                specs.push(("Logical processors:", fmt_int(m.ncpu as u64)));
                 specs.push(("Virtualization:", if m.cpu_spec.virt { "Enabled".into() } else { "Disabled".into() }));
                 if m.cpu_spec.l1 > 0 {
                     specs.push(("L1 cache:", cache_sz(m.cpu_spec.l1)));
@@ -927,16 +1013,16 @@ impl App {
                 }
             }
             1 => {
-                kpi_block_w = 376.0;
+                kpi_block_w = 384.0;
                 let used = m.mem.total.saturating_sub(m.mem.avail) as f64;
                 kpi(0, 0, "In use", &gb(used));
                 kpi(1, 0, "Available", &gb(m.mem.avail as f64));
                 kpi(0, 1, "Committed", &format!("{}/{}", gb(m.mem.commit_used as f64), gb(m.mem.commit_limit as f64)));
                 kpi(1, 1, "Cached", &gb(m.mem.cached as f64));
-                kpi(0, 2, "Paged pool", &format!("{:.0} MB", m.mem.paged as f64 / 1_048_576.0));
-                kpi(1, 2, "Non-paged pool", &format!("{:.0} MB", m.mem.nonpaged as f64 / 1_048_576.0));
+                kpi(0, 2, "Paged pool", &format!("{} MB", fmt_int((m.mem.paged as f64 / 1_048_576.0).round() as u64)));
+                kpi(1, 2, "Non-paged pool", &format!("{} MB", fmt_int((m.mem.nonpaged as f64 / 1_048_576.0).round() as u64)));
                 if m.mem_spec.speed_mts > 0 {
-                    specs.push(("Speed:", format!("{} MT/s", m.mem_spec.speed_mts)));
+                    specs.push(("Speed:", format!("{} MT/s", fmt_int(m.mem_spec.speed_mts as u64))));
                 }
                 if m.mem_spec.slots_total > 0 {
                     specs.push(("Slots used:", format!("{} of {}", m.mem_spec.slots_used, m.mem_spec.slots_total)));
@@ -945,12 +1031,12 @@ impl App {
                     specs.push(("Form factor:", m.mem_spec.form_factor.into()));
                 }
                 if m.mem_spec.hw_reserved > 0 {
-                    specs.push(("Hardware reserved:", format!("{:.0} MB", m.mem_spec.hw_reserved as f64 / 1_048_576.0)));
+                    specs.push(("Hardware reserved:", format!("{} MB", fmt_int((m.mem_spec.hw_reserved as f64 / 1_048_576.0).round() as u64))));
                 }
                 specs.push(("Total installed:", gb(m.mem.total as f64)));
             }
             2 => {
-                kpi_block_w = 376.0;
+                kpi_block_w = 384.0;
                 if let Some(d) = m.disks.get(sel.saturating_sub(2)) {
                     kpi(0, 0, "Active time", &format!("{:.0}%", d.active));
                     kpi(1, 0, "Average response time", &format!("{:.1} ms", d.resp_ms));
@@ -966,7 +1052,7 @@ impl App {
                 }
             }
             3 => {
-                kpi_block_w = 368.0;
+                kpi_block_w = 376.0;
                 if let Some(n) = m.nets.get(sel.saturating_sub(2 + m.disks.len())) {
                     kpi(0, 0, "Send", &bits(n.tx));
                     kpi(1, 0, "Receive", &bits(n.rx));
@@ -985,7 +1071,7 @@ impl App {
                 }
             }
             _ => {
-                kpi_block_w = 384.0;
+                kpi_block_w = 392.0;
                 if let Some(g) = m.gpus.get(sel.saturating_sub(2 + m.disks.len() + m.nets.len())) {
                     kpi(0, 0, "Utilization", &format!("{:.0}%", g.util));
                     kpi(1, 0, "Dedicated GPU memory", &format!("{}/{}", gb(g.dedicated_used), gb(g.dedicated_total as f64)));
@@ -1002,17 +1088,19 @@ impl App {
                 }
             }
         }
-        // Compact left-aligned spec pairs placed right beside KPIs (exact Windows 11 Task Manager rhythm).
-        let spec_x = gx + kpi_block_w;
+        // Compact spec pairs beside KPIs, separated by a crisp 1px hairline divider inside the footer card.
+        let div_spec_x = gx + kpi_block_w;
+        let spec_x = div_spec_x + 16.0;
         if !specs.is_empty() && gr - spec_x > 160.0 {
-            let row_step = if specs.len() > 6 { 20.0 } else { 22.0 };
+            self.cv_line(div_spec_x, card_t + 10.0, div_spec_x, card_b - 10.0, p.row_line);
+            let row_step = if specs.len() > 6 { 18.5 } else { 21.0 };
             for (ri, (k, v)) in specs.iter().enumerate() {
                 let ry = sy + ri as f32 * row_step;
-                if ry + 18.0 > h - 6.0 {
+                if ry + 16.0 > card_b - 6.0 {
                     break;
                 }
                 self.cv_text(k, &self.fonts.small, rf(spec_x, ry, spec_x + 132.0, ry + 18.0), p.sub);
-                self.cv_text(v, &self.fonts.semi, rf(spec_x + 136.0, ry, gr, ry + 18.0), p.text);
+                self.cv_text(v, &self.fonts.semi, rf(spec_x + 136.0, ry, gr - 12.0, ry + 18.0), p.text);
             }
         }
     }
@@ -1024,6 +1112,9 @@ impl App {
         }
         let p = self.pal;
         let hot = self.is_hot(&hit);
+        if hot {
+            self.cv_fill(rf(x - 8.0, y + 2.0, right - 12.0, y + 32.0), 4.0, p.hot);
+        }
         let cb = rf(x, y + 8.0, x + 18.0, y + 26.0);
         if checked {
             self.cv_fill(cb, 3.0, if hot { alpha(p.accent, 0.88) } else { p.accent });
@@ -1046,6 +1137,9 @@ impl App {
         }
         let p = self.pal;
         let hot = self.is_hot(&hit);
+        if hot {
+            self.cv_fill(rf(x - 8.0, y + 2.0, right - 12.0, y + 32.0), 4.0, p.hot);
+        }
         let cx = x + 9.0;
         let cy = y + 17.0;
         if selected {
@@ -1240,6 +1334,71 @@ impl App {
         self.draw_scrollbar(area.right, area.top, view, content_h, scroll);
     }
 
+    /// Compact Obsidian status footer bar for table pages with thousand-separated counters & live CPU/Memory summary.
+    fn draw_footer(&self, left: f32, right: f32, bottom: f32, row_count: usize) {
+        let p = self.pal;
+        let top = bottom - FOOTER_H;
+        let r = rf(left, top, right, bottom);
+        self.cv_fill(r, 0.0, p.card);
+        self.cv_line(left, top, right, top, p.line);
+
+        let m = &self.m;
+        let left_txt = match self.page {
+            Page::Procs | Page::Details => {
+                if self.filter.trim().is_empty() {
+                    format!(
+                        "Processes: {}  ·  Threads: {}  ·  Handles: {}",
+                        fmt_int(m.mem.processes as u64),
+                        fmt_int(m.mem.threads as u64),
+                        fmt_int(m.mem.handles as u64),
+                    )
+                } else {
+                    format!(
+                        "Matches: {}  ·  Processes: {}  ·  Threads: {}",
+                        fmt_int(row_count as u64),
+                        fmt_int(m.mem.processes as u64),
+                        fmt_int(m.mem.threads as u64),
+                    )
+                }
+            }
+            Page::Services => {
+                let running = self.services.iter().filter(|s| s.state == 4).count() as u64;
+                format!(
+                    "Services: {} running / {} total",
+                    fmt_int(running),
+                    fmt_int(self.services.len() as u64),
+                )
+            }
+            Page::Startup => {
+                let enabled = self.startup.iter().filter(|e| e.enabled).count() as u64;
+                format!(
+                    "Startup apps: {} enabled / {} total",
+                    fmt_int(enabled),
+                    fmt_int(self.startup.len() as u64),
+                )
+            }
+            Page::Users => format!("Signed-in sessions: {}", fmt_int(self.sessions.len() as u64)),
+            Page::AppHistory => format!("Tracked apps: {}", fmt_int(row_count as u64)),
+            _ => String::new(),
+        };
+
+        let mem_used = m.mem.total.saturating_sub(m.mem.avail) as f64;
+        let mem_pct = 100.0 * mem_used / m.mem.total.max(1) as f64;
+        let rate_lbl = match self.speed {
+            0 => "Paused · F5",
+            s if s <= 500 => "High (0.5s)",
+            s if s <= 1000 => "Normal (1s)",
+            _ => "Low (4s)",
+        };
+        let right_txt = format!("CPU {:.0}%  ·  Mem {:.0}%  ·  {rate_lbl}", m.cpu, mem_pct);
+        let rw = self.cv_text_w(&right_txt, &self.fonts.num) + 16.0;
+        let mid = (right - rw - 8.0).max(left + 120.0);
+        self.cv_text(&left_txt, &self.fonts.small, rf(left + 14.0, top, mid, bottom), p.sub);
+        if right - left > 420.0 {
+            self.text_right(&right_txt, &self.fonts.num, rf(mid, top, right - 14.0, bottom), p.sub);
+        }
+    }
+
     /// Action result: compact Fluent InfoBar at bottom right.
     fn draw_status(&self, x0: f32, w: f32, h: f32) {
         let p = self.pal;
@@ -1252,7 +1411,8 @@ impl App {
         };
         let tw = self.cv_text_w(&msg, &self.fonts.body);
         let bw = (tw + 52.0).min(w - x0 - 48.0);
-        let r = rf(w - 20.0 - bw, h - 52.0, w - 20.0, h - 14.0);
+        let bot_pad = if matches!(self.page, Page::Perf | Page::Settings) { 14.0 } else { FOOTER_H + 10.0 };
+        let r = rf(w - 20.0 - bw, h - bot_pad - 38.0, w - 20.0, h - bot_pad);
         let (bg, ic, glyph) = match (ok, self.dark) {
             (true, true) => (rgb(57, 61, 27), p.ok, "\u{E73E}"),
             (true, false) => (rgb(223, 246, 221), p.ok, "\u{E73E}"),
@@ -1260,8 +1420,8 @@ impl App {
             (false, false) => (rgb(253, 231, 233), p.bad, "\u{E783}"),
         };
         let bg = if self.speed == 0 && self.status.is_empty() { p.card } else { bg };
-        self.cv_fill(r, 4.0, bg);
-        self.cv_stroke(r, 4.0, p.line, 1.0);
+        self.cv_fill(r, 6.0, bg);
+        self.cv_stroke(r, 6.0, p.line, 1.0);
         self.cv_text(glyph, &self.fonts.icon_s, rf(r.left + 12.0, r.top, r.left + 32.0, r.bottom), ic);
         self.cv_text(&msg, &self.fonts.body, rf(r.left + 36.0, r.top, r.right - 12.0, r.bottom), p.text);
     }
@@ -1342,22 +1502,28 @@ impl App {
         self.cv_fill(field, 4.0, p.field);
         self.cv_stroke(field, 4.0, p.line, 1.0);
         self.cv_fill(rf(field.left + 2.0, field.bottom - 2.0, field.right - 2.0, field.bottom), 1.0, p.accent);
+        let cb_row = rf(dx + 20.0, dy + 122.0, dx + dw - 24.0, dy + 152.0);
+        let cb_hot = self.is_hot(&Hit::RunAdmin);
+        if cb_hot {
+            self.cv_fill(cb_row, 4.0, p.hot);
+        }
         let cb = rf(dx + 24.0, dy + 128.0, dx + 42.0, dy + 146.0);
         if self.run_admin {
-            self.cv_fill(cb, 3.0, p.accent);
+            self.cv_fill(cb, 3.0, if cb_hot { alpha(p.accent, 0.88) } else { p.accent });
             self.cv_text("\u{E73E}", &self.fonts.icon_xs, cb, p.on_accent);
         } else {
-            self.cv_fill(cb, 3.0, p.field);
-            self.cv_stroke(cb, 3.0, p.sub, 1.2);
+            self.cv_fill(cb, 3.0, if cb_hot { p.hot } else { p.field });
+            self.cv_stroke(cb, 3.0, if cb_hot { p.text } else { p.sub }, 1.2);
         }
         self.cv_text("Create this task with administrative privileges", &self.fonts.body, rf(dx + 50.0, dy + 125.0, dx + dw - 24.0, dy + 149.0), p.text);
-        self.push(Hit::RunAdmin, rf(dx + 20.0, dy + 122.0, dx + dw - 24.0, dy + 152.0));
+        self.push(Hit::RunAdmin, cb_row);
         let ok = rf(dx + dw - 224.0, dy + dh - 44.0, dx + dw - 124.0, dy + dh - 14.0);
         let cancel = rf(dx + dw - 116.0, dy + dh - 44.0, dx + dw - 24.0, dy + dh - 14.0);
-        self.cv_fill(ok, 4.0, p.accent);
+        let ok_hot = self.is_hot(&Hit::RunOk);
+        self.cv_fill(ok, 6.0, if ok_hot { alpha(p.accent, 0.86) } else { p.accent });
         self.text_center("OK", &self.fonts.semi, ok, p.on_accent);
-        self.cv_fill(cancel, 4.0, if self.is_hot(&Hit::RunCancel) { p.hot } else { p.btn });
-        self.cv_stroke(cancel, 4.0, p.card_stroke, 1.0);
+        self.cv_fill(cancel, 6.0, if self.is_hot(&Hit::RunCancel) { p.hot } else { p.btn });
+        self.cv_stroke(cancel, 6.0, if self.is_hot(&Hit::RunCancel) { p.line } else { p.card_stroke }, 1.0);
         self.text_center("Cancel", &self.fonts.body, cancel, p.text);
         self.push(Hit::RunOk, ok);
         self.push(Hit::RunCancel, cancel);

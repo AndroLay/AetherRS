@@ -11,7 +11,7 @@ use crate::canvas::{Color, Rect};
 impl AppState {
     pub(super) fn paint_converter(&mut self, p: &mut Pen) {
         let c = p.c;
-        let Colors { dark, text, sub, border, fn_bg, fn_hov, fn_prs, card_bg, .. } = p.colors;
+        let Colors { dark, text, sub, border, border_hov, fn_bg, fn_hov, fn_prs, card_bg, .. } = p.colors;
         let Fonts { f_mode_l, f_sec, f_med, f_key, f_sub, f_ico, .. } = p.fonts;
         let calc_w = p.calc_w;
         let main_hover = p.hover;
@@ -65,9 +65,9 @@ impl AppState {
         let from_hov = main_hover == Some(BtnAct::ConvFromMenu);
         let from_prs = main_pressed == Some(BtnAct::ConvFromMenu);
         c.fill(from_btn, 6.0, if from_prs { fn_prs } else if from_hov { fn_hov } else { fn_bg });
-        c.stroke(from_btn, 6.0, border, 1.0);
+        c.stroke(from_btn, 6.0, if from_prs || from_hov { border_hov } else { border }, 1.0);
         c.text(fu, f_mode_l, Rect { left: from_btn.left + 10.0, top: from_btn.top, right: from_btn.right - 24.0, bottom: from_btn.bottom }, text);
-        c.text("\u{E70D}", f_sub, Rect { left: from_btn.right - 22.0, top: from_btn.top + 1.0, right: from_btn.right - 6.0, bottom: from_btn.bottom }, sub);
+        c.text("\u{E70D}", f_sub, Rect { left: from_btn.right - 22.0, top: from_btn.top + 1.0, right: from_btn.right - 6.0, bottom: from_btn.bottom }, if from_hov || from_prs { text } else { sub });
         p.hits.push((from_btn, BtnAct::ConvFromMenu));
 
         p.btn(Rect { left: from_card.right - 68.0, top: from_card.bottom - 32.0, right: from_card.right - 8.0, bottom: from_card.bottom - 6.0 }, "\u{21C5}", BtnStyle::Func, BtnAct::ConvSwap, true);
@@ -80,7 +80,8 @@ impl AppState {
 
         let out_rect = Rect { left: to_card.left + 6.0, top: to_card.top + 18.0, right: to_card.right - 6.0, bottom: to_card.top + 52.0 };
         if main_hover == Some(BtnAct::ClickConvOut) {
-            c.fill(out_rect, 6.0, fn_bg);
+            c.fill(out_rect, 6.0, fn_hov);
+            c.stroke(out_rect, 6.0, border, 1.0);
         }
         let out_font = if out_s.len() > 14 { f_key } else { f_med };
         c.text(&out_s, out_font, Rect { left: out_rect.left + 6.0, top: out_rect.top, right: out_rect.right - 6.0, bottom: out_rect.bottom }, self.accent);
@@ -90,9 +91,9 @@ impl AppState {
         let to_hov = main_hover == Some(BtnAct::ConvToMenu);
         let to_prs = main_pressed == Some(BtnAct::ConvToMenu);
         c.fill(to_btn, 6.0, if to_prs { fn_prs } else if to_hov { fn_hov } else { fn_bg });
-        c.stroke(to_btn, 6.0, border, 1.0);
+        c.stroke(to_btn, 6.0, if to_prs || to_hov { border_hov } else { border }, 1.0);
         c.text(tu, f_mode_l, Rect { left: to_btn.left + 10.0, top: to_btn.top, right: to_btn.right - 24.0, bottom: to_btn.bottom }, text);
-        c.text("\u{E70D}", f_sub, Rect { left: to_btn.right - 22.0, top: to_btn.top + 1.0, right: to_btn.right - 6.0, bottom: to_btn.bottom }, sub);
+        c.text("\u{E70D}", f_sub, Rect { left: to_btn.right - 22.0, top: to_btn.top + 1.0, right: to_btn.right - 6.0, bottom: to_btn.bottom }, if to_hov || to_prs { text } else { sub });
         p.hits.push((to_btn, BtnAct::ConvToMenu));
 
         // Unit ratio line & Currency status bar (live/offline badge + timestamp + source + refresh)
@@ -104,8 +105,13 @@ impl AppState {
         let grid_top = if is_fx {
             let ref_btn = Rect { left: calc_w - PAD - 28.0, top: 222.0, right: calc_w - PAD, bottom: 248.0 };
             let ref_hov = main_hover == Some(BtnAct::FxRefresh);
-            if ref_hov {
+            let ref_prs = main_pressed == Some(BtnAct::FxRefresh);
+            if ref_prs {
+                c.fill(ref_btn, 6.0, fn_prs);
+                c.stroke(ref_btn, 6.0, border_hov, 1.0);
+            } else if ref_hov {
                 c.fill(ref_btn, 6.0, fn_hov);
+                c.stroke(ref_btn, 6.0, border, 1.0);
             }
             c.text("\u{E72C}", f_ico, ref_btn, if self.fx.fetching { self.accent } else { text });
             if !self.fx.fetching {

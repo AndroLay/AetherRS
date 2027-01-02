@@ -622,11 +622,21 @@ impl View {
         !self.edit_mode && self.filmstrip && self.list.len() > 1 && !self.slideshow && !self.full
     }
 
+    pub fn status_shown(&self) -> bool {
+        !self.gallery_mode && !self.edit_mode && !self.slideshow && !self.full && !self.list.is_empty()
+    }
+
     /// Where the picture is shown (the toolbar floats over it in full screen).
     pub fn area(&self) -> D2D_RECT_F {
         let (w, h) = self.client();
         let top = if self.full && !self.edit_mode { 0.0 } else { BAR * self.scale };
-        let bot = if self.filmstrip_shown() { h - gfx::FILM_H * self.scale } else { h };
+        let mut bot = h;
+        if self.status_shown() {
+            bot -= gfx::STATUS_H * self.scale;
+        }
+        if self.filmstrip_shown() {
+            bot -= gfx::FILM_H * self.scale;
+        }
         let right = if self.edit_mode {
             w - gfx::EDIT_PANEL_W * self.scale
         } else if self.info && !self.slideshow {

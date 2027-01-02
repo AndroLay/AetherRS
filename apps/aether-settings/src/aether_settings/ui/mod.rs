@@ -62,7 +62,9 @@ const STAGE_H: f32 = 214.0;
 const MODES_H: f32 = 152.0;
 const TILE_H: f32 = 84.0;
 const DROP_ROW: f32 = 36.0;
-const SECTION_GAP: f32 = 10.0;
+const SECTION_GAP: f32 = 12.0;
+/// Quick search terms suggested when a query returns zero matches.
+const SEARCH_SUGGESTIONS: [&str; 4] = ["theme", "taskbar", "sound", "startup"];
 /// The least room for one page in the list on the left.
 const NAV_STEP_MIN: f32 = 29.0;
 /// Where the rows of a page begin; on Home they begin under the sky and move over it.
@@ -115,6 +117,10 @@ enum Hit {
     /// Click outside the breadcrumb overflow dropdown to close it.
     CrumbClose,
     Search,
+    /// Clear the active search query (`false` = inline search box button, `true` = empty-state card CTA).
+    SearchClear(bool),
+    /// Quick suggestion chip in the empty search state.
+    SearchSuggest(usize),
     Row(usize),
     Opt(usize, usize),
     Slider(usize, f32, f32),

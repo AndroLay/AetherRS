@@ -465,13 +465,15 @@ fn paint(h: HWND, dc: HDC) {
     let mem = sf.dc;
     let pal = chrome::pal(p.dark);
     let acc = p.accent;
-    chrome::fill(mem, &rc, pal.raised);
+    chrome::fill(mem, &rc, pal.card);
     uia::begin();
 
     let f_body = chrome::font(dpi, 9, "Segoe UI Variable Text");
     let f_bold = chrome::font_w(dpi, 9, "Segoe UI Variable Text", 600);
     let f_sub = chrome::font(dpi, 8, "Segoe UI Variable Small");
     let f_btn = chrome::font_w(dpi, 8, "Segoe UI Variable Text", 600);
+    let f_num = chrome::font(dpi, 8, "Cascadia Mono");
+    let f_big_ico = chrome::font(dpi, 26, "Segoe Fluent Icons");
     let mut hits: Vec<(RECT, Hit)> = Vec::new();
 
     // 1. Top Advanced Filter Bar (40 dip)
@@ -523,9 +525,19 @@ fn paint(h: HWND, dc: HDC) {
     let status_txt = if p.loading {
         crate::lang::tr("Searching...").into_owned()
     } else if p.total > p.rows.len() {
-        format!("{} / {} · {} ms", p.rows.len(), p.total, p.elapsed_ms)
+        format!(
+            "{} / {} · {} ms",
+            crate::files::status::fmt_count(p.rows.len() as u64),
+            crate::files::status::fmt_count(p.total as u64),
+            crate::files::status::fmt_count(p.elapsed_ms)
+        )
     } else {
-        format!("{} {} · {} ms", p.total, if p.total == 1 { crate::lang::tr("item") } else { crate::lang::tr("items") }, p.elapsed_ms)
+        format!(
+            "{} {} · {} ms",
+            crate::files::status::fmt_count(p.total as u64),
+            if p.total == 1 { crate::lang::tr("item") } else { crate::lang::tr("items") },
+            crate::files::status::fmt_count(p.elapsed_ms)
+        )
     };
     let st_w = chrome::text_width(mem, &to_wide(&status_txt), f_sub) + d(12);
     let clear_lbl = crate::lang::tr("Clear").into_owned();
@@ -562,43 +574,75 @@ fn paint(h: HWND, dc: HDC) {
     let hdr_t = bar_h;
     let hdr_h = d(26);
     let hdr_b = hdr_t + hdr_h;
-    chrome::fill(mem, &RECT { left: 0, top: hdr_b - 1, right: cw, bottom: hdr_b }, pal.line);
-
-    let name_w = ((cw as f32 * 0.36) as i32).clamp(d(160), d(380));
-    let size_w = d(88);
-    let pad_l = d(12);
-    let col_name = RECT { left: pad_l + d(24), top: hdr_t, right: pad_l + name_w, bottom: hdr_b };
-    let col_folder = RECT { left: col_name.right + d(8), top: hdr_t, right: (cw - size_w - d(16)).max(col_name.right + d(80)), bottom: hdr_b };
-    let col_size = RECT { left: col_folder.right + d(4), top: hdr_t, right: cw - d(14), bottom: hdr_b };
-    let arrow = |c: SortCol| -> &'static str {
-        if p.sort_col == c { if p.sort_asc { " \u{25B4}" } else { " \u{25BE}" } } else { "" }
-    };
-    chrome::text(mem, &col_name, crate::lang::keep(&format!("{}{}", crate::lang::tr("Name"), arrow(SortCol::Name))), if p.sort_col == SortCol::Name { pal.text } else { pal.sub }, f_sub, left);
-    chrome::text(mem, &col_folder, crate::lang::keep(&format!("{}{}", crate::lang::tr("Folder"), arrow(SortCol::Folder))), if p.sort_col == SortCol::Folder { pal.text } else { pal.sub }, f_sub, left);
-    chrome::text(mem, &col_size, crate::lang::keep(&format!("{}{}", crate::lang::tr("Size"), arrow(SortCol::Size))), if p.sort_col == SortCol::Size { pal.text } else { pal.sub }, f_sub, DT_RIGHT | DT_VCENTER);
-    hits.push((col_name, Hit::Sort(SortCol::Name)));
-    hits.push((col_folder, Hit::Sort(SortCol::Folder)));
-    hits.push((col_size, Hit::Sort(SortCol::Size)));
-
-    // 3. Results list
     let list_t = hdr_b + d(2);
     let row_h = d(30);
-    let (mut iw, mut ih) = (d(16), d(16));
-    if p.himl != 0 {
-        let _ = unsafe { ImageList_GetIconSize(HIMAGELIST(p.himl), Some(&mut iw), Some(&mut ih)) };
-    }
     let body_h = (ch - list_t).max(1);
     let total_h = p.rows.len() as i32 * row_h + d(8);
     let max_sy = (total_h - body_h).max(0);
     p.scroll_y = p.scroll_y.clamp(0, max_sy);
+    let scroll_bar_pad = if max_sy > 0 { d(10) } else { 0 };
+
+    chrome::fill(mem, &RECT { left: 0, top: hdr_t, right: cw, bottom: hdr_b }, chrome::blend(pal.card, pal.tabrow, 0.65));
+    chrome::fill(mem, &RECT { left: 0, top: hdr_b - 1, right: cw, bottom: hdr_b }, pal.line);
+
+    let size_w = d(88);
+    let pad_l = d(12);
+    let size_right = (cw - d(12) - scroll_bar_pad).max(pad_l + d(80));
+    let name_w = ((cw as f32 * 0.36) as i32).clamp(d(120), d(380)).min((size_right - pad_l - size_w - d(40)).max(d(80)));
+    let col_name = RECT { left: pad_l + d(24), top: hdr_t, right: pad_l + name_w, bottom: hdr_b };
+    let col_folder = RECT { left: col_name.right + d(8), top: hdr_t, right: (size_right - size_w - d(6)).max(col_name.right + d(24)), bottom: hdr_b };
+    let col_size = RECT { left: col_folder.right + d(4), top: hdr_t, right: size_right, bottom: hdr_b };
+    let arrow = |c: SortCol| -> &'static str {
+        if p.sort_col == c { if p.sort_asc { " \u{25B4}" } else { " \u{25BE}" } } else { "" }
+    };
+    let draw_hdr = |hits: &mut Vec<(RECT, Hit)>, r: RECT, col: SortCol, label: &str, fmt| {
+        let hi = hits.len();
+        if p.hot == Some(hi) {
+            chrome::round_fill(mem, &RECT { left: r.left - d(2), top: r.top + d(2), right: r.right + d(2), bottom: r.bottom - d(3) }, d(4), pal.hover);
+        }
+        let active_col = p.sort_col == col;
+        chrome::text(
+            mem,
+            &r,
+            crate::lang::keep(&format!("{}{}", crate::lang::tr(label), arrow(col))),
+            if active_col || p.hot == Some(hi) { pal.text } else { pal.sub },
+            if active_col { f_btn } else { f_sub },
+            fmt,
+        );
+        hits.push((r, Hit::Sort(col)));
+    };
+    draw_hdr(&mut hits, col_name, SortCol::Name, "Name", left);
+    chrome::fill(mem, &RECT { left: col_name.right + d(3), top: hdr_t + d(6), right: col_name.right + d(4), bottom: hdr_b - d(6) }, pal.line);
+    draw_hdr(&mut hits, col_folder, SortCol::Folder, "Folder", left);
+    chrome::fill(mem, &RECT { left: col_folder.right + d(2), top: hdr_t + d(6), right: col_folder.right + d(3), bottom: hdr_b - d(6) }, pal.line);
+    draw_hdr(&mut hits, col_size, SortCol::Size, "Size", DT_RIGHT | DT_VCENTER);
+
+    // 3. Results list
+    let (mut iw, mut ih) = (d(16), d(16));
+    if p.himl != 0 {
+        // SAFETY: system image list lives for the lifetime of the process.
+        let _ = unsafe { ImageList_GetIconSize(HIMAGELIST(p.himl), Some(&mut iw), Some(&mut ih)) };
+    }
 
     if p.rows.is_empty() {
-        let msg = if p.loading {
-            "Searching..."
+        let cy = list_t + (body_h / 2).clamp(d(48), d(136));
+        chrome::text(mem, &RECT { left: d(24), top: cy - d(46), right: cw - d(24), bottom: cy - d(8) }, "\u{E721}", pal.dim, f_big_ico, mid);
+        let headline = if p.loading { "Searching\u{2026}" } else { "No matching items found" };
+        chrome::text(mem, &RECT { left: d(24), top: cy - d(4), right: cw - d(24), bottom: cy + d(18) }, headline, pal.text, f_bold, mid);
+        let detail = if p.loading {
+            "Scanning index and folders"
         } else {
-            "No matching items found. Try fewer filters or switch scope."
+            "Try fewer filters, switch between folder and This PC scope, or clear the search."
         };
-        chrome::text(mem, &RECT { left: d(24), top: list_t + d(24), right: cw - d(24), bottom: list_t + d(60) }, msg, pal.sub, f_body, DT_CENTER | DT_VCENTER);
+        chrome::text(mem, &RECT { left: d(24), top: cy + d(18), right: cw - d(24), bottom: cy + d(38) }, detail, pal.sub, f_sub, mid);
+        chrome::text(
+            mem,
+            &RECT { left: d(24), top: cy + d(42), right: cw - d(24), bottom: cy + d(60) },
+            "Enter  Open  \u{00B7}  \u{2191}\u{2193}  Navigate  \u{00B7}  Esc  Close",
+            pal.dim,
+            f_sub,
+            mid,
+        );
     } else {
         let mut widest_folder = col_folder.right - col_folder.left;
         let first_vis = (p.scroll_y / row_h).max(0) as usize;
@@ -615,7 +659,6 @@ fn paint(h: HWND, dc: HDC) {
         p.scroll_x = p.scroll_x.clamp(0, p.max_scroll_x);
 
         let sx = p.scroll_x;
-        let scroll_bar_pad = if max_sy > 0 { d(10) } else { 0 };
         for (offset, row) in rows_slice.iter().enumerate() {
             let idx = first_vis + offset;
             let ry = list_t + idx as i32 * row_h - p.scroll_y;
@@ -627,7 +670,7 @@ fn paint(h: HWND, dc: HDC) {
             let selected = p.sel == Some(idx);
             let hovered = p.hot == Some(hi);
             if selected {
-                chrome::round_fill(mem, &rr, d(6), chrome::blend(pal.raised, acc, if p.dark { 0.22 } else { 0.14 }));
+                chrome::round_fill(mem, &rr, d(6), chrome::blend(pal.card, acc, if p.dark { 0.24 } else { 0.14 }));
                 chrome::round_fill(mem, &RECT { left: rr.left + d(2), top: rr.top + d(5), right: rr.left + d(5), bottom: rr.bottom - d(5) }, d(2), acc);
             } else if hovered {
                 chrome::round_fill(mem, &rr, d(6), pal.hover);
@@ -636,6 +679,7 @@ fn paint(h: HWND, dc: HDC) {
             let icon_idx = icons[offset];
             let iy = (rr.top + rr.bottom - ih) / 2;
             if icon_idx >= 0 && p.himl != 0 {
+                // SAFETY: valid system image list and memory DC.
                 let _ = unsafe { ImageList_Draw(HIMAGELIST(p.himl), icon_idx, mem, pad_l + d(2), iy, ILD_TRANSPARENT) };
             }
 
@@ -656,30 +700,70 @@ fn paint(h: HWND, dc: HDC) {
 
             // Folder column (supports Shift+wheel horizontal pan)
             let fr = RECT { left: col_folder.left - sx, top: rr.top, right: col_folder.right, bottom: rr.bottom };
+            // SAFETY: SaveDC/IntersectClipRect/RestoreDC operate on our memory DC.
             let saved = unsafe { windows::Win32::Graphics::Gdi::SaveDC(mem) };
+            // SAFETY: clipping to the folder column within our memory DC.
             let _ = unsafe { windows::Win32::Graphics::Gdi::IntersectClipRect(mem, col_folder.left, rr.top, col_folder.right, rr.bottom) };
             chrome::text(mem, &fr, crate::lang::keep(&row.folder), pal.sub, f_sub, if sx > 0 { DT_LEFT | DT_VCENTER } else { DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS });
             if saved != 0 {
+                // SAFETY: matching SaveDC token.
                 let _ = unsafe { windows::Win32::Graphics::Gdi::RestoreDC(mem, saved) };
             }
 
             if !row.is_dir {
-                chrome::text(mem, &RECT { left: col_size.left, top: rr.top, right: rr.right - d(6), bottom: rr.bottom }, crate::lang::keep(&fmt_bytes(row.size)), pal.sub, f_sub, DT_RIGHT | DT_VCENTER);
+                chrome::text(
+                    mem,
+                    &RECT { left: col_size.left, top: rr.top, right: col_size.right, bottom: rr.bottom },
+                    crate::lang::keep(&fmt_bytes(row.size)),
+                    if selected { pal.text } else { pal.sub },
+                    f_num,
+                    DT_RIGHT | DT_VCENTER,
+                );
             }
             hits.push((rr, Hit::Row(idx)));
         }
 
-        // Slim vertical scrollbar thumb
+        // Slim vertical scrollbar track + thumb
+        let track_t = list_t + d(4);
+        let track_h = (body_h - d(8)).max(d(20));
         if let Some((thumb_y, thumb_h)) = aether_core::ScrollbarMetrics::compute_i32(
-            list_t + d(4),
-            (body_h - d(8)).max(d(20)),
+            track_t,
+            track_h,
             body_h,
             total_h,
             p.scroll_y,
             d(24),
         ) {
             let tw = d(4).max(3);
-            chrome::round_fill(mem, &RECT { left: cw - d(4) - tw, top: thumb_y, right: cw - d(4), bottom: thumb_y + thumb_h }, tw / 2, pal.dim);
+            let sb_r = RECT { left: cw - d(4) - tw, top: track_t, right: cw - d(4), bottom: track_t + track_h };
+            chrome::round_fill(mem, &sb_r, tw / 2, chrome::blend(pal.card, pal.line, 0.45));
+            chrome::round_fill(
+                mem,
+                &RECT { left: sb_r.left, top: thumb_y, right: sb_r.right, bottom: thumb_y + thumb_h },
+                tw / 2,
+                chrome::blend(pal.dim, pal.sub, 0.35),
+            );
+        }
+
+        // Subtle horizontal scroll indicator under Folder column when panned via Shift+wheel.
+        if p.max_scroll_x > 0 && sx > 0 {
+            let fw = (col_folder.right - col_folder.left).max(d(24));
+            if let Some((thumb_x, thumb_w)) = aether_core::ScrollbarMetrics::compute_i32(
+                col_folder.left,
+                fw,
+                fw,
+                widest_folder,
+                sx,
+                d(24),
+            ) {
+                let th = d(3).max(2);
+                chrome::round_fill(
+                    mem,
+                    &RECT { left: thumb_x, top: ch - th - d(2), right: thumb_x + thumb_w, bottom: ch - d(2) },
+                    th / 2,
+                    chrome::blend(pal.dim, pal.sub, 0.35),
+                );
+            }
         }
     }
 
@@ -696,9 +780,10 @@ fn paint(h: HWND, dc: HDC) {
     if let Some([l, t, r, b]) = uia::offer(h, 0.0, 1.0, || p.hits.iter().enumerate().map(one).collect()) {
         chrome::focus_ring(mem, &RECT { left: l as i32, top: t as i32, right: r as i32, bottom: b as i32 }, pal.text, dpi);
     }
+    // SAFETY: both DCs are valid; all fonts were created above and are no longer selected.
     unsafe {
         let _ = BitBlt(dc, 0, 0, cw, ch, Some(mem), 0, 0, SRCCOPY);
-        for f in [f_body, f_bold, f_sub, f_btn] {
+        for f in [f_body, f_bold, f_sub, f_btn, f_num, f_big_ico] {
             let _ = DeleteObject(HGDIOBJ(f.0));
         }
     }
@@ -824,10 +909,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         p.used_index = reply.used_index;
                         p.sel = (!p.rows.is_empty()).then_some(0);
                         first_row = p.rows.first().cloned().map(|r| (p.frame, r, p.total));
+                        let tot_s = crate::files::status::fmt_count(p.total as u64);
+                        let ms_s = crate::files::status::fmt_count(p.elapsed_ms);
+                        let noun = if p.total == 1 { "matching item" } else { "matching items" };
                         let msg = if p.scope_pc {
-                            format!("Found {} matching items on This PC in {} ms · Esc to close", p.total, p.elapsed_ms)
+                            format!("Found {tot_s} {noun} on This PC in {ms_s} ms · Esc to close")
                         } else {
-                            format!("Found {} matching items in {} ms · Esc to close", p.total, p.elapsed_ms)
+                            format!("Found {tot_s} {noun} in {ms_s} ms · Esc to close")
                         };
                         // The note comes first: a narrow window cuts the end off.
                         let msg = reply.note.as_ref().map_or(msg.clone(), |note| format!("{note} \u{b7} {}", crate::lang::tr(&msg)));

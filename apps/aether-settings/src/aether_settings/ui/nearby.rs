@@ -896,8 +896,10 @@ impl App {
         if strong {
             self.glow(r, 8.0, 1.0);
             self.fill(r, 8.0, alpha(p.hover, warm));
+            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 7.5, alpha(p.on_accent, 0.22), 1.0);
         } else {
             self.fill(r, 8.0, mix(p.btn, p.btn_hot, warm));
+            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 7.5, mix(p.line, alpha(p.accent, 0.45), warm), 1.0);
         }
         self.text(label, &self.fonts.center, r, if strong { p.on_accent } else { p.text });
         self.push_hit(h, r);

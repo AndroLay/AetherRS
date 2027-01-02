@@ -157,11 +157,28 @@ fn show_size(w: &mut FmWin, wp: WPARAM, m: SizeMsg) {
     }
 }
 
+/// Format a non-negative integer with ASCII comma thousand separators ("12,345").
+pub(crate) fn fmt_count(n: u64) -> String {
+    let raw = n.to_string();
+    let len = raw.len();
+    if len <= 3 {
+        return raw;
+    }
+    let mut out = String::with_capacity(len + (len - 1) / 3);
+    for (i, ch) in raw.bytes().enumerate() {
+        if i > 0 && (len - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch as char);
+    }
+    out
+}
+
 /// "12.4 MB" (1024 units, like Explorer).
 pub(crate) fn fmt_size(b: u64) -> String {
     const U: [&str; 5] = ["byte", "KB", "MB", "GB", "TB"];
     if b < 1024 {
-        return format!("{b} byte{}", if b == 1 { "" } else { "s" });
+        return format!("{} byte{}", fmt_count(b), if b == 1 { "" } else { "s" });
     }
     let mut v = b as f64;
     let mut i = 0;
@@ -180,7 +197,13 @@ pub(crate) fn sel_label(w: &FmWin) -> Option<String> {
     let mut s = if done { fmt_size(b) } else { format!("{}…", fmt_size(b)) };
     // Folder contents summary (Dolphin: information panel): files and subfolders inside the selection.
     if done && files != u64::MAX {
-        s.push_str(&format!("  \u{00B7}  {files} files, {dirs} folders"));
+        let f_part = format!("{} file{}", fmt_count(files), if files == 1 { "" } else { "s" });
+        if dirs > 0 {
+            let d_part = format!("{} folder{}", fmt_count(dirs), if dirs == 1 { "" } else { "s" });
+            s.push_str(&format!("  \u{00B7}  {f_part}, {d_part}"));
+        } else {
+            s.push_str(&format!("  \u{00B7}  {f_part}"));
+        }
     }
     if done {
         if let Some((ref name, sz)) = w.ops.sel_largest {

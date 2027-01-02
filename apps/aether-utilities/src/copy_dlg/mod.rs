@@ -47,6 +47,19 @@ fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
 }
 
+fn fmt_count(n: usize) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(bytes.len() + bytes.len() / 3);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
 fn fmt_speed(bps: f64) -> String {
     if !bps.is_finite() || bps <= 0.5 {
         return "0 B/s".into();
@@ -1048,20 +1061,24 @@ impl AppState {
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
 
         let dark = self.dark;
-        let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
-        let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
-        let card = if dark { rgba(255, 255, 255, 0.055) } else { rgba(255, 255, 255, 0.86) };
-        let border = if dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.09) };
-        let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
-        let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(238, 238, 244, 0.98) };
-        let green = rgba(26, 168, 76, 1.0);
-        let green_top = rgba(26, 168, 76, 0.36);
-        let green_bot = rgba(26, 168, 76, 0.04);
+        let text = if dark { rgba(246, 247, 250, 1.0) } else { rgba(22, 24, 30, 1.0) };
+        let sub = if dark { rgba(172, 178, 190, 1.0) } else { rgba(90, 96, 110, 1.0) };
+        let card = if dark { rgba(255, 255, 255, 0.055) } else { rgba(255, 255, 255, 0.88) };
+        let border = if dark { rgba(255, 255, 255, 0.10) } else { rgba(15, 23, 42, 0.10) };
+        let border_hov = if dark { rgba(255, 255, 255, 0.24) } else { rgba(15, 23, 42, 0.22) };
+        let btn_bg = if dark { rgba(255, 255, 255, 0.085) } else { rgba(255, 255, 255, 0.92) };
+        let btn_hov = if dark { rgba(255, 255, 255, 0.15) } else { rgba(236, 238, 245, 0.99) };
+        let green = if dark { rgba(34, 197, 94, 1.0) } else { rgba(22, 163, 74, 1.0) };
+        let green_hov = if dark { rgba(52, 211, 109, 1.0) } else { rgba(18, 145, 65, 1.0) };
+        let amber = rgba(234, 179, 44, 1.0);
+        let danger = rgba(239, 68, 68, 1.0);
 
         let f_h1 = Font::new("Segoe UI Variable Display", 15.0, 600, false, self.scale);
-        let f_pct = Font::new("Segoe UI Variable Display", 22.0, 600, false, self.scale);
+        let f_pct = Font::new("Cascadia Mono", 20.0, 600, false, self.scale);
         let f_body = Font::new("Segoe UI Variable Text", 12.5, 500, false, self.scale);
+        let f_mono = Font::new("Cascadia Mono", 12.0, 500, false, self.scale);
         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let f_mono_sub = Font::new("Cascadia Mono", 11.5, 500, false, self.scale);
         let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
 
         let snap = self.snap.lock().map(|g| g.clone()).unwrap_or(ProgressSnap {
@@ -1096,15 +1113,15 @@ impl AppState {
             format!("{verb} is waiting for you")
         } else if snap.asking_again {
             let n = snap.failed.len();
-            format!("{n} item{} not {}", if n == 1 { " was" } else { "s were" }, if snap.is_move { "moved" } else { "copied" })
+            format!("{} item{} not {}", fmt_count(n), if n == 1 { " was" } else { "s were" }, if snap.is_move { "moved" } else { "copied" })
         } else if snap.cancelled {
             "Transfer cancelled".into()
         } else if snap.finished {
-            format!("Completed {} {} items to {}", verb.to_lowercase(), snap.total_files, snap.to_label)
+            format!("Completed {} {} items to {}", verb.to_lowercase(), fmt_count(snap.total_files), snap.to_label)
         } else if snap.waiting {
             "Waiting for another copy on this disk".into()
         } else {
-            format!("{verb} {} items from {} to {}", snap.total_files, snap.from_label, snap.to_label)
+            format!("{verb} {} items from {} to {}", fmt_count(snap.total_files), snap.from_label, snap.to_label)
         };
         c.text(&head, &f_h1, Rect { left: pad, top: 14.0, right: self.w - pad, bottom: 38.0 }, text);
 
@@ -1118,31 +1135,70 @@ impl AppState {
             return;
         }
 
-        // Percentage + Pause/Cancel buttons
-        let state_lbl = if snap.waiting { "Waiting".into() } else if paused { format!("{pct}% — Paused") } else { format!("{pct}% complete") };
-        c.text(&state_lbl, &f_pct, Rect { left: pad, top: 44.0, right: self.w - 160.0, bottom: 76.0 }, text);
+        // Percentage + Pause/Cancel controls with crisp semantic emphasis
+        let state_lbl = if snap.waiting { "Waiting".into() } else if paused { format!("{pct}% \u{2014} Paused") } else { format!("{pct}% complete") };
+        let pause_w = if snap.waiting { 86.0 } else { 78.0 };
+        let cancel_w = 74.0;
+        let cancel_r = Rect { left: self.w - pad - cancel_w, top: 46.0, right: self.w - pad, bottom: 74.0 };
+        let pause_r = Rect { left: cancel_r.left - pause_w - 8.0, top: 46.0, right: cancel_r.left - 8.0, bottom: 74.0 };
+        c.text(&state_lbl, &f_pct, Rect { left: pad, top: 44.0, right: pause_r.left - 10.0, bottom: 76.0 }, text);
 
-        let cancel_r = Rect { left: self.w - pad - 68.0, top: 46.0, right: self.w - pad, bottom: 74.0 };
-        let pause_r = Rect { left: cancel_r.left - 76.0, top: 46.0, right: cancel_r.left - 8.0, bottom: 74.0 };
-        for (r, lbl, h) in [
-            if snap.waiting {
-                (pause_r, "Start now", Hit::Say(Answer::Retry))
-            } else {
-                (pause_r, if paused { "Resume" } else { "Pause" }, Hit::Pause)
-            },
-            (cancel_r, if snap.finished { "Close" } else { "Cancel" }, Hit::Cancel),
-        ] {
+        let primary_ink = rgba(255, 255, 255, 1.0);
+        // Pause / Resume / Start now control
+        {
             let idx = hits.len();
-            c.fill(r, 6.0, if self.hover == Some(idx) { btn_hov } else { btn_bg });
-            c.stroke(r, 6.0, border, 1.0);
-            c.text(lbl, &f_btn, r, text);
-            hits.push((r, h));
+            let hot = self.hover == Some(idx);
+            let (lbl, hit, primary) = if snap.waiting {
+                ("Start now", Hit::Say(Answer::Retry), true)
+            } else if paused {
+                ("Resume", Hit::Pause, true)
+            } else {
+                ("Pause", Hit::Pause, false)
+            };
+            if primary {
+                c.fill(pause_r, 7.0, if hot { green_hov } else { green });
+                c.stroke(pause_r, 7.0, rgba(255, 255, 255, if hot { 0.30 } else { 0.16 }), 1.0);
+                c.text(lbl, &f_btn, pause_r, primary_ink);
+            } else {
+                c.fill(pause_r, 7.0, if hot { btn_hov } else { btn_bg });
+                c.stroke(pause_r, 7.0, if hot { border_hov } else { border }, 1.0);
+                c.text(lbl, &f_btn, pause_r, text);
+            }
+            hits.push((pause_r, hit));
+        }
+        // Cancel / Close control
+        {
+            let idx = hits.len();
+            let hot = self.hover == Some(idx);
+            if snap.finished {
+                c.fill(cancel_r, 7.0, if hot { green_hov } else { green });
+                c.stroke(cancel_r, 7.0, rgba(255, 255, 255, if hot { 0.30 } else { 0.16 }), 1.0);
+                c.text("Close", &f_btn, cancel_r, primary_ink);
+            } else if hot {
+                c.fill(cancel_r, 7.0, rgba(239, 68, 68, if dark { 0.24 } else { 0.14 }));
+                c.stroke(cancel_r, 7.0, rgba(239, 68, 68, 0.70), 1.0);
+                c.text("Cancel", &f_btn, cancel_r, if dark { rgba(254, 202, 202, 1.0) } else { rgba(185, 28, 28, 1.0) });
+            } else {
+                c.fill(cancel_r, 7.0, btn_bg);
+                c.stroke(cancel_r, 7.0, border, 1.0);
+                c.text("Cancel", &f_btn, cancel_r, text);
+            }
+            hits.push((cancel_r, Hit::Cancel));
         }
 
-        // Speed graph + progress bar card (crisp Win11 Explorer live green area graph)
-        let gr = Rect { left: pad, top: 86.0, right: self.w - pad, bottom: 204.0 };
-        c.fill(gr, 9.0, card);
-        c.stroke(gr, 9.0, border, 1.0);
+        // Speed graph + progress bar card (Obsidian glass card with high-contrast telemetry)
+        let gr = Rect { left: pad, top: 86.0, right: self.w - pad, bottom: 206.0 };
+        crate::chrome::draw_card(c, gr, 10.0, dark, card, border);
+
+        let graph_col = if snap.error.is_some() {
+            danger
+        } else if paused {
+            amber
+        } else {
+            green
+        };
+        let graph_top = Color { a: if dark { 0.42 } else { 0.32 }, ..graph_col };
+        let graph_bot = Color { a: 0.04, ..graph_col };
 
         let spd_str = if snap.waiting {
             "Waiting".to_string()
@@ -1153,20 +1209,29 @@ impl AppState {
         } else if snap.finished {
             "Complete".to_string()
         } else {
-            "Calculating...".to_string()
+            "Calculating\u{2026}".to_string()
         };
-        let spd_lbl = format!("Speed: {spd_str}");
-        c.text(&spd_lbl, &f_body, Rect { left: gr.left + 12.0, top: gr.top + 8.0, right: gr.right - 110.0, bottom: gr.top + 26.0 }, text);
+        let spd_tag = "Speed:";
+        let spd_tag_w = c.text_w(spd_tag, &f_sub);
+        c.text(spd_tag, &f_sub, Rect { left: gr.left + 12.0, top: gr.top + 9.0, right: gr.left + 16.0 + spd_tag_w, bottom: gr.top + 26.0 }, sub);
+        c.text(&spd_str, &f_mono, Rect { left: gr.left + 18.0 + spd_tag_w, top: gr.top + 8.0, right: gr.right - 120.0, bottom: gr.top + 26.0 }, text);
 
-        // Auto-scaling Y-axis peak label on top-right of graph
+        // Right-aligned auto-scaling Y-axis peak label on top-right of graph
         let peak_mb = snap.history.iter().copied().fold(0.0f32, f32::max);
         let max_v = (peak_mb * 1.18).max(0.25);
         let peak_lbl = fmt_speed(max_v as f64 * 1_048_576.0);
-        c.text(&peak_lbl, &f_sub, Rect { left: gr.right - 108.0, top: gr.top + 9.0, right: gr.right - 12.0, bottom: gr.top + 26.0 }, sub);
+        let peak_w = c.text_w(&peak_lbl, &f_mono_sub);
+        c.text(
+            &peak_lbl,
+            &f_mono_sub,
+            Rect { left: (gr.right - 12.0 - peak_w).max(gr.left + 140.0), top: gr.top + 9.0, right: gr.right - 10.0, bottom: gr.top + 26.0 },
+            sub,
+        );
 
-        let plot = Rect { left: gr.left + 10.0, top: gr.top + 30.0, right: gr.right - 10.0, bottom: gr.bottom - 20.0 };
-        // Subtle horizontal reference gridlines
-        let grid_c = if dark { rgba(255, 255, 255, 0.06) } else { rgba(15, 23, 42, 0.06) };
+        let plot = Rect { left: gr.left + 10.0, top: gr.top + 30.0, right: gr.right - 10.0, bottom: gr.bottom - 22.0 };
+        c.fill(plot, 5.0, if dark { rgba(0, 0, 0, 0.16) } else { rgba(15, 23, 42, 0.035) });
+        // Crisp horizontal reference gridlines
+        let grid_c = if dark { rgba(255, 255, 255, 0.09) } else { rgba(15, 23, 42, 0.08) };
         let mid_y = (plot.top + plot.bottom) * 0.5;
         c.line(plot.left, plot.top, plot.right, plot.top, grid_c, 1.0);
         c.line(plot.left, mid_y, plot.right, mid_y, grid_c, 1.0);
@@ -1180,43 +1245,45 @@ impl AppState {
         } else {
             vec![0.0, 0.0]
         };
-        c.area_grad(plot, 4.0, &norm, green_top, green_bot, green, 2.0);
+        c.area_grad(plot, 4.0, &norm, graph_top, graph_bot, graph_col, 2.2);
 
-        // Crisp progress bar at bottom of graph card
-        let bar = Rect { left: gr.left + 10.0, top: gr.bottom - 13.0, right: gr.right - 10.0, bottom: gr.bottom - 6.0 };
-        c.fill(bar, 3.5, if dark { rgba(255, 255, 255, 0.11) } else { rgba(0, 0, 0, 0.10) });
+        // High-contrast progress bar at bottom of graph card
+        let bar = Rect { left: gr.left + 10.0, top: gr.bottom - 14.0, right: gr.right - 10.0, bottom: gr.bottom - 6.0 };
+        c.fill(bar, 4.0, if dark { rgba(255, 255, 255, 0.13) } else { rgba(15, 23, 42, 0.11) });
+        c.stroke(bar, 4.0, border, 1.0);
         let fw = (bar.right - bar.left) * frac;
         if fw > 1.0 {
-            c.fill(
-                Rect { left: bar.left, top: bar.top, right: bar.left + fw, bottom: bar.bottom },
-                3.5,
-                if snap.error.is_some() {
-                    rgba(239, 68, 68, 1.0)
-                } else if paused {
-                    rgba(234, 178, 42, 1.0)
-                } else {
-                    green
-                },
-            );
+            let fill_r = Rect { left: bar.left, top: bar.top, right: bar.left + fw, bottom: bar.bottom };
+            c.fill(fill_r, 4.0, graph_col);
+            if fw > 8.0 {
+                c.line(fill_r.left + 3.0, fill_r.top + 1.0, fill_r.right - 3.0, fill_r.top + 1.0, rgba(255, 255, 255, 0.28), 1.0);
+            }
         }
 
-        // Expandable details + inline transfer bytes summary on the right
+        // Expandable details toggle + right-aligned tabular transfer bytes summary
         let det_r = Rect { left: pad, top: 214.0, right: pad + 118.0, bottom: 240.0 };
         let di = hits.len();
-        c.fill(det_r, 5.0, if self.hover == Some(di) { btn_hov } else { btn_bg });
-        c.stroke(det_r, 5.0, border, 1.0);
+        let det_hot = self.hover == Some(di);
+        c.fill(det_r, 6.0, if det_hot { btn_hov } else { btn_bg });
+        c.stroke(det_r, 6.0, if det_hot { border_hov } else { border }, 1.0);
         c.text(if self.details { "\u{25B4} Fewer details" } else { "\u{25BE} More details" }, &f_btn, det_r, text);
         hits.push((det_r, Hit::ToggleDetails));
 
         if snap.total_bytes > 0 {
             let sum_s = format!("{} / {}", fmt_bytes(snap.done_bytes), fmt_bytes(snap.total_bytes));
-            c.text(&sum_s, &f_sub, Rect { left: det_r.right + 12.0, top: det_r.top + 4.0, right: self.w - pad, bottom: det_r.bottom }, sub);
+            let sw = c.text_w(&sum_s, &f_mono_sub);
+            c.text(
+                &sum_s,
+                &f_mono_sub,
+                Rect { left: (self.w - pad - sw).max(det_r.right + 12.0), top: det_r.top + 5.0, right: self.w - pad + 2.0, bottom: det_r.bottom },
+                sub,
+            );
         }
 
         if let Some(ref err) = snap.error {
             let er = Rect { left: pad, top: 248.0, right: self.w - pad, bottom: 280.0 };
-            c.fill(er, 6.0, rgba(239, 68, 68, if dark { 0.22 } else { 0.12 }));
-            c.stroke(er, 6.0, rgba(239, 68, 68, 0.55), 1.0);
+            c.fill(er, 7.0, rgba(239, 68, 68, if dark { 0.22 } else { 0.12 }));
+            c.stroke(er, 7.0, rgba(239, 68, 68, 0.55), 1.0);
             c.text(err, &f_sub, Rect { left: er.left + 10.0, top: er.top + 6.0, right: er.right - 10.0, bottom: er.bottom - 6.0 }, rgba(248, 113, 113, 1.0));
         } else if self.details {
             let rem_bytes = snap.total_bytes.saturating_sub(snap.done_bytes);
@@ -1226,21 +1293,24 @@ impl AppState {
             } else if snap.finished {
                 "Done".into()
             } else {
-                "Calculating...".into()
+                "Calculating\u{2026}".into()
             };
-            let rows = [
-                ("Name:", snap.current_name.as_str()),
-                ("Time remaining:", eta.as_str()),
-            ];
-            let rem_s = format!("{rem_items} ({})", fmt_bytes(rem_bytes));
+            let rem_s = format!("{} ({})", fmt_count(rem_items), fmt_bytes(rem_bytes));
+            let val_right = self.w - pad;
             let mut dy = 248.0;
-            for (k, v) in rows {
-                c.text(k, &f_sub, Rect { left: pad, top: dy, right: pad + 115.0, bottom: dy + 20.0 }, sub);
-                c.text(v, &f_body, Rect { left: pad + 120.0, top: dy - 1.0, right: self.w - pad, bottom: dy + 20.0 }, text);
-                dy += 22.0;
-            }
-            c.text("Items remaining:", &f_sub, Rect { left: pad, top: dy, right: pad + 115.0, bottom: dy + 20.0 }, sub);
-            c.text(&rem_s, &f_body, Rect { left: pad + 120.0, top: dy - 1.0, right: self.w - pad, bottom: dy + 20.0 }, text);
+            // Name row (left-aligned filename with ellipsis room)
+            c.text("Name:", &f_sub, Rect { left: pad, top: dy, right: pad + 115.0, bottom: dy + 20.0 }, sub);
+            c.text(snap.current_name.as_str(), &f_body, Rect { left: pad + 120.0, top: dy - 1.0, right: val_right, bottom: dy + 20.0 }, text);
+            dy += 22.0;
+            // Time remaining (right-aligned tabular)
+            c.text("Time remaining:", &f_sub, Rect { left: pad, top: dy, right: pad + 120.0, bottom: dy + 20.0 }, sub);
+            let eta_w = c.text_w(&eta, &f_mono);
+            c.text(&eta, &f_mono, Rect { left: (val_right - eta_w).max(pad + 122.0), top: dy - 1.0, right: val_right + 2.0, bottom: dy + 20.0 }, text);
+            dy += 22.0;
+            // Items remaining (right-aligned tabular with thousand separators)
+            c.text("Items remaining:", &f_sub, Rect { left: pad, top: dy, right: pad + 120.0, bottom: dy + 20.0 }, sub);
+            let rem_w = c.text_w(&rem_s, &f_mono);
+            c.text(&rem_s, &f_mono, Rect { left: (val_right - rem_w).max(pad + 122.0), top: dy - 1.0, right: val_right + 2.0, bottom: dy + 20.0 }, text);
         }
 
         self.hits = hits;
@@ -1250,16 +1320,25 @@ impl AppState {
     fn paint_buttons(&self, c: &Canvas, pal: [Color; 6], items: &[(&str, f32, Hit)], hits: &mut Vec<(Rect, Hit)>) {
         let f = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
         let [text, _, _, border, bg, hov] = pal;
+        let border_hov = if self.dark { rgba(255, 255, 255, 0.24) } else { rgba(15, 23, 42, 0.22) };
         let mut x = self.w - 18.0 - items.iter().map(|b| b.1 + 8.0).sum::<f32>() + 8.0;
         for (i, (label, w, hit)) in items.iter().enumerate() {
             let r = Rect { left: x, top: self.h - 50.0, right: x + w, bottom: self.h - 18.0 };
             let hot = self.hover == Some(hits.len());
             if i == 0 {
-                c.fill(r, 6.0, rgba(26, 168, 76, if hot { 0.86 } else { 1.0 }));
+                let p_bg = if self.dark {
+                    if hot { rgba(52, 211, 109, 1.0) } else { rgba(34, 197, 94, 1.0) }
+                } else if hot {
+                    rgba(18, 145, 65, 1.0)
+                } else {
+                    rgba(22, 163, 74, 1.0)
+                };
+                c.fill(r, 7.0, p_bg);
+                c.stroke(r, 7.0, rgba(255, 255, 255, if hot { 0.30 } else { 0.16 }), 1.0);
                 c.text(label, &f, r, rgba(255, 255, 255, 1.0));
             } else {
-                c.fill(r, 6.0, if hot { hov } else { bg });
-                c.stroke(r, 6.0, border, 1.0);
+                c.fill(r, 7.0, if hot { hov } else { bg });
+                c.stroke(r, 7.0, if hot { border_hov } else { border }, 1.0);
                 c.text(label, &f, r, text);
             }
             hits.push((r, *hit));
@@ -1303,7 +1382,7 @@ impl AppState {
         let f_body = Font::new("Segoe UI Variable Text", 12.5, 600, false, self.scale);
         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
         let (pad, right) = (18.0, self.w - 18.0);
-        let done = format!("{} of {} are in {}. The originals of these stay where they are:", snap.done_files, snap.total_files, snap.to_label);
+        let done = format!("{} of {} are in {}. The originals of these stay where they are:", fmt_count(snap.done_files), fmt_count(snap.total_files), snap.to_label);
         c.text(&done, &f_sub, Rect { left: pad, top: 40.0, right, bottom: 60.0 }, sub);
         let bottom = self.h - 62.0;
         c.fill(Rect { left: pad, top: 66.0, right, bottom }, 9.0, card);

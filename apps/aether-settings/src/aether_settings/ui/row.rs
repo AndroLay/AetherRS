@@ -474,10 +474,10 @@ impl App {
                 let label = if live { "Press the keys\u{2026}" } else { v.as_deref().unwrap_or("None") };
                 let w = (self.text_w(label, &self.fonts.center) + 32.0).max(96.0);
                 let r = rf(right - w, cy - 16.0, right, cy + 16.0);
-                self.fill(r, 8.0, mix(p.btn, p.btn_hot, self.ease((ROW, e, 1), f32::from(hot || live), 18.0)));
-                if live {
-                    self.stroke(r, 8.0, p.accent, 1.5);
-                }
+                let hk = self.ease((ROW, e, 1), f32::from(hot || live), 18.0);
+                self.fill(r, 8.0, mix(p.btn, p.btn_hot, hk));
+                let bd = if live { p.accent } else { mix(p.line, alpha(p.accent, 0.45), hk) };
+                self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 7.5, bd, if live { 1.5 } else { 1.0 });
                 self.text(label, &self.fonts.center, r, if v.is_some() || live { p.text } else { p.sub });
                 r.left
             }
@@ -497,8 +497,8 @@ impl App {
                 let minus_r = rf(box_r.left - btn_w, cy - 14.0, box_r.left, cy + 14.0);
                 let pill_r = rf(minus_r.left, cy - 14.0, plus_r.right, cy + 14.0);
                 let editing = matches!(self.num_edit, Some((j, _)) if j == e);
-                self.fill(pill_r, 7.0, p.btn);
-                self.stroke(pill_r, 7.0, if editing { p.accent } else { p.line }, if editing { 1.5 } else { 1.0 });
+                self.fill(pill_r, 8.0, p.btn);
+                self.stroke(rf(pill_r.left + 0.5, pill_r.top + 0.5, pill_r.right - 0.5, pill_r.bottom - 0.5), 7.5, if editing { p.accent } else { p.line }, if editing { 1.5 } else { 1.0 });
 
                 let mk = if enabled && val > *min { self.heat(Hit::NumStep(e, -1)) } else { 0.0 };
                 if mk > 0.01 { self.fill(minus_r, 6.0, alpha(p.btn_hot, mk)); }
@@ -509,6 +509,9 @@ impl App {
                 if pk > 0.01 { self.fill(plus_r, 6.0, alpha(p.btn_hot, pk)); }
                 self.text("+", &self.fonts.center, plus_r, if enabled && val < *max { p.text } else { p.faint });
                 if enabled && val < *max { self.push_hit(Hit::NumStep(e, 1), plus_r); }
+
+                self.line(minus_r.right, pill_r.top + 5.0, minus_r.right, pill_r.bottom - 5.0, alpha(p.line, 0.8), 1.0);
+                self.line(plus_r.left, pill_r.top + 5.0, plus_r.left, pill_r.bottom - 5.0, alpha(p.line, 0.8), 1.0);
 
                 let disp = if let Some((j, ref buf)) = self.num_edit {
                     if j == e { format!("{buf}|") } else { format!("{val}{unit}") }
@@ -532,8 +535,13 @@ impl App {
                 let live = enabled
                     && (matches!(self.hot, Some(Hit::Slider(j, _, _)) if j == e)
                         || matches!(self.drag_slider, Some((j, _, _)) if j == e));
+                let live_k = self.ease((KNOB, e, 0), f32::from(live), 20.0);
+                if enabled && live_k > 0.01 {
+                    self.circle(kx, cy, 12.5, alpha(p.accent, 0.22 * live_k));
+                }
                 self.circle(kx, cy, 9.0, p.knob);
-                let big = 5.0 + 1.8 * self.ease((KNOB, e, 0), f32::from(live), 20.0);
+                self.stroke(rf(kx - 9.0, cy - 9.0, kx + 9.0, cy + 9.0), 9.0, mix(p.line, alpha(p.accent, 0.65), live_k), 1.0);
+                let big = 5.0 + 1.8 * live_k;
                 self.circle(kx, cy, big, if enabled { p.accent } else { p.faint });
                 if enabled {
                     self.push_hit(Hit::Slider(e, track_l, track_r), rf(track_l - 8.0, cy - 16.0, track_r + 8.0, cy + 16.0));
@@ -545,6 +553,7 @@ impl App {
                     let rst_r = rf(left_edge - 26.0, cy - 13.0, left_edge, cy + 13.0);
                     let hk = self.heat(Hit::NumReset(e));
                     self.fill(rst_r, 6.0, mix(p.btn, p.btn_hot, hk));
+                    self.stroke(rf(rst_r.left + 0.5, rst_r.top + 0.5, rst_r.right - 0.5, rst_r.bottom - 0.5), 5.5, mix(p.line, alpha(p.accent, 0.45), hk), 1.0);
                     self.text("\u{E72C}", &self.fonts.icon_s, rst_r, mix(p.sub, p.text, hk));
                     self.push_hit(Hit::NumReset(e), rst_r);
                     left_edge = rst_r.left - 6.0;
@@ -553,7 +562,8 @@ impl App {
             }
             Kind::HotspotCard | Kind::AccountHero => right,
             Kind::Action(a) => {
-                let label = if self.arm == Some((e, 0)) { Some("Click again") } else { action_label(*a) };
+                let armed = self.arm == Some((e, 0));
+                let label = if armed { Some("Click again") } else { action_label(*a) };
                 let Some(label) = label else {
                     if matches!(a, model::Act::Tell | model::Act::SpaceGo(_) | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck) {
                         return right; // only information, or already at work
@@ -567,7 +577,9 @@ impl App {
                 let (mut right, mut hot) = (right, hot);
                 if cancel_of(*a).is_some() {
                     let r = rf(right - 32.0, cy - 16.0, right, cy + 16.0);
-                    self.fill(r, 8.0, mix(p.btn, p.btn_hot, self.heat(Hit::Opt(e, CANCEL))));
+                    let ck = self.heat(Hit::Opt(e, CANCEL));
+                    self.fill(r, 8.0, mix(p.btn, p.btn_hot, ck));
+                    self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 7.5, mix(p.line, alpha(p.accent, 0.45), ck), 1.0);
                     self.text("\u{E711}", &self.fonts.icon_s, r, if enabled { p.text } else { p.faint });
                     self.push_hit(Hit::Opt(e, CANCEL), r);
                     right = r.left - 8.0;
@@ -581,9 +593,17 @@ impl App {
                 };
                 let w = if sign.is_some() { 32.0 } else { (self.text_w(label, &self.fonts.center) + 32.0).max(84.0) };
                 let br = rf(right - w, cy - 16.0, right, cy + 16.0);
-                self.fill(br, 8.0, mix(p.btn, p.btn_hot, self.ease((ROW, e, 1), f32::from(hot), 18.0)));
+                let hk = self.ease((ROW, e, 1), f32::from(hot), 18.0);
+                if armed {
+                    self.fill(br, 8.0, alpha(p.bad, 0.16 + 0.06 * hk));
+                    self.stroke(rf(br.left + 0.5, br.top + 0.5, br.right - 0.5, br.bottom - 0.5), 7.5, alpha(p.bad, 0.65), 1.0);
+                } else {
+                    self.fill(br, 8.0, mix(p.btn, p.btn_hot, hk));
+                    self.stroke(rf(br.left + 0.5, br.top + 0.5, br.right - 0.5, br.bottom - 0.5), 7.5, mix(p.line, alpha(p.accent, 0.45), hk), 1.0);
+                }
                 let font = if sign.is_some() { &self.fonts.icon_s } else { &self.fonts.center };
-                self.text(sign.unwrap_or(label), font, br, if enabled { p.text } else { p.faint });
+                let fg = if !enabled { p.faint } else if armed { p.bad } else { p.text };
+                self.text(sign.unwrap_or(label), font, br, fg);
                 br.left
             }
             Kind::SmartPreset => right,
@@ -594,11 +614,13 @@ impl App {
         let p = self.pal;
         let r = rf(right - 42.0, cy - 11.0, right, cy + 11.0);
         let hot = enabled && matches!(self.hot, Some(Hit::Row(j)) | Some(Hit::Opt(j, 100 | 101)) if j == e);
+        let hot_k = self.ease((KNOB, e, 0), f32::from(hot), 20.0);
         // 0 = off, 1 = on, and between them on the way.
         let k = self.ease((SWITCH, e, 0), f32::from(on), 17.0);
         if k < 1.0 {
             self.fill(r, 11.0, p.field);
-            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 10.5, alpha(p.faint, 1.0 - k), 1.2);
+            let bd = mix(p.faint, p.text, 0.35 * hot_k);
+            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 10.5, alpha(bd, 1.0 - k), 1.2);
         }
         if k > 0.0 {
             if enabled {
@@ -608,14 +630,15 @@ impl App {
             }
         }
         let kx = r.left + 11.0 + (r.right - r.left - 22.0) * k;
-        let kc = if !enabled { p.faint } else { mix(p.sub, p.on_accent, k) };
+        let kc = if !enabled { p.faint } else { mix(mix(p.sub, p.text, 0.35 * hot_k), p.on_accent, k) };
         // It stretches a little while it moves, and grows under the pointer.
-        let (big, long) = (6.3 + 0.7 * k + 0.9 * self.ease((KNOB, e, 0), f32::from(hot), 20.0), 2.6 * (1.0 - (2.0 * k - 1.0).abs()));
+        let (big, long) = (6.3 + 0.7 * k + 0.9 * hot_k, 2.6 * (1.0 - (2.0 * k - 1.0).abs()));
         self.fill(rf(kx - big - long, cy - big, kx + big + long, cy + big), big, kc);
         // As wide as the longer of the two words, whatever the language.
         let word = self.text_w("On", &self.fonts.center).max(self.text_w("Off", &self.fonts.center));
         let l = r.left - 10.0 - (word + 2.0).max(24.0);
-        self.text(if on { "On" } else { "Off" }, &self.fonts.center, rf(l, cy - 12.0, r.left - 6.0, cy + 12.0), if enabled { p.sub } else { p.faint });
+        let state_c = if !enabled { p.faint } else if on { p.text } else { p.sub };
+        self.text(if on { "On" } else { "Off" }, &self.fonts.center, rf(l, cy - 12.0, r.left - 6.0, cy + 12.0), state_c);
         if enabled {
             self.push_hit(Hit::Opt(e, if on { 101 } else { 100 }), rf(l, cy - 16.0, r.right, cy + 16.0));
         }
@@ -627,7 +650,9 @@ impl App {
         let widths: Vec<f32> = labels.iter().map(|l| (self.text_w(l, &self.fonts.center) + 26.0).max(56.0)).collect();
         let mut x = right - widths.iter().sum::<f32>() - 6.0;
         let left = x;
-        self.fill(rf(left, cy - 17.0, right, cy + 17.0), 10.0, p.field);
+        let track_r = rf(left, cy - 17.0, right, cy + 17.0);
+        self.fill(track_r, 10.0, p.field);
+        self.stroke(rf(track_r.left + 0.5, track_r.top + 0.5, track_r.right - 0.5, track_r.bottom - 0.5), 9.5, p.line, 1.0);
         x += 3.0;
         if cur < labels.len() {
             // The light glides from one choice to the next.
@@ -664,9 +689,8 @@ impl App {
         let open = self.drop.is_some_and(|d| d.0 == e);
         let hot = if open { 1.0 } else if enabled { self.heat(Hit::Drop(e)) } else { 0.0 };
         self.fill(r, 8.0, mix(p.btn, p.btn_hot, hot));
-        if open {
-            self.stroke(r, 8.0, p.accent, 1.0);
-        }
+        let bd = if open { p.accent } else { mix(p.line, alpha(p.accent, 0.45), hot) };
+        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 7.5, bd, if open { 1.4 } else { 1.0 });
         self.text(label, &self.fonts.body, rf(r.left + 12.0, r.top, r.right - 30.0, r.bottom), if enabled { p.text } else { p.faint });
         self.text("\u{E70D}", &self.fonts.icon_s, rf(r.right - 30.0, r.top, r.right - 6.0, r.bottom), p.sub);
         if open {

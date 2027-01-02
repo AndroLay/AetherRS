@@ -290,7 +290,9 @@ struct ClockFonts {
     /// Small cells of a field.
     small_cell: Font,
     med: Font,
+    mono: Font,
     body: Font,
+    nav_active: Font,
     sub: Font,
     /// Small and in the middle.
     ring: Font,
@@ -301,15 +303,22 @@ struct ClockFonts {
 
 impl ClockFonts {
     fn new(scale: f32) -> Self {
-        let (show, text, icons) = ("Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe Fluent Icons");
+        let (show, text, mono, icons) = (
+            "Segoe UI Variable Display",
+            "Segoe UI Variable Text",
+            "Cascadia Mono",
+            "Segoe Fluent Icons",
+        );
         Self {
             scale,
             h1: Font::new(show, 22.0, 600, false, scale),
-            big: Font::new(show, 42.0, 600, true, scale),
-            cell: Font::new(show, 34.0, 600, true, scale),
-            small_cell: Font::new(text, 14.0, 600, true, scale),
-            med: Font::new(show, 24.0, 600, false, scale),
+            big: Font::new(mono, 38.0, 600, true, scale),
+            cell: Font::new(mono, 30.0, 600, true, scale),
+            small_cell: Font::new(mono, 13.5, 600, true, scale),
+            med: Font::new(mono, 22.0, 600, false, scale),
+            mono: Font::new(mono, 12.5, 500, false, scale),
             body: Font::new(text, 13.0, 500, false, scale),
+            nav_active: Font::new(text, 13.0, 600, false, scale),
             sub: Font::new(text, 11.5, 400, false, scale),
             ring: Font::new(text, 11.5, 400, true, scale),
             btn: Font::new(text, 12.5, 600, true, scale),

@@ -141,15 +141,17 @@ fn heads(p: &mut Painter, app: &App, at: &Places) {
         let hot = p.hit(r, if at.days == 7 { Hit::OpenDay(day) } else { Hit::SmallDay(day) });
         let pill = Rect::new(r.center_x() - 25.0, r.y + 3.0, 50.0, r.h - 6.0);
         let (name, number) = if day == app.today {
-            p.dc.fill_rounded(pill, 12.0, th.accent);
+            p.dc.fill_rounded(pill, 12.0, if hot { th.accent_hover } else { th.accent });
             (th.accent_ink, th.accent_ink)
         } else {
             if day == app.day {
-                p.dc.fill_rounded(pill, 12.0, th.accent_soft);
+                p.dc.fill_rounded(pill, 12.0, if hot { th.pill_hover } else { th.accent_soft });
+                p.dc.stroke_rounded(pill, 12.0, th.accent.with_alpha(0.70), 1.0);
             } else if hot {
-                p.dc.fill_rounded(pill, 12.0, th.pill_bg);
+                p.dc.fill_rounded(pill, 12.0, th.pill_hover);
+                p.dc.stroke_rounded(pill, 12.0, th.card_border, 1.0);
             }
-            (th.text_muted, th.text_primary)
+            (if day == app.day || hot { th.text_secondary } else { th.text_muted }, th.text_primary)
         };
         if day == app.day && day == app.today {
             p.dc.stroke_rounded(Rect::new(pill.x - 2.0, pill.y - 2.0, pill.w + 4.0, pill.h + 4.0), 14.0, th.accent, 1.0);
@@ -193,7 +195,8 @@ fn block(p: &mut Painter, app: &App, at: &Places, column: usize, b: &Block) {
     // What is being moved is only a shadow of itself in its old place.
     let moving = app.drag.as_ref().is_some_and(|d| d.on && matches!(d.what, What::Move(i) | What::End(i) if i == b.of));
     p.dc.fill_rounded(r, 6.0, if moving || done { surface.with_alpha(surface.a * 0.45) } else { surface });
-    p.dc.fill_rounded(Rect::new(r.x, r.y + 2.0, 3.0, r.h - 4.0), 1.5, line);
+    p.dc.stroke_rounded(r, 6.0, line.with_alpha(if hot { 0.78 } else if moving || done { 0.22 } else { 0.40 }), 1.0);
+    p.dc.fill_rounded(Rect::new(r.x, r.y + 2.0, 3.5, r.h - 4.0), 1.75, line);
     let ink = if done || moving { th.text_muted } else { th.text_primary };
     // The circle of a task stands beside the first line.
     let mut left = 10.0;

@@ -9,10 +9,11 @@ use crate::canvas::Rect;
 impl AppState {
     pub(super) fn paint_history(&mut self, p: &mut Pen) {
         let c = p.c;
-        let Colors { dark, text, sub, border, fn_hov, .. } = p.colors;
-        let Fonts { f_mode, f_fn, f_sub, .. } = p.fonts;
+        let Colors { dark, text, sub, border, border_hov, fn_hov, fn_prs, .. } = p.colors;
+        let Fonts { f_mode, f_hist_val, f_sub, .. } = p.fonts;
         let calc_w = p.calc_w;
         let main_hover = p.hover;
+        let main_pressed = p.pressed;
 
         // History panel (side pane when wide, or bottom drawer when toggled)
         let hist_rect = if p.history_beside {
@@ -31,22 +32,33 @@ impl AppState {
                 let clr = Rect { left: hr.right - 56.0, top: hr.top + 8.0, right: hr.right - 10.0, bottom: hr.top + 30.0 };
                 p.btn(clr, "Clear", BtnStyle::Subtle, BtnAct::ClearHist, true);
             }
+            c.line(hr.left + 10.0, hr.top + 34.0, hr.right - 10.0, hr.top + 34.0, border, 1.0);
             if self.eng.history.is_empty() {
-                c.text("There's no history yet.", f_sub, Rect { left: hr.left + 14.0, top: hr.top + 46.0, right: hr.right - 14.0, bottom: hr.top + 70.0 }, sub);
+                c.text("There's no history yet.", f_sub, Rect { left: hr.left + 14.0, top: hr.top + 48.0, right: hr.right - 14.0, bottom: hr.top + 72.0 }, sub);
             } else {
-                let mut hy = hr.top + 38.0;
+                let mut hy = hr.top + 40.0;
                 for (i, (e, r)) in self.eng.history.iter().enumerate() {
-                    if hy + 46.0 > hr.bottom - 8.0 {
+                    if hy + 48.0 > hr.bottom - 8.0 {
                         break;
                     }
-                    let ir = Rect { left: hr.left + 8.0, top: hy, right: hr.right - 8.0, bottom: hy + 44.0 };
-                    if main_hover == Some(BtnAct::HistItem(i)) {
-                        c.fill(ir, 5.0, fn_hov);
+                    let ir = Rect { left: hr.left + 8.0, top: hy, right: hr.right - 8.0, bottom: hy + 46.0 };
+                    let hov = main_hover == Some(BtnAct::HistItem(i));
+                    let prs = main_pressed == Some(BtnAct::HistItem(i));
+                    if prs {
+                        c.fill(ir, 6.0, fn_prs);
+                        c.stroke(ir, 6.0, border_hov, 1.0);
+                    } else if hov {
+                        c.fill(ir, 6.0, fn_hov);
+                        c.stroke(ir, 6.0, border, 1.0);
                     }
-                    c.text(e, f_sub, Rect { left: ir.left + 8.0, top: ir.top + 4.0, right: ir.right - 8.0, bottom: ir.top + 20.0 }, sub);
-                    c.text(r, f_fn, Rect { left: ir.left + 8.0, top: ir.top + 20.0, right: ir.right - 8.0, bottom: ir.bottom - 2.0 }, text);
+                    let ew = c.text_w(e, f_sub);
+                    let ex = (ir.right - 10.0 - ew).max(ir.left + 8.0);
+                    c.text(e, f_sub, Rect { left: ex, top: ir.top + 4.0, right: ir.right - 8.0, bottom: ir.top + 20.0 }, sub);
+                    let rw = c.text_w(r, f_hist_val);
+                    let rx = (ir.right - 10.0 - rw).max(ir.left + 8.0);
+                    c.text(r, f_hist_val, Rect { left: rx, top: ir.top + 20.0, right: ir.right - 8.0, bottom: ir.bottom - 2.0 }, text);
                     p.hits.push((ir, BtnAct::HistItem(i)));
-                    hy += 48.0;
+                    hy += 50.0;
                 }
             }
         }

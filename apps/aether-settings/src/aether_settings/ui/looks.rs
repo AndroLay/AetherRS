@@ -494,7 +494,12 @@ impl App {
                 } else {
                     alpha(ui, 0.72 + 0.18 * hot)
                 };
-                let fg = if active { p.on_accent } else { ink };
+                let on_stage_accent = if accent.r * 0.299 + accent.g * 0.587 + accent.b * 0.114 > 0.58 {
+                    rgb(18, 18, 28)
+                } else {
+                    rgb(255, 255, 255)
+                };
+                let fg = if active { on_stage_accent } else { ink };
                 self.fill(pr, 11.0, bg);
                 self.stroke(rf(pr.left + 0.5, pr.top + 0.5, pr.right - 0.5, pr.bottom - 0.5), 10.5, alpha(ink, 0.14), 1.0);
                 self.text(lbl, &self.fonts.small, rf(pr.left + 8.0, pr.top, pr.right - 4.0, pr.bottom), fg);

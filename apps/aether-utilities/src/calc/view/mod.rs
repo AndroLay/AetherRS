@@ -23,9 +23,11 @@ const PAD: f32 = 10.0;
 struct Colors {
     dark: bool,
     accent: Color,
+    on_accent: Color,
     text: Color,
     sub: Color,
     border: Color,
+    border_hov: Color,
     num_bg: Color,
     num_hov: Color,
     num_prs: Color,
@@ -37,17 +39,24 @@ struct Colors {
 
 impl Colors {
     fn new(dark: bool, accent: Color) -> Self {
+        let on_accent = if accent.r * 0.299 + accent.g * 0.587 + accent.b * 0.114 > 0.58 {
+            rgba(16, 16, 22, 1.0)
+        } else {
+            rgba(255, 255, 255, 1.0)
+        };
         Self {
             dark,
             accent,
+            on_accent,
             text: if dark { rgba(246, 246, 250, 1.0) } else { rgba(22, 22, 26, 1.0) },
-            sub: if dark { rgba(168, 174, 186, 1.0) } else { rgba(94, 98, 110, 1.0) },
-            border: if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.09) },
-            num_bg: if dark { rgba(58, 58, 65, 0.88) } else { rgba(255, 255, 255, 0.94) },
-            num_hov: if dark { rgba(72, 72, 80, 0.95) } else { rgba(244, 245, 249, 0.99) },
+            sub: if dark { rgba(170, 176, 190, 1.0) } else { rgba(90, 96, 110, 1.0) },
+            border: if dark { rgba(255, 255, 255, 0.085) } else { rgba(0, 0, 0, 0.09) },
+            border_hov: if dark { rgba(255, 255, 255, 0.20) } else { rgba(0, 0, 0, 0.18) },
+            num_bg: if dark { rgba(58, 58, 66, 0.88) } else { rgba(255, 255, 255, 0.94) },
+            num_hov: if dark { rgba(74, 74, 84, 0.96) } else { rgba(244, 245, 249, 0.99) },
             num_prs: if dark { crate::canvas::tint(true, 0.09) } else { rgba(232, 234, 240, 0.99) },
             fn_bg: if dark { rgba(255, 255, 255, 0.055) } else { rgba(245, 246, 250, 0.88) },
-            fn_hov: if dark { rgba(62, 62, 70, 0.92) } else { rgba(235, 236, 243, 0.97) },
+            fn_hov: if dark { rgba(64, 64, 74, 0.92) } else { rgba(235, 236, 243, 0.97) },
             fn_prs: if dark { crate::canvas::tint(true, 0.09) } else { rgba(224, 226, 234, 0.98) },
             card_bg: if dark { rgba(255, 255, 255, 0.055) } else { rgba(252, 252, 255, 0.90) },
         }
@@ -58,10 +67,12 @@ struct Fonts {
     f_title: Font,
     f_mode: Font,
     f_mode_l: Font,
+    f_mode_active: Font,
     f_sec: Font,
     f_expr: Font,
     f_big: Font,
     f_med: Font,
+    f_hist_val: Font,
     f_key: Font,
     f_fn: Font,
     f_key_l: Font,
@@ -79,10 +90,12 @@ impl Fonts {
             f_title: Font::new("Segoe UI Variable Display", 17.5, 600, false, scale),
             f_mode: Font::new("Segoe UI Variable Text", 12.0, 600, true, scale),
             f_mode_l: Font::new("Segoe UI Variable Text", 12.5, 500, false, scale),
+            f_mode_active: Font::new("Segoe UI Variable Text", 12.5, 600, false, scale),
             f_sec: Font::new("Segoe UI Variable Text", 11.0, 600, false, scale),
             f_expr: Font::new("Segoe UI Variable Text", 13.0, 400, false, scale),
             f_big: Font::new("Segoe UI Variable Display", 38.0, 600, false, scale),
             f_med: Font::new("Segoe UI Variable Display", 25.0, 600, false, scale),
+            f_hist_val: Font::new("Segoe UI Variable Display", 16.5, 600, false, scale),
             f_key: Font::new("Segoe UI Variable Text", 15.0, 500, true, scale),
             f_fn: Font::new("Segoe UI Variable Text", 13.0, 400, true, scale),
             f_key_l: Font::new("Segoe UI Variable Text", key_size, 500, true, scale),
@@ -111,7 +124,7 @@ struct Pen<'a> {
 impl Pen<'_> {
     /// One button. It can be clicked while it is `enabled`.
     fn btn(&mut self, r: Rect, lbl: &str, style: BtnStyle, act: BtnAct, enabled: bool) {
-        let Colors { accent, text, sub, border, num_bg, num_hov, num_prs, fn_bg, fn_hov, fn_prs, .. } = self.colors;
+        let Colors { dark, accent, on_accent, text, sub, border, border_hov, num_bg, num_hov, num_prs, fn_bg, fn_hov, fn_prs, .. } = self.colors;
         let Fonts { f_key, f_key_l, f_fn, f_fn_l, .. } = self.fonts;
         let hov = enabled && self.hover == Some(act);
         let prs = enabled && self.pressed == Some(act);
@@ -119,19 +132,28 @@ impl Pen<'_> {
             BtnStyle::Num => if prs { num_prs } else if hov { num_hov } else { num_bg },
             BtnStyle::Func => if prs { fn_prs } else if hov { fn_hov } else { fn_bg },
             BtnStyle::Accent => if prs {
-                rgba(
-                    (accent.r * 255.0 * 0.85) as u8,
-                    (accent.g * 255.0 * 0.85) as u8,
-                    (accent.b * 255.0 * 0.85) as u8,
-                    1.0,
-                )
+                Color {
+                    r: (accent.r * 0.84).clamp(0.0, 1.0),
+                    g: (accent.g * 0.84).clamp(0.0, 1.0),
+                    b: (accent.b * 0.84).clamp(0.0, 1.0),
+                    a: 1.0,
+                }
             } else if hov {
-                rgba(
-                    (accent.r * 255.0 + 18.0).min(255.0) as u8,
-                    (accent.g * 255.0 + 18.0).min(255.0) as u8,
-                    (accent.b * 255.0 + 18.0).min(255.0) as u8,
-                    1.0,
-                )
+                if dark {
+                    Color {
+                        r: (accent.r + (1.0 - accent.r) * 0.14).clamp(0.0, 1.0),
+                        g: (accent.g + (1.0 - accent.g) * 0.14).clamp(0.0, 1.0),
+                        b: (accent.b + (1.0 - accent.b) * 0.14).clamp(0.0, 1.0),
+                        a: 1.0,
+                    }
+                } else {
+                    Color {
+                        r: (accent.r * 0.90).clamp(0.0, 1.0),
+                        g: (accent.g * 0.90).clamp(0.0, 1.0),
+                        b: (accent.b * 0.90).clamp(0.0, 1.0),
+                        a: 1.0,
+                    }
+                }
             } else {
                 accent
             },
@@ -140,13 +162,22 @@ impl Pen<'_> {
         if bg.a > 0.0 {
             self.c.fill(r, 6.0, bg);
         }
-        if matches!(style, BtnStyle::Num | BtnStyle::Func) {
-            self.c.stroke(r, 6.0, border, 1.0);
+        match style {
+            BtnStyle::Num | BtnStyle::Func => {
+                self.c.stroke(r, 6.0, if hov || prs { border_hov } else { border }, 1.0);
+            }
+            BtnStyle::Accent => {
+                self.c.stroke(r, 6.0, Color { a: if prs { 0.12 } else if hov { 0.34 } else { 0.20 }, ..on_accent }, 1.0);
+            }
+            BtnStyle::Subtle if hov || prs => {
+                self.c.stroke(r, 6.0, if prs { border_hov } else { border }, 1.0);
+            }
+            BtnStyle::Subtle => {}
         }
         let fg = if !enabled {
             rgba((sub.r * 255.0) as u8, (sub.g * 255.0) as u8, (sub.b * 255.0) as u8, 0.45)
         } else if style == BtnStyle::Accent {
-            rgba(255, 255, 255, 1.0)
+            on_accent
         } else {
             text
         };

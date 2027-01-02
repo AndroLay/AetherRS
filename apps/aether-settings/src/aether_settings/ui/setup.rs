@@ -88,8 +88,10 @@ impl App {
             if main {
                 self.glow(r, 9.0, 1.0);
                 self.fill(r, 9.0, D2D1_COLOR_F { a: 0.12 * k, ..p.on_accent });
+                self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 8.5, alpha(p.on_accent, 0.22), 1.0);
             } else {
                 self.fill(r, 9.0, mix(p.btn, p.btn_hot, k));
+                self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 8.5, mix(p.line, alpha(p.accent, 0.45), k), 1.0);
             }
             if main && focused {
                 self.stroke(rf(r.left - 3.0, r.top - 3.0, r.right + 3.0, r.bottom + 3.0), 11.0, p.accent, 2.0);

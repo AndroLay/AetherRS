@@ -888,7 +888,8 @@ pub(crate) fn update_tip(w: &FmWin, hit: FmHit) {
         FM_HIT_TABCLOSE => "Close tab (Ctrl+W)",
         FM_HIT_VIEWBTN => VIEW_TIP[hit.index.clamp(0, 1) as usize],
         FM_HIT_TERMBTN => "Terminal (Ctrl+Shift+`)",
-        FM_HIT_FIND => "Search filters",
+        FM_HIT_ADDR => "Edit address (Ctrl+L)",
+        FM_HIT_FIND => "Search filters (Ctrl+F)",
         FM_HIT_ZOOM => "Icon size (drag, or Ctrl+scroll)",
         _ => "",
     };
@@ -1328,6 +1329,7 @@ pub(crate) fn addr_edit(w: &mut FmWin, on: bool) {
 #[derive(Clone, Copy)]
 struct Fonts {
     ui: HFONT,
+    ui_semi: HFONT,
     icon: HFONT,
     nav: HFONT,
     small: HFONT,
@@ -1506,6 +1508,7 @@ thread_local! {
 fn fonts(dpi: i32) -> Fonts {
     Fonts {
         ui: font(dpi, 9, "Segoe UI Variable Text"),
+        ui_semi: font_w(dpi, 9, "Segoe UI Variable Text", 600),
         tiny: font(dpi, 9, ICON_FACE),
         icon: font(dpi, 12, ICON_FACE),
         nav: font(dpi, 11, ICON_FACE),
@@ -1514,8 +1517,9 @@ fn fonts(dpi: i32) -> Fonts {
 }
 
 fn fonts_free(f: &Fonts) {
+    // SAFETY: every HFONT in `Fonts` was created by `CreateFontW` in `fonts()` and is no longer selected.
     unsafe {
-        for h in [f.ui, f.icon, f.nav, f.small, f.tiny] {
+        for h in [f.ui, f.ui_semi, f.icon, f.nav, f.small, f.tiny] {
             let _ = DeleteObject(HGDIOBJ(h.0));
         }
     }
@@ -1549,11 +1553,21 @@ fn paint_tabs(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     let draw_one = |i: i32, r: RECT, lifted: bool| {
         let active = i == w.tabs.active || lifted;
         let hot = is_hot(i) && !lifted;
+        let acc = accent_rgb(w.accent);
         if active {
-            let rim = if lifted { accent_rgb(w.accent) } else { p.box_line };
+            let rim = if lifted { acc } else { p.box_line };
             round_fill(dc, &r, px(8, g.dpi), rim);
             let inner = RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 };
             round_fill(dc, &inner, px(8, g.dpi) - 1, p.box_fill);
+            let ind_w = px(20, g.dpi).min(((r.right - r.left) / 3).max(px(10, g.dpi)));
+            let ind_x = (r.left + r.right - ind_w) / 2;
+            let ind_h = px(2, g.dpi).max(2);
+            round_fill(
+                dc,
+                &RECT { left: ind_x, top: r.bottom - ind_h - px(1, g.dpi), right: ind_x + ind_w, bottom: r.bottom - px(1, g.dpi) },
+                px(1, g.dpi).max(1),
+                acc,
+            );
         } else if hot {
             round_fill(dc, &r, px(8, g.dpi), p.tab_hover);
         }
@@ -1577,12 +1591,21 @@ fn paint_tabs(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
                 t[..k].to_vec()
             }
         };
-        text_w(dc, &tr, &mut title, if active { p.text } else { p.sub }, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+        text_w(
+            dc,
+            &tr,
+            &mut title,
+            if active { p.text } else { p.sub },
+            if active { f.ui_semi } else { f.ui },
+            DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS,
+        );
         if show_close {
-            if w.hot.kind == FM_HIT_TABCLOSE && w.hot.index == i && !lifted {
-                round_fill(dc, &cr, px(5, g.dpi), p.press);
+            let close_hot = w.hot.kind == FM_HIT_TABCLOSE && w.hot.index == i && !lifted;
+            let close_press = w.press.kind == FM_HIT_TABCLOSE && w.press.index == i && !lifted;
+            if close_hot {
+                round_fill(dc, &cr, px(5, g.dpi), if close_press { p.press } else { p.hover });
             }
-            text(dc, &cr, "\u{E711}", p.text, f.small, DT_CENTER | DT_VCENTER);
+            text(dc, &cr, "\u{E711}", if close_hot { p.text } else { p.sub }, f.small, DT_CENTER | DT_VCENTER);
         }
         if !lifted {
             let next_plain = i + 1 < n
@@ -1608,8 +1631,9 @@ fn paint_tabs(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     }
 
     let pr = plus_rect(g, n);
-    btn_fill(dc, &pr, w.hot.kind == FM_HIT_PLUS, w.press.kind == FM_HIT_PLUS, p, g.dpi);
-    text(dc, &pr, "\u{E710}", p.text, f.small, DT_CENTER | DT_VCENTER);
+    let plus_hot = w.hot.kind == FM_HIT_PLUS;
+    btn_fill(dc, &pr, plus_hot, w.press.kind == FM_HIT_PLUS, p, g.dpi);
+    text(dc, &pr, "\u{E710}", if plus_hot { p.text } else { p.sub }, f.small, DT_CENTER | DT_VCENTER);
 
     // Pass 2: draw the dragged tab LAST on top of Z-order following the cursor 1:1.
     if let Some((di, fx)) = drag_float {
@@ -1640,11 +1664,18 @@ fn paint_nav(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, enabled: [bool; 4]
     }
 }
 
-fn paint_box(dc: HDC, r: &RECT, p: &Pal, focused: bool, accent: COLORREF, dpi: i32) {
-    // Focus shows as a full accent ring.
+fn paint_box(dc: HDC, r: &RECT, p: &Pal, focused: bool, hovered: bool, accent: COLORREF, dpi: i32) {
+    // Focus shows as a full accent ring; idle hover subtly lifts the border.
     let edge = if focused { px(1, dpi).max(1) + (dpi > 120) as i32 } else { 1 };
     let rad = px(8, dpi);
-    round_fill(dc, r, rad, if focused { accent_rgb(accent) } else { p.box_line });
+    let border = if focused {
+        accent_rgb(accent)
+    } else if hovered {
+        blend(p.box_line, p.sub, 0.45)
+    } else {
+        p.box_line
+    };
+    round_fill(dc, r, rad, border);
     let inner = RECT { left: r.left + edge, top: r.top + edge, right: r.right - edge, bottom: r.bottom - edge };
     round_fill(dc, &inner, rad - edge, p.box_fill);
 }
@@ -1652,7 +1683,8 @@ fn paint_box(dc: HDC, r: &RECT, p: &Pal, focused: bool, accent: COLORREF, dpi: i
 fn paint_addr(w: &mut FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     let _raw = crate::lang::raw();
     let ab = addr_box(g);
-    paint_box(dc, &ab, p, w.editing, w.accent, g.dpi);
+    let addr_hot = !w.editing && w.hot.kind == FM_HIT_ADDR;
+    paint_box(dc, &ab, p, w.editing, addr_hot, w.accent, g.dpi);
     w.crumb_rects.clear();
     w.chev_rects.clear();
     if w.editing || ab.right - ab.left < px(60, g.dpi) {
@@ -1666,7 +1698,13 @@ fn paint_addr(w: &mut FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     x += icon_sz + px(2, g.dpi);
     let chev = px(20, g.dpi);
     let pad = px(6, g.dpi);
-    let widths: Vec<i32> = w.crumbs.iter().map(|s| text_width(dc, s, f.ui) + pad * 2).collect();
+    let last_idx = w.crumbs.len().saturating_sub(1);
+    let widths: Vec<i32> = w
+        .crumbs
+        .iter()
+        .enumerate()
+        .map(|(k, s)| text_width(dc, s, if k == last_idx { f.ui_semi } else { f.ui }) + pad * 2)
+        .collect();
     let avail = ab.right - px(8, g.dpi) - x;
     let mut start = 0usize;
     let mut total: i32 = widths.iter().map(|v| v + chev).sum();
@@ -1688,8 +1726,16 @@ fn paint_addr(w: &mut FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
         let pressed = w.press.kind == FM_HIT_CRUMB && w.press.index == k as i32;
         btn_fill(dc, &sr, hot, pressed, p, g.dpi);
         let mut s = w.crumbs[k].clone();
-        let here = k + 1 == w.crumbs.len() || hot;
-        text_w(dc, &sr, &mut s, if here { p.text } else { p.sub }, f.ui, DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
+        let is_cur = k + 1 == w.crumbs.len();
+        let here = is_cur || hot;
+        text_w(
+            dc,
+            &sr,
+            &mut s,
+            if here { p.text } else { p.sub },
+            if is_cur { f.ui_semi } else { f.ui },
+            DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS,
+        );
         w.crumb_rects.push((k as i32, sr));
         x = right;
     }
@@ -1721,15 +1767,21 @@ fn fm_active_icon(w: &FmWin) -> i32 {
 
 fn paint_search(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     let sb = search_box(g);
+    // SAFETY: GetFocus has no preconditions on the UI thread.
     let focused = !w.search.0.is_null() && unsafe { GetFocus() } == w.search;
-    paint_box(dc, &sb, p, focused, w.accent, g.dpi);
+    let find_hot = w.hot.kind == FM_HIT_FIND;
+    let find_press = w.press.kind == FM_HIT_FIND;
+    paint_box(dc, &sb, p, focused, find_hot, w.accent, g.dpi);
     let gr = find_rect(g);
-    btn_fill(dc, &gr, w.hot.kind == FM_HIT_FIND, w.press.kind == FM_HIT_FIND, p, g.dpi);
-    text(dc, &gr, "\u{E721}", p.sub, f.tiny, DT_CENTER | DT_VCENTER);
+    btn_fill(dc, &gr, find_hot, find_press, p, g.dpi);
+    text(dc, &gr, "\u{E721}", if find_hot || find_press || focused { p.text } else { p.sub }, f.tiny, DT_CENTER | DT_VCENTER);
 }
 
 fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     let det_open = crate::files::panes::pane_on(true);
+    let more_r = cmd_rect_g(g, CMD_MORE as usize, w.tags_bar);
+    let tags_r = cmd_rect_g(g, CMD_TAGS as usize, w.tags_bar);
+    let tags_shown = tags_r.right > tags_r.left;
     for c in 0..CMD_N {
         let idx = c as i32;
         let r = cmd_rect_g(g, c, w.tags_bar);
@@ -1743,8 +1795,20 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
         let acc = accent_rgb(w.accent);
         if enabled {
             if active_toggle && !pressed {
-                // On: a soft accent tint.
-                round_fill(dc, &r, px(6, g.dpi), blend(p.layer, acc, if hot { 0.30 } else { 0.22 }));
+                // On: subtle accent border + soft accent fill + centered bottom indicator pill.
+                let rad = px(6, g.dpi);
+                round_fill(dc, &r, rad, blend(p.box_line, acc, if hot { 0.55 } else { 0.40 }));
+                let inner = RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 };
+                round_fill(dc, &inner, (rad - 1).max(1), blend(p.layer, acc, if hot { 0.28 } else { 0.20 }));
+                let uw = px(18, g.dpi).min(((r.right - r.left) / 3).max(px(10, g.dpi)));
+                let ux = (r.left + r.right - uw) / 2;
+                let uh = px(2, g.dpi).max(2);
+                round_fill(
+                    dc,
+                    &RECT { left: ux, top: r.bottom - uh - px(1, g.dpi), right: ux + uw, bottom: r.bottom - px(1, g.dpi) },
+                    px(1, g.dpi).max(1),
+                    acc,
+                );
             } else {
                 btn_fill(dc, &r, hot, pressed, p, g.dpi);
             }
@@ -1752,7 +1816,7 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
         let tc = if !enabled {
             p.dim
         } else if active_toggle {
-            blend(acc, p.text, 0.35)
+            blend(acc, p.text, 0.28)
         } else {
             p.text
         };
@@ -1768,10 +1832,18 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
             text(dc, &gr, glyph, tc, f.icon, DT_CENTER | DT_VCENTER);
             let caret_w = if CMD_CARET[c] { px(18, g.dpi) } else { px(6, g.dpi) };
             let tr = RECT { left: gr.right + px(5, g.dpi), top: r.top, right: r.right - caret_w, bottom: r.bottom };
-            text(dc, &tr, label, if active_toggle { p.text } else { tc }, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            text(
+                dc,
+                &tr,
+                label,
+                if active_toggle { p.text } else { tc },
+                if active_toggle { f.ui_semi } else { f.ui },
+                DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS,
+            );
             if CMD_CARET[c] {
                 let kr = RECT { left: r.right - px(20, g.dpi), top: r.top, right: r.right - px(4, g.dpi), bottom: r.bottom };
-                text(dc, &kr, "\u{E70D}", tc, f.small, DT_CENTER | DT_VCENTER);
+                let kc = if !enabled { p.dim } else if hot || active_toggle { tc } else { p.sub };
+                text(dc, &kr, "\u{E70D}", kc, f.small, DT_CENTER | DT_VCENTER);
             }
         }
         if CMD_SEP_AFTER[c] && c + 1 < CMD_N {
@@ -1779,10 +1851,11 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
             let cy = (r.top + r.bottom) / 2;
             vline(dc, x, cy - px(10, g.dpi), cy + px(10, g.dpi), p.sep);
         }
-        if idx == CMD_DETAILS {
-            let x = r.left - px(6, g.dpi);
-            let cy = (r.top + r.bottom) / 2;
-            if !w.tags_bar {
+        let right_group_first = (tags_shown && idx == CMD_TAGS) || (!tags_shown && idx == CMD_DETAILS);
+        if right_group_first {
+            let x = r.left - px(8, g.dpi);
+            if x > more_r.right + px(4, g.dpi) {
+                let cy = (r.top + r.bottom) / 2;
                 vline(dc, x, cy - px(10, g.dpi), cy + px(10, g.dpi), p.sep);
             }
         }
@@ -1856,10 +1929,10 @@ unsafe fn dib_aa_circle(bits: *mut u8, w: i32, h: i32, cx: f32, cy: f32, r: f32,
 
 /// The words at the left of the status bar.
 fn status_text(w: &FmWin, free: Option<String>) -> String {
-    let n_all = w.n_items.max(0);
-    let mut s = format!("{n_all} item{}", if n_all == 1 { "" } else { "s" });
+    let n_all = w.n_items.max(0) as u64;
+    let mut s = format!("{} item{}", crate::files::status::fmt_count(n_all), if n_all == 1 { "" } else { "s" });
     if w.n_sel > 0 {
-        s.push_str(&format!("  ·  {} selected", w.n_sel));
+        s.push_str(&format!("  ·  {} selected", crate::files::status::fmt_count(w.n_sel as u64)));
         if let Some(sz) = crate::files::status::sel_label(w) {
             s.push_str("  ·  ");
             s.push_str(&sz);
@@ -1891,29 +1964,38 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, s: &
     let mut lg = *g;
     lg.stat_top = 0;
     fill(mem, &RECT { left: 0, top: 0, right: g.cw, bottom: g.stat_h }, p.status);
-    let tr = RECT { left: px(16, g.dpi), top: 0, right: zoom_rect(&lg).left - px(8, g.dpi), bottom: g.stat_h };
+    fill(mem, &RECT { left: 0, top: 0, right: g.cw, bottom: 1 }, p.line);
+    let tr = RECT { left: px(16, g.dpi), top: 1, right: zoom_rect(&lg).left - px(8, g.dpi), bottom: g.stat_h };
     let tc = if w.status_error && w.status[0] != 0 { if w.dark { 0xFF7B80 } else { 0xC42B1C } } else { p.sub };
     text(mem, &tr, s, tc, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+    let draw_stat_btn = |r: &RECT, on: bool, hot: bool, glyph: &str| {
+        if on {
+            round_fill(mem, r, px(4, g.dpi), blend(p.status, acc, if hot { 0.28 } else if w.dark { 0.22 } else { 0.14 }));
+            let uw = px(12, g.dpi).min((r.right - r.left) / 2);
+            let ux = (r.left + r.right - uw) / 2;
+            let uh = px(2, g.dpi).max(2);
+            round_fill(
+                mem,
+                &RECT { left: ux, top: r.bottom - uh, right: ux + uw, bottom: r.bottom },
+                px(1, g.dpi).max(1),
+                acc,
+            );
+        } else if hot {
+            round_fill(mem, r, px(4, g.dpi), p.hover);
+        }
+        let gc = if on { p.text } else if hot { p.text } else { p.sub };
+        text(mem, r, glyph, gc, f.tiny, DT_CENTER | DT_VCENTER);
+    };
     for i in 0..2 {
         let r = view_btn_rect(&lg, i);
         let on = (i == 0) == w.details;
         let hot = w.hot.kind == FM_HIT_VIEWBTN && w.hot.index == i;
-        if on {
-            round_fill(mem, &r, px(4, g.dpi), p.press);
-        } else if hot {
-            round_fill(mem, &r, px(4, g.dpi), p.hover);
-        }
-        text(mem, &r, VIEW_GLYPH[i as usize], if on { p.text } else { p.sub }, f.tiny, DT_CENTER | DT_VCENTER);
+        draw_stat_btn(&r, on, hot, VIEW_GLYPH[i as usize]);
     }
     {
         let r = term_btn_rect(&lg);
         let hot = w.hot.kind == FM_HIT_TERMBTN;
-        if w.term_on {
-            round_fill(mem, &r, px(4, g.dpi), p.press);
-        } else if hot {
-            round_fill(mem, &r, px(4, g.dpi), p.hover);
-        }
-        text(mem, &r, "\u{E756}", if w.term_on { p.text } else { p.sub }, f.tiny, DT_CENTER | DT_VCENTER);
+        draw_stat_btn(&r, w.term_on, hot, "\u{E756}");
         // Zoom slider: crisp SDF anti-aliased capsule track + perfectly round Fluent 2 knob.
         let z = zoom_rect(&lg);
         let pad = px(8, g.dpi) as f32;
@@ -1929,8 +2011,11 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, s: &
         let inner_r = (if pressed_zoom { 3.5 } else if active_zoom { 4.6 } else { 3.9 }) * scale;
         let knob_ring_col = if w.dark { 0x3D3D3D } else { 0xFFFFFF };
         let knob_border_col = if w.dark { 0x626262 } else { 0xBDBDBD };
-        let x = (r.right + view_btn_rect(&lg, 0).left) / 2;
-        vline(mem, x, r.top + px(4, g.dpi), r.bottom - px(4, g.dpi), p.sep);
+        let sep_r = (r.right + view_btn_rect(&lg, 0).left) / 2;
+        vline(mem, sep_r, r.top + px(4, g.dpi), r.bottom - px(4, g.dpi), p.sep);
+        let sep_l = (z.right + r.left) / 2;
+        vline(mem, sep_l, r.top + px(4, g.dpi), r.bottom - px(4, g.dpi), p.sep);
+        // SAFETY: `stat_bits` points to the cached 32-bit DIB of size `g.cw * g.stat_h`, flushed before raw pixel writes.
         unsafe {
             let _ = windows::Win32::Graphics::Gdi::GdiFlush();
             let ptr = stat_bits as *mut u8;
@@ -1984,6 +2069,8 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4], items: impl 
     fill(mem, &RECT { left: 0, top: 0, right: g.cw, bottom: g.tab_h }, p.tabrow);
     paint_tabs(w, mem, &g, &p, &f);
     fill(mem, &RECT { left: 0, top: g.tab_h, right: g.cw, bottom: g.bar_h }, p.layer);
+    fill(mem, &RECT { left: px(12, g.dpi), top: g.cmd_top, right: (g.cw - px(12, g.dpi)).max(px(12, g.dpi)), bottom: g.cmd_top + 1 }, blend(p.layer, p.line, 0.72));
+    fill(mem, &RECT { left: 0, top: g.bar_h - 1, right: g.cw, bottom: g.bar_h }, p.line);
     paint_nav(w, mem, &g, &p, &f, enabled_nav);
     paint_addr(w, mem, &g, &p, &f);
     paint_search(w, mem, &g, &p, &f);

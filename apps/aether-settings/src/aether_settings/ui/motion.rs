@@ -101,6 +101,8 @@ impl App {
             Hit::Slider(e, ..) => (e, 5),
             Hit::Opt(e, o) => (e, 100 + o),
             Hit::Search => (0, 6),
+            Hit::SearchClear(in_card) => (usize::from(in_card), 23),
+            Hit::SearchSuggest(i) => (i, 24),
             Hit::Update => (0, 7),
             Hit::Studio => (0, 19),
             Hit::AppMgrOpt(c, o) => (c as usize, 2030 + o as usize),

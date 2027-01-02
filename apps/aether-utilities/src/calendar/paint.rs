@@ -141,6 +141,7 @@ pub struct Painter<'a> {
 
 pub const MIDDLE: FontSpec = FontSpec::body().aligned(TextAlign::Center);
 pub const SMALL_MIDDLE: FontSpec = FontSpec::small().aligned(TextAlign::Center);
+pub const SMALL_SEMI_MIDDLE: FontSpec = FontSpec { weight: 600, ..SMALL_MIDDLE };
 
 impl<'a> Painter<'a> {
     /// `covers`: so many small windows will be drawn on top.
@@ -182,9 +183,19 @@ impl<'a> Painter<'a> {
     pub fn choice(&mut self, r: Rect, label: &str, on: bool, hit: Hit) {
         let hot = self.hit(r, hit);
         let th = self.th;
-        let (back, ink) = if on { (th.accent, th.accent_ink) } else { (if hot { th.pill_hover } else { th.pill_bg }, th.text_secondary) };
-        self.dc.fill_rounded(r, th.radius_control.min(r.h * 0.5), back);
-        self.text(label, r, SMALL_MIDDLE, ink);
+        let rad = th.radius_control.min(r.h * 0.5);
+        let (back, ink, font) = if on {
+            (if hot { th.accent_hover } else { th.accent }, th.accent_ink, SMALL_SEMI_MIDDLE)
+        } else {
+            (if hot { th.pill_hover } else { th.pill_bg }, if hot { th.text_primary } else { th.text_secondary }, SMALL_MIDDLE)
+        };
+        self.dc.fill_rounded(r, rad, back);
+        if on {
+            self.dc.stroke_rounded(r, rad, th.accent_ink.with_alpha(0.18), 1.0);
+        } else if hot {
+            self.dc.stroke_rounded(r, rad, th.card_border, 1.0);
+        }
+        self.text(label, r, font, ink);
     }
 
     /// The circle in front of a task.

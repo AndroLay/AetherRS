@@ -339,12 +339,19 @@ fn draw(h: HWND, p: &Page, dc: windows::Win32::Graphics::Gdi::HDC, rc: RECT) {
             continue;
         }
         let on = p.sel == Some(i);
-        let edge = if on { chrome::blend(c.card_line, p.accent, if focused { 1.0 } else { 0.5 }) } else { c.card_line };
+        let hot = p.hot == Some(i);
+        let edge = if on {
+            chrome::blend(c.card_line, p.accent, if focused { 1.0 } else { 0.55 })
+        } else if hot {
+            chrome::blend(c.card_line, c.sub, 0.45)
+        } else {
+            c.card_line
+        };
         chrome::round_fill(dc, &r, d(10), edge);
         let w = if on { d(2).max(2) } else { 1 };
         let inner = RECT { left: r.left + w, top: r.top + w, right: r.right - w, bottom: r.bottom - w };
-        let base = if on { chrome::blend(c.raised, p.accent, 0.12) } else { c.raised };
-        chrome::round_fill(dc, &inner, d(10) - w, if p.hot == Some(i) { chrome::blend(base, c.text, 0.05) } else { base });
+        let base = if on { chrome::blend(c.raised, p.accent, 0.14) } else { c.raised };
+        chrome::round_fill(dc, &inner, d(10) - w, if hot { chrome::blend(base, c.text, 0.07) } else { base });
         let ic = d(40);
         let (ix, iy) = (r.left + d(14), (r.top + r.bottom - ic) / 2);
         if it.icon != 0 {
@@ -357,21 +364,43 @@ fn draw(h: HWND, p: &Page, dc: windows::Win32::Graphics::Gdi::HDC, rc: RECT) {
         let (x0, x1) = (ix + ic + d(14), r.right - d(14));
         let line = |a: i32, b: i32| RECT { left: x0, top: r.top + d(a), right: x1, bottom: r.top + d(b) };
         let Some((used, total)) = it.space.filter(|s| s.1 > 0) else {
-            chrome::text(dc, &line(22, 44), &it.label, c.text, f_name, left);
+            chrome::text(dc, &line(18, 38), &it.label, c.text, f_name, left);
             let what = if is_drive(it) { "No disk inside, or not connected" } else { "Device or online place" };
-            chrome::text(dc, &line(42, 60), what, c.sub, f_sub, left);
+            chrome::text(dc, &line(42, 62), what, c.sub, f_sub, left);
             continue;
         };
         chrome::text(dc, &line(11, 31), &it.label, c.text, f_name, left);
         let bar = line(37, 43);
         chrome::round_fill(dc, &bar, d(3), chrome::blend(c.raised, c.text, 0.16));
-        let part = used as f64 / total as f64;
-        let fill = RECT { right: bar.left + (((bar.right - bar.left) as f64 * part) as i32).max(d(6)), ..bar };
-        chrome::round_fill(dc, &fill, d(3), if part > 0.9 { 0xE5484D } else { p.accent });
+        let part = (used as f64 / total as f64).clamp(0.0, 1.0);
+        let fill_c = if part >= 0.90 { 0xE5484D } else if part >= 0.80 { 0xE59838 } else { p.accent };
+        let fill = RECT { right: (bar.left + (((bar.right - bar.left) as f64 * part) as i32).max(d(6))).min(bar.right), ..bar };
+        chrome::round_fill(dc, &fill, d(3), fill_c);
         chrome::text(dc, &line(50, 70), &format!("{} free of {}", size(total - used), size(total)), c.sub, f_sub, left);
     }
     if p.items.is_empty() {
-        chrome::text(dc, &rc, "Looking for drives\u{2026}", c.sub, f_name, DT_CENTER | DT_VCENTER);
+        let cy = rc.bottom / 2;
+        chrome::text(dc, &RECT { left: d(16), top: cy - d(42), right: rc.right - d(16), bottom: cy - d(6) }, "\u{E7F4}", c.dim, f_icon, DT_CENTER | DT_VCENTER);
+        chrome::text(dc, &RECT { left: d(16), top: cy, right: rc.right - d(16), bottom: cy + d(24) }, "Looking for drives\u{2026}", c.sub, f_name, DT_CENTER | DT_VCENTER);
+    }
+    // Slim vertical scrollbar when drive cards exceed viewport height.
+    if let Some((thumb_y, thumb_h)) = aether_core::ScrollbarMetrics::compute_i32(
+        d(8),
+        (rc.bottom - d(16)).max(d(20)),
+        rc.bottom,
+        g.height,
+        p.scroll,
+        d(24),
+    ) {
+        let tw = d(4).max(3);
+        let sb_r = RECT { left: rc.right - d(4) - tw, top: d(8), right: rc.right - d(4), bottom: rc.bottom - d(8) };
+        chrome::round_fill(dc, &sb_r, tw / 2, chrome::blend(c.card, c.card_line, 0.45));
+        chrome::round_fill(
+            dc,
+            &RECT { left: sb_r.left, top: thumb_y, right: sb_r.right, bottom: thumb_y + thumb_h },
+            tw / 2,
+            chrome::blend(c.dim, c.sub, 0.35),
+        );
     }
     let one = |(i, r): (usize, &RECT)| {
         let r = RECT { top: r.top - p.scroll, bottom: r.bottom - p.scroll, ..*r };

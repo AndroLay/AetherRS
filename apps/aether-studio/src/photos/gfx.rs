@@ -20,7 +20,7 @@ use super::{Hit, View};
 pub const BAR: f32 = 48.0;
 pub const INFO_W: f32 = 320.0;
 pub const EDIT_PANEL_W: f32 = 284.0;
-const BTN: f32 = 40.0;
+const BTN: f32 = 38.0;
 const D2DERR_RECREATE_TARGET: i32 = 0x8899_000Cu32 as i32;
 
 #[derive(Clone)]
@@ -77,10 +77,17 @@ struct Pal {
     canvas: D2D1_COLOR_F,
     text: D2D1_COLOR_F,
     dim: D2D1_COLOR_F,
+    muted: D2D1_COLOR_F,
     hover: D2D1_COLOR_F,
     press: D2D1_COLOR_F,
+    pill: D2D1_COLOR_F,
     line: D2D1_COLOR_F,
+    border: D2D1_COLOR_F,
     float: D2D1_COLOR_F,
+    accent: D2D1_COLOR_F,
+    accent_hover: D2D1_COLOR_F,
+    accent_soft: D2D1_COLOR_F,
+    accent_ink: D2D1_COLOR_F,
 }
 
 fn pal(dark: bool) -> Pal {
@@ -90,10 +97,17 @@ fn pal(dark: bool) -> Pal {
         canvas: th.bg_bottom.to_d2d(),
         text: th.text_primary.to_d2d(),
         dim: th.text_secondary.to_d2d(),
+        muted: th.text_muted.to_d2d(),
         hover: th.card_hover.to_d2d(),
-        press: th.pill_bg.to_d2d(),
+        press: th.pill_hover.to_d2d(),
+        pill: th.pill_bg.to_d2d(),
         line: th.sidebar_border.to_d2d(),
+        border: th.glass_border.to_d2d(),
         float: th.glass_bg.to_d2d(),
+        accent: th.accent.to_d2d(),
+        accent_hover: th.accent_hover.to_d2d(),
+        accent_soft: th.accent_soft.to_d2d(),
+        accent_ink: th.accent_ink.to_d2d(),
     }
 }
 
@@ -346,6 +360,18 @@ impl P<'_> {
         }
     }
 
+    fn stroke(&self, r: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F, width: f32) {
+        // SAFETY: valid target during BeginDraw/EndDraw.
+        unsafe {
+            self.br.SetColor(&c);
+            if rad > 0.0 {
+                self.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &self.br, width, None);
+            } else {
+                self.rt.DrawRectangle(&r, &self.br, width, None);
+            }
+        }
+    }
+
     fn text(&self, s: &str, f: &IDWriteTextFormat, r: D2D_RECT_F, c: D2D1_COLOR_F) {
         if s.is_empty() || r.right <= r.left {
             return;
@@ -366,6 +392,7 @@ impl P<'_> {
 }
 
 pub const FILM_H: f32 = 66.0;
+pub const STATUS_H: f32 = 28.0;
 
 /// Paint the whole window into the software DIB backbuffer and blit to `hdc`. Records hit rectangles in `v.hits`.
 pub fn paint(v: &mut View, hdc: HDC) {
@@ -438,15 +465,17 @@ pub fn paint(v: &mut View, hdc: HDC) {
             let tw = v.gfx.text_w(msg, false) + 38.0 * s;
             let mx = cw * 0.5;
             let r = rect(mx - tw / 2.0, ch - 62.0 * s, mx + tw / 2.0, ch - 24.0 * s);
-            let acc = crate::canvas::accent(v.dark);
-            p.fill(r, 8.0 * s, if v.hot == Some(Hit::UndoDelete) { acc } else { pl.float });
-            p.text(msg, &f.center, r, if v.hot == Some(Hit::UndoDelete) { gray(1.0) } else { pl.text });
+            let hot = v.hot == Some(Hit::UndoDelete);
+            p.fill(r, 8.0 * s, if hot { pl.accent } else { pl.float });
+            p.stroke(r, 8.0 * s, if hot { pl.accent_hover } else { pl.border }, 1.0 * s);
+            p.text(msg, &f.center, r, if hot { pl.accent_ink } else { pl.text });
             v.hits.push((r, Hit::UndoDelete));
         } else if let Some(t) = v.toast_text() {
             let tw = v.gfx.text_w(&t, false) + 32.0 * s;
             let mx = cw * 0.5;
             let r = rect(mx - tw / 2.0, ch - 60.0 * s, mx + tw / 2.0, ch - 24.0 * s);
-            p.fill(r, 6.0 * s, pl.float);
+            p.fill(r, 8.0 * s, pl.float);
+            p.stroke(r, 8.0 * s, pl.border, 1.0 * s);
             p.text(&t, &f.center, r, pl.text);
         }
         frame(&p, v);
@@ -520,17 +549,29 @@ pub fn paint(v: &mut View, hdc: HDC) {
         p.text("This file can't be shown", &f.center, rect(area.left, cy - 10.0 * s, area.right, cy + 14.0 * s), pl.text);
         p.text(&err, &f.center, rect(area.left + 24.0 * s, cy + 16.0 * s, area.right - 24.0 * s, cy + 40.0 * s), pl.dim);
     } else if v.list.is_empty() {
-        let cy = (area.top + area.bottom) / 2.0;
-        p.text("\u{E91B}", &f.big, rect(area.left, cy - 100.0 * s, area.right, cy - 30.0 * s), pl.dim);
-        p.text("Open a picture to see it here", &f.center, rect(area.left, cy - 20.0 * s, area.right, cy + 4.0 * s), pl.text);
-        let bw = 120.0 * s;
-        let mx = (area.left + area.right) / 2.0;
-        let b = rect(mx - bw / 2.0, cy + 20.0 * s, mx + bw / 2.0, cy + 52.0 * s);
-        let acc = crate::canvas::accent(v.dark);
+        let cx = (area.left + area.right) * 0.5;
+        let cy = (area.top + area.bottom) * 0.5;
+        let card_w = (420.0 * s).min((area.right - area.left - 32.0 * s).max(220.0 * s));
+        let card_h = 210.0 * s;
+        let card = rect(cx - card_w * 0.5, cy - card_h * 0.5, cx + card_w * 0.5, cy + card_h * 0.5);
+        p.fill(card, 12.0 * s, pl.bar);
+        p.stroke(card, 12.0 * s, pl.border, 1.0 * s);
+        let badge = rect(cx - 28.0 * s, card.top + 22.0 * s, cx + 28.0 * s, card.top + 78.0 * s);
+        p.fill(badge, 14.0 * s, pl.accent_soft);
+        p.glyph('\u{E91B}', badge, pl.accent);
+        p.text("Open a picture to view it", &f.center, rect(card.left + 16.0 * s, card.top + 88.0 * s, card.right - 16.0 * s, card.top + 112.0 * s), pl.text);
+        let bw = 128.0 * s;
+        let b = rect(cx - bw * 0.5, card.top + 122.0 * s, cx + bw * 0.5, card.top + 156.0 * s);
         let hot = v.hot == Some(Hit::Open);
-        p.fill(b, 4.0 * s, if hot { rgba(acc.r * 0.9, acc.g * 0.9, acc.b * 0.9, 1.0) } else { acc });
-        p.text("Open file", &f.center, b, if v.dark { gray(0.0) } else { gray(1.0) });
+        p.fill(b, 6.0 * s, if hot { pl.accent_hover } else { pl.accent });
+        p.text("Open file", &f.center, b, pl.accent_ink);
         v.hits.push((b, Hit::Open));
+        p.text(
+            "Ctrl+O Open  \u{00B7}  Drop image here  \u{00B7}  Esc Gallery",
+            &f.center,
+            rect(card.left + 14.0 * s, card.bottom - 38.0 * s, card.right - 14.0 * s, card.bottom - 12.0 * s),
+            pl.muted,
+        );
     } else if v.loading_shown() {
         let cy = (area.top + area.bottom) / 2.0;
         p.text("Loading\u{2026}", &f.center, rect(area.left, cy - 12.0 * s, area.right, cy + 12.0 * s), pl.dim);
@@ -558,7 +599,8 @@ pub fn paint(v: &mut View, hdc: HDC) {
         let hw = v.gfx.text_w(hint, true) + 28.0 * s;
         let mx = (area.left + area.right) * 0.5;
         let hr = rect(mx - hw * 0.5, area.top + 12.0 * s, mx + hw * 0.5, area.top + 40.0 * s);
-        p.fill(hr, 6.0 * s, pl.float);
+        p.fill(hr, 8.0 * s, pl.float);
+        p.stroke(hr, 8.0 * s, pl.border, 1.0 * s);
         p.text(hint, &f.dim, rect(hr.left + 14.0 * s, hr.top, hr.right - 14.0 * s, hr.bottom), pl.text);
     }
 
@@ -676,13 +718,19 @@ pub fn paint(v: &mut View, hdc: HDC) {
     }
 
     // Bottom filmstrip thumbnail bar.
+    let panel_bot = if v.status_shown() { ch - STATUS_H * s } else { ch };
     if v.filmstrip_shown() {
-        filmstrip(&p, &pl, v, area.right, ch);
+        filmstrip(&p, &pl, v, area.right, panel_bot);
     }
 
     // File information panel.
     if !v.edit_mode && v.info && !v.slideshow {
-        info_panel(&p, &pl, v, cw, ch);
+        info_panel(&p, &pl, v, cw, panel_bot);
+    }
+
+    // Clean viewer status footer (index X / Y, resolution, zoom %, shortcut hints).
+    if v.status_shown() {
+        status_footer(&p, &pl, v, cw, ch);
     }
 
     // Short notice ("Copied") near the bottom.
@@ -690,7 +738,8 @@ pub fn paint(v: &mut View, hdc: HDC) {
         let tw = v.gfx.text_w(&t, false) + 32.0 * s;
         let mx = (area.left + area.right) / 2.0;
         let r = rect(mx - tw / 2.0, area.bottom - 64.0 * s, mx + tw / 2.0, area.bottom - 28.0 * s);
-        p.fill(r, 6.0 * s, pl.float);
+        p.fill(r, 8.0 * s, pl.float);
+        p.stroke(r, 8.0 * s, pl.border, 1.0 * s);
         p.text(&t, &f.center, r, pl.text);
     }
 
@@ -704,7 +753,8 @@ pub fn paint(v: &mut View, hdc: HDC) {
             l = l.clamp(4.0 * s, (cw - tw - 4.0 * s).max(4.0 * s));
             let top = if at.bottom + th + 6.0 * s < ch { at.bottom + 6.0 * s } else { at.top - th - 6.0 * s };
             let r = rect(l, top, l + tw, top + th);
-            p.fill(r, 4.0 * s, pl.float);
+            p.fill(r, 6.0 * s, pl.float);
+            p.stroke(r, 6.0 * s, pl.border, 1.0 * s);
             p.text(&t, &f.dim, rect(r.left + 9.0 * s, r.top, r.right, r.bottom), pl.text);
         }
     }
@@ -801,36 +851,115 @@ fn filmstrip(p: &P, pl: &Pal, v: &mut View, width: f32, ch: f32) {
 
 fn arrow(p: &P, pl: &Pal, v: &mut View, r: D2D_RECT_F, hit: Hit, g: char, s: f32) {
     let hot = v.hot == Some(hit);
-    p.fill(r, 6.0 * s, pl.float);
-    if hot {
-        p.fill(r, 6.0 * s, pl.hover);
-    }
-    p.glyph(g, r, pl.text);
+    let pressed = v.pressed == Some(hit) && hot;
+    let rad = ((r.right - r.left).min(r.bottom - r.top) * 0.5).max(8.0 * s);
+    p.fill(r, rad, if pressed { pl.press } else if hot { pl.hover } else { pl.float });
+    p.stroke(r, rad, if hot { pl.accent } else { pl.border }, if hot { 1.2 * s } else { 1.0 * s });
+    p.glyph(g, r, if hot { pl.accent } else { pl.text });
     v.hits.push((r, hit));
 }
 
 fn button(p: &P, pl: &Pal, v: &mut View, r: D2D_RECT_F, hit: Hit, g: char, on: bool) {
     let s = v.scale;
-    if v.pressed == Some(hit) && v.hot == Some(hit) {
-        p.fill(r, 4.0 * s, pl.press);
-    } else if v.hot == Some(hit) || on {
-        p.fill(r, 4.0 * s, pl.hover);
-    }
     let enabled = v.enabled(hit);
-    p.glyph(g, r, if enabled { pl.text } else { pl.dim });
+    let hot = enabled && v.hot == Some(hit);
+    let pressed = enabled && v.pressed == Some(hit) && hot;
+    let rad = 6.0 * s;
+    if on {
+        p.fill(r, rad, if pressed { pl.press } else { pl.accent_soft });
+        p.stroke(r, rad, pl.accent, 1.0 * s);
+        let ind = rect(r.left + 10.0 * s, r.bottom - 2.5 * s, r.right - 10.0 * s, r.bottom);
+        p.fill(ind, 1.25 * s, pl.accent);
+    } else if pressed {
+        p.fill(r, rad, pl.press);
+        p.stroke(r, rad, pl.border, 1.0 * s);
+    } else if hot {
+        p.fill(r, rad, pl.hover);
+        p.stroke(r, rad, pl.line, 1.0 * s);
+    }
+    let ink = if !enabled {
+        pl.muted
+    } else if on {
+        pl.accent
+    } else {
+        pl.text
+    };
+    p.glyph(g, r, ink);
     if enabled {
         v.hits.push((r, hit));
     }
 }
 
+fn status_footer(p: &P, pl: &Pal, v: &View, cw: f32, ch: f32) {
+    let s = v.scale;
+    let top = ch - STATUS_H * s;
+    p.fill(rect(0.0, top, cw, ch), 0.0, pl.bar);
+    p.fill(rect(0.0, top, cw, top + 1.0), 0.0, pl.line);
+
+    let mut rx = cw - 12.0 * s;
+    let sep_line = |x: f32| {
+        p.fill(rect(x, top + 7.0 * s, x + 1.0 * s, ch - 7.0 * s), 0.0, pl.line);
+    };
+
+    // Rightmost: Zoom % (+ Fit badge)
+    if v.shown().is_some() {
+        let zoom_lbl = if v.fit {
+            format!("{}% \u{00B7} Fit", (v.zoom * 100.0).round() as i32)
+        } else {
+            format!("{}%", (v.zoom * 100.0).round() as i32)
+        };
+        let zw = v.gfx.text_w(&zoom_lbl, true) + 4.0 * s;
+        p.text(&zoom_lbl, &p.f.dim, rect(rx - zw, top, rx, ch), pl.text);
+        rx -= zw + 10.0 * s;
+
+        if let Some((dw, dh)) = v.disp() {
+            sep_line(rx);
+            rx -= 10.0 * s;
+            let res_lbl = format!("{} \u{00D7} {} px", dw.round() as u32, dh.round() as u32);
+            let rw = v.gfx.text_w(&res_lbl, true) + 4.0 * s;
+            p.text(&res_lbl, &p.f.dim, rect(rx - rw, top, rx, ch), pl.dim);
+            rx -= rw + 10.0 * s;
+        }
+    }
+
+    // Optional shortcut hints on wider windows.
+    if cw >= 860.0 * s {
+        let hint = "Ctrl+E Edit  \u{00B7}  Ctrl+F Filmstrip  \u{00B7}  F11 Full screen";
+        let hw = v.gfx.text_w(hint, true) + 4.0 * s;
+        if rx - hw > 280.0 * s {
+            sep_line(rx);
+            rx -= 10.0 * s;
+            p.text(hint, &p.f.dim, rect(rx - hw, top, rx, ch), pl.muted);
+            rx -= hw + 12.0 * s;
+        }
+    }
+
+    // Left: Index pill `X / Y` + filename
+    let mut lx = 12.0 * s;
+    let idx_lbl = format!("{} / {}", v.idx + 1, v.list.len());
+    let iw = (v.gfx.text_w(&idx_lbl, true) + 14.0 * s).max(40.0 * s);
+    let idx_r = rect(lx, top + 4.0 * s, lx + iw, ch - 4.0 * s);
+    p.fill(idx_r, 4.0 * s, pl.pill);
+    p.stroke(idx_r, 4.0 * s, pl.line, 1.0 * s);
+    p.text(&idx_lbl, &p.f.dim, rect(idx_r.left + 7.0 * s, idx_r.top, idx_r.right - 4.0 * s, idx_r.bottom), pl.text);
+    lx = idx_r.right + 10.0 * s;
+
+    if let Some(path) = v.list.get(v.idx) {
+        if rx > lx + 40.0 * s {
+            let name = super::img::name_of(path);
+            p.text(name, &p.f.dim, rect(lx, top, rx - 8.0 * s, ch), pl.dim);
+        }
+    }
+}
+
 fn toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     let s = v.scale;
-    let (top, bot) = (4.0 * s, (BAR - 4.0) * s);
+    let (top, bot) = (5.0 * s, (BAR - 5.0) * s);
     let bw = BTN * s;
-    let gap = 2.0 * s;
-    let zw = 60.0 * s;
-    let sep = 13.0 * s;
-    let center_w = bw * 9.0 + zw + gap * 10.0 + sep;
+    let gap = 3.0 * s;
+    let zw = 58.0 * s;
+    let sep = 12.0 * s;
+    let center_w = bw * 9.0 + zw + gap * 10.0 + sep * 2.0;
     let right_w = bw * 2.0 + gap;
     let mut x = ((cw - center_w) / 2.0).max(16.0 * s + 160.0 * s);
     if x + center_w > cw - right_w - 16.0 * s {
@@ -838,25 +967,26 @@ fn toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     }
     let left_end = x - 16.0 * s;
 
-    // Back to Gallery button + File name and position in the folder.
+    // Back to Gallery pill + File name and position in the folder.
     let mut name_x = 12.0 * s;
-    let back_w = 88.0 * s;
+    let back_w = 90.0 * s;
     let back_r = rect(name_x, top, name_x + back_w, bot);
-    if v.pressed == Some(Hit::BackToGallery) && v.hot == Some(Hit::BackToGallery) {
-        p.fill(back_r, 5.0 * s, pl.press);
-    } else if v.hot == Some(Hit::BackToGallery) {
-        p.fill(back_r, 5.0 * s, pl.hover);
-    }
-    p.glyph('\u{E72B}', rect(back_r.left + 4.0 * s, back_r.top, back_r.left + 26.0 * s, back_r.bottom), pl.text);
-    p.text("Gallery", &p.f.text, rect(back_r.left + 28.0 * s, back_r.top, back_r.right - 4.0 * s, back_r.bottom), pl.text);
+    let back_hot = v.hot == Some(Hit::BackToGallery);
+    let back_press = v.pressed == Some(Hit::BackToGallery) && back_hot;
+    p.fill(back_r, 6.0 * s, if back_press { pl.press } else if back_hot { pl.hover } else { pl.pill });
+    p.stroke(back_r, 6.0 * s, if back_hot { pl.border } else { pl.line }, 1.0 * s);
+    p.glyph('\u{E72B}', rect(back_r.left + 6.0 * s, back_r.top, back_r.left + 26.0 * s, back_r.bottom), pl.text);
+    p.text("Gallery", &p.f.text, rect(back_r.left + 28.0 * s, back_r.top, back_r.right - 6.0 * s, back_r.bottom), pl.text);
     v.hits.push((back_r, Hit::BackToGallery));
     name_x = back_r.right + 10.0 * s;
 
-    if !v.list.is_empty() && left_end > name_x + 40.0 * s {
+    if !v.list.is_empty() && left_end > name_x + 48.0 * s {
+        p.fill(rect(name_x, 14.0 * s, name_x + 1.0 * s, (BAR - 14.0) * s), 0.0, pl.line);
+        name_x += 11.0 * s;
         let name = super::img::name_of(&v.list[v.idx]).to_string();
-        let count = format!("{} of {}", v.idx + 1, v.list.len());
+        let count = format!("{} / {}", v.idx + 1, v.list.len());
         let cnt_w = v.gfx.text_w(&count, true) + 12.0 * s;
-        let room = left_end - name_x;
+        let room = (left_end - name_x).max(0.0);
         let name_w = v.gfx.text_w(&name, false).min((room - cnt_w).max(0.0));
         p.text(&name, &p.f.text, rect(name_x, 0.0, name_x + name_w, BAR * s), pl.text);
         if room - name_w > cnt_w * 0.6 {
@@ -869,34 +999,44 @@ fn toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
         *x += w + gap;
         r
     };
+    let divider = |x: &mut f32| {
+        let dx = *x + (sep - gap) * 0.5;
+        p.fill(rect(dx - 0.5 * s, 13.0 * s, dx + 0.5 * s, (BAR - 13.0) * s), 0.0, pl.line);
+        *x += sep;
+    };
+
     button(p, pl, v, slot(&mut x, bw), Hit::ZoomOut, '\u{E71F}', false);
-    // Zoom percentage (click: fit to window).
+    // Zoom percentage pill (click: fit to window).
     let r = slot(&mut x, zw);
-    if v.hot == Some(Hit::ZoomPct) && v.enabled(Hit::ZoomPct) {
-        p.fill(r, 4.0 * s, pl.hover);
+    let zp_en = v.enabled(Hit::ZoomPct);
+    let zp_hot = zp_en && v.hot == Some(Hit::ZoomPct);
+    if zp_en {
+        p.fill(r, 6.0 * s, if zp_hot { pl.hover } else { pl.pill });
+        p.stroke(r, 6.0 * s, if zp_hot { pl.border } else { pl.line }, 1.0 * s);
     }
     let pct = if v.shown().is_some() { format!("{}%", (v.zoom * 100.0).round() as i32) } else { String::new() };
-    p.text(&pct, &p.f.center, r, pl.text);
-    if v.enabled(Hit::ZoomPct) {
+    p.text(&pct, &p.f.center, r, if zp_en { pl.text } else { pl.muted });
+    if zp_en {
         v.hits.push((r, Hit::ZoomPct));
     }
     button(p, pl, v, slot(&mut x, bw), Hit::ZoomIn, '\u{E8A3}', false);
-    p.fill(rect(x + sep / 2.0 - 0.5 * s, 14.0 * s, x + sep / 2.0 + 0.5 * s, (BAR - 14.0) * s), 0.0, pl.line);
-    x += sep;
-    button(p, pl, v, slot(&mut x, bw), Hit::Fit, '\u{E9A6}', false);
+    divider(&mut x);
+    let fit_on = !v.fit && v.shown().is_some();
+    button(p, pl, v, slot(&mut x, bw), Hit::Fit, '\u{E9A6}', fit_on);
     button(p, pl, v, slot(&mut x, bw), Hit::EditBtn, '\u{E70F}', false);
     button(p, pl, v, slot(&mut x, bw), Hit::Rotate, '\u{E7AD}', false);
     let crop_on = v.crop_mode;
     button(p, pl, v, slot(&mut x, bw), Hit::Crop, '\u{E7A8}', crop_on);
+    divider(&mut x);
     button(p, pl, v, slot(&mut x, bw), Hit::Delete, '\u{E74D}', false);
     let info_on = v.info;
     button(p, pl, v, slot(&mut x, bw), Hit::Info, '\u{E946}', info_on);
     button(p, pl, v, slot(&mut x, bw), Hit::More, '\u{E712}', false);
 
-    x = cw - right_w - 8.0 * s;
+    x = cw - right_w - 10.0 * s;
     let (slide_on, full_on) = (v.slideshow, v.full);
     button(p, pl, v, slot(&mut x, bw), Hit::Slideshow, '\u{E786}', slide_on);
-    button(p, pl, v, slot(&mut x, bw), Hit::Full, if full_on { '\u{E73F}' } else { '\u{E740}' }, false);
+    button(p, pl, v, slot(&mut x, bw), Hit::Full, if full_on { '\u{E73F}' } else { '\u{E740}' }, full_on);
 }
 
 fn info_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
@@ -1018,27 +1158,25 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     let mut rx = cw - 14.0 * s;
 
     let ref_r = rect(rx - 34.0 * s, top_y, rx, bot_y);
-    if v.hot == Some(Hit::GalRefresh) {
-        p.fill(ref_r, 6.0 * s, pl.hover);
-    }
+    let ref_hot = v.hot == Some(Hit::GalRefresh);
+    p.fill(ref_r, 6.0 * s, if ref_hot { pl.hover } else { pl.pill });
+    p.stroke(ref_r, 6.0 * s, if ref_hot { pl.border } else { pl.line }, 1.0 * s);
     p.glyph('\u{E72C}', ref_r, pl.text);
     v.hits.push((ref_r, Hit::GalRefresh));
     rx = ref_r.left - 8.0 * s;
 
     let open_w = 88.0 * s;
     let open_r = rect(rx - open_w, top_y, rx, bot_y);
-    p.fill(
-        open_r,
-        6.0 * s,
-        if v.hot == Some(Hit::Open) { rgba(acc.r * 0.9, acc.g * 0.9, acc.b * 0.9, 1.0) } else { acc },
-    );
-    p.text("Open file", &p.f.center, open_r, on_acc);
+    p.fill(open_r, 6.0 * s, if v.hot == Some(Hit::Open) { pl.accent_hover } else { pl.accent });
+    p.text("Open file", &p.f.center, open_r, pl.accent_ink);
     v.hits.push((open_r, Hit::Open));
     rx = open_r.left - 8.0 * s;
 
     let add_w = 96.0 * s;
     let add_r = rect(rx - add_w, top_y, rx, bot_y);
-    p.fill(add_r, 6.0 * s, if v.hot == Some(Hit::GalAddFolder) { pl.hover } else { pl.canvas });
+    let add_hot = v.hot == Some(Hit::GalAddFolder);
+    p.fill(add_r, 6.0 * s, if add_hot { pl.hover } else { pl.pill });
+    p.stroke(add_r, 6.0 * s, if add_hot { pl.border } else { pl.line }, 1.0 * s);
     p.text("+ Folder", &p.f.center, add_r, pl.text);
     v.hits.push((add_r, Hit::GalAddFolder));
     rx = add_r.left - 8.0 * s;
@@ -1050,7 +1188,9 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     };
     let sort_w = 104.0 * s;
     let sort_r = rect(rx - sort_w, top_y, rx, bot_y);
-    p.fill(sort_r, 6.0 * s, if v.hot == Some(Hit::GalSort) { pl.hover } else { pl.canvas });
+    let sort_hot = v.hot == Some(Hit::GalSort);
+    p.fill(sort_r, 6.0 * s, if sort_hot { pl.hover } else { pl.pill });
+    p.stroke(sort_r, 6.0 * s, if sort_hot { pl.border } else { pl.line }, 1.0 * s);
     p.text(sort_lbl, &p.f.center, sort_r, pl.text);
     v.hits.push((sort_r, Hit::GalSort));
     rx = sort_r.left - 8.0 * s;
@@ -1063,7 +1203,9 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     let sz_w = 72.0 * s;
     if rx - sz_w > 180.0 * s {
         let sz_r = rect(rx - sz_w, top_y, rx, bot_y);
-        p.fill(sz_r, 6.0 * s, if v.hot == Some(Hit::GalTileSize) { pl.hover } else { pl.canvas });
+        let sz_hot = v.hot == Some(Hit::GalTileSize);
+        p.fill(sz_r, 6.0 * s, if sz_hot { pl.hover } else { pl.pill });
+        p.stroke(sz_r, 6.0 * s, if sz_hot { pl.border } else { pl.line }, 1.0 * s);
         p.text(sz_lbl, &p.f.center, sz_r, pl.text);
         v.hits.push((sz_r, Hit::GalTileSize));
         rx = sz_r.left - 8.0 * s;
@@ -1077,7 +1219,9 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     let fit_w = if v.gallery_view == 2 { 108.0 * s } else { 82.0 * s };
     if rx - fit_w > 180.0 * s {
         let fit_r = rect(rx - fit_w, top_y, rx, bot_y);
-        p.fill(fit_r, 6.0 * s, if v.hot == Some(Hit::GalFit) { pl.hover } else { pl.canvas });
+        let fit_hot = v.hot == Some(Hit::GalFit);
+        p.fill(fit_r, 6.0 * s, if fit_hot { pl.hover } else { pl.pill });
+        p.stroke(fit_r, 6.0 * s, if fit_hot { pl.border } else { pl.line }, 1.0 * s);
         p.text(fit_lbl, &p.f.center, fit_r, pl.text);
         v.hits.push((fit_r, Hit::GalFit));
         rx = fit_r.left - 8.0 * s;
@@ -1086,8 +1230,8 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     // Compare Side-by-Side CTA when exactly 2 photos are multi-selected (`Ctrl+Click`).
     if v.gallery_selected.len() == 2 && rx - 116.0 * s > 180.0 * s {
         let cmp_r = rect(rx - 116.0 * s, top_y, rx, bot_y);
-        p.fill(cmp_r, 6.0 * s, acc);
-        p.text("Compare (2)", &p.f.center, cmp_r, on_acc);
+        p.fill(cmp_r, 6.0 * s, if v.hot == Some(Hit::GalCompare) { pl.accent_hover } else { pl.accent });
+        p.text("Compare (2)", &p.f.center, cmp_r, pl.accent_ink);
         v.hits.push((cmp_r, Hit::GalCompare));
     }
 
@@ -1212,23 +1356,38 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     }
 
     if filtered.is_empty() {
+        let mx = (vp.left + vp.right) * 0.5;
         let cy = (vp.top + vp.bottom) * 0.5;
+        let card_w = (460.0 * s).min((vp.right - vp.left - 32.0 * s).max(240.0 * s));
+        let card_h = 212.0 * s;
+        let card = rect(mx - card_w * 0.5, cy - card_h * 0.5, mx + card_w * 0.5, cy + card_h * 0.5);
+        p.fill(card, 12.0 * s, pl.bar);
+        p.stroke(card, 12.0 * s, pl.border, 1.0 * s);
+        let badge = rect(mx - 28.0 * s, card.top + 22.0 * s, mx + 28.0 * s, card.top + 78.0 * s);
+        p.fill(badge, 14.0 * s, pl.accent_soft);
+        p.glyph('\u{E91B}', badge, pl.accent);
         let msg = if v.gallery_tab == super::GalleryTab::Favorites {
             "No favorite photos yet. Hover any photo and click the heart icon."
         } else {
             "No photos found here yet. Open a picture or add a folder."
         };
-        p.text("\u{E91B}", &p.f.big, rect(vp.left, cy - 94.0 * s, vp.right, cy - 28.0 * s), pl.dim);
-        p.text(msg, &p.f.center, rect(vp.left + 20.0 * s, cy - 18.0 * s, vp.right - 20.0 * s, cy + 8.0 * s), pl.text);
-        let mx = (vp.left + vp.right) * 0.5;
-        let b1 = rect(mx - 122.0 * s, cy + 20.0 * s, mx - 6.0 * s, cy + 52.0 * s);
-        p.fill(b1, 6.0 * s, acc);
-        p.text("Open file", &p.f.center, b1, on_acc);
+        p.text(msg, &p.f.center, rect(card.left + 20.0 * s, card.top + 88.0 * s, card.right - 20.0 * s, card.top + 114.0 * s), pl.text);
+        let b1 = rect(mx - 122.0 * s, card.top + 126.0 * s, mx - 6.0 * s, card.top + 160.0 * s);
+        p.fill(b1, 6.0 * s, if v.hot == Some(Hit::Open) { pl.accent_hover } else { pl.accent });
+        p.text("Open file", &p.f.center, b1, pl.accent_ink);
         v.hits.push((b1, Hit::Open));
-        let b2 = rect(mx + 6.0 * s, cy + 20.0 * s, mx + 122.0 * s, cy + 52.0 * s);
-        p.fill(b2, 6.0 * s, pl.bar);
+        let b2 = rect(mx + 6.0 * s, card.top + 126.0 * s, mx + 122.0 * s, card.top + 160.0 * s);
+        let b2_hot = v.hot == Some(Hit::GalAddFolder);
+        p.fill(b2, 6.0 * s, if b2_hot { pl.hover } else { pl.pill });
+        p.stroke(b2, 6.0 * s, if b2_hot { pl.border } else { pl.line }, 1.0 * s);
         p.text("+ Add folder", &p.f.center, b2, pl.text);
         v.hits.push((b2, Hit::GalAddFolder));
+        p.text(
+            "Ctrl+O Open  \u{00B7}  Space Quick Look  \u{00B7}  Ctrl+Click Compare",
+            &p.f.center,
+            rect(card.left + 16.0 * s, card.bottom - 38.0 * s, card.right - 16.0 * s, card.bottom - 12.0 * s),
+            pl.muted,
+        );
         v.gallery_max_scroll = 0.0;
         return;
     }
@@ -1515,6 +1674,7 @@ fn paint_quick_look(p: &P, pl: &Pal, v: &mut View, gi: usize, cw: f32, ch: f32) 
     let card_h = (ch * 0.84).clamp(240.0 * s, 820.0 * s);
     let cr = rect((cw - card_w) * 0.5, (ch - card_h) * 0.5, (cw + card_w) * 0.5, (ch + card_h) * 0.5);
     p.fill(cr, 12.0 * s, pl.bar);
+    p.stroke(cr, 12.0 * s, pl.border, 1.0 * s);
     let hdr_h = 44.0 * s;
     let fname = super::img::name_of(&item.path);
     p.text(fname, &p.f.title, rect(cr.left + 16.0 * s, cr.top, cr.right - 96.0 * s, cr.top + hdr_h), pl.text);
@@ -1593,13 +1753,13 @@ fn paint_compare_view(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
 /// Top toolbar for built-in Windows 11 Photos-style Image Editor.
 fn paint_editor_toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     let s = v.scale;
-    let acc = crate::canvas::accent(v.dark);
-    let on_acc = if v.dark { gray(0.05) } else { gray(1.0) };
     let top = 7.0 * s;
     let bot = (BAR - 7.0) * s;
 
     let cancel_r = rect(12.0 * s, top, 102.0 * s, bot);
-    p.fill(cancel_r, 6.0 * s, if v.hot == Some(Hit::EditCancel) { pl.hover } else { pl.canvas });
+    let cancel_hot = v.hot == Some(Hit::EditCancel);
+    p.fill(cancel_r, 6.0 * s, if cancel_hot { pl.hover } else { pl.pill });
+    p.stroke(cancel_r, 6.0 * s, if cancel_hot { pl.border } else { pl.line }, 1.0 * s);
     p.glyph('\u{E72B}', rect(cancel_r.left + 6.0 * s, cancel_r.top, cancel_r.left + 28.0 * s, cancel_r.bottom), pl.text);
     p.text("Cancel", &p.f.text, rect(cancel_r.left + 30.0 * s, cancel_r.top, cancel_r.right - 6.0 * s, cancel_r.bottom), pl.text);
     v.hits.push((cancel_r, Hit::EditCancel));
@@ -1616,13 +1776,15 @@ fn paint_editor_toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
         let active = v.edit_tab == tab;
         let hit = Hit::EditTab(tab);
         if active {
-            p.fill(r, 6.0 * s, rgba(acc.r, acc.g, acc.b, 0.20));
-            p.fill(rect(r.left + 12.0 * s, r.bottom - 2.5 * s, r.right - 12.0 * s, r.bottom), 1.0, acc);
+            p.fill(r, 6.0 * s, pl.accent_soft);
+            p.stroke(r, 6.0 * s, pl.accent, 1.0 * s);
+            p.fill(rect(r.left + 12.0 * s, r.bottom - 2.5 * s, r.right - 12.0 * s, r.bottom), 1.0, pl.accent);
         } else if v.hot == Some(hit) {
             p.fill(r, 6.0 * s, pl.hover);
+            p.stroke(r, 6.0 * s, pl.line, 1.0 * s);
         }
-        p.glyph(g, rect(r.left + 6.0 * s, r.top, r.left + 26.0 * s, r.bottom), if active { acc } else { pl.text });
-        p.text(lbl, &p.f.text, rect(r.left + 28.0 * s, r.top, r.right - 6.0 * s, r.bottom), if active { acc } else { pl.text });
+        p.glyph(g, rect(r.left + 6.0 * s, r.top, r.left + 26.0 * s, r.bottom), if active { pl.accent } else { pl.text });
+        p.text(lbl, &p.f.text, rect(r.left + 28.0 * s, r.top, r.right - 6.0 * s, r.bottom), if active { pl.accent } else { pl.text });
         v.hits.push((r, hit));
         tx += tw + 6.0 * s;
     }
@@ -1630,14 +1792,16 @@ fn paint_editor_toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     let mut rx = cw - 12.0 * s;
     let save_w = 78.0 * s;
     let save_r = rect(rx - save_w, top, rx, bot);
-    p.fill(save_r, 6.0 * s, acc);
-    p.text("Save", &p.f.center, save_r, on_acc);
+    p.fill(save_r, 6.0 * s, if v.hot == Some(Hit::EditSave) { pl.accent_hover } else { pl.accent });
+    p.text("Save", &p.f.center, save_r, pl.accent_ink);
     v.hits.push((save_r, Hit::EditSave));
     rx = save_r.left - 8.0 * s;
 
     let copy_w = 104.0 * s;
     let copy_r = rect(rx - copy_w, top, rx, bot);
-    p.fill(copy_r, 6.0 * s, if v.hot == Some(Hit::EditSaveCopy) { pl.hover } else { pl.canvas });
+    let copy_hot = v.hot == Some(Hit::EditSaveCopy);
+    p.fill(copy_r, 6.0 * s, if copy_hot { pl.hover } else { pl.pill });
+    p.stroke(copy_r, 6.0 * s, if copy_hot { pl.border } else { pl.line }, 1.0 * s);
     p.text("Save a copy", &p.f.center, copy_r, pl.text);
     v.hits.push((copy_r, Hit::EditSaveCopy));
     rx = copy_r.left - 8.0 * s;
@@ -1645,8 +1809,10 @@ fn paint_editor_toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     let reset_w = 68.0 * s;
     if rx - reset_w > tx + 8.0 * s {
         let reset_r = rect(rx - reset_w, top, rx, bot);
-        p.fill(reset_r, 6.0 * s, if v.hot == Some(Hit::EditReset) { pl.hover } else { pl.canvas });
-        p.text("Reset", &p.f.center, reset_r, if v.edit_params.is_dirty() { pl.text } else { pl.dim });
+        let reset_hot = v.hot == Some(Hit::EditReset);
+        p.fill(reset_r, 6.0 * s, if reset_hot { pl.hover } else { pl.pill });
+        p.stroke(reset_r, 6.0 * s, if reset_hot { pl.border } else { pl.line }, 1.0 * s);
+        p.text("Reset", &p.f.center, reset_r, if v.edit_params.is_dirty() { pl.text } else { pl.muted });
         v.hits.push((reset_r, Hit::EditReset));
     }
 }

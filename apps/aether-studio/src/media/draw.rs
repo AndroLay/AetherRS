@@ -22,48 +22,40 @@ struct Pal {
     off: D2D1_COLOR_F,
     hover: D2D1_COLOR_F,
     press: D2D1_COLOR_F,
+    pill: D2D1_COLOR_F,
     line: D2D1_COLOR_F,
+    border: D2D1_COLOR_F,
     panel: D2D1_COLOR_F,
     tile: D2D1_COLOR_F,
     track: D2D1_COLOR_F,
-    ring: D2D1_COLOR_F,
     float: D2D1_COLOR_F,
+    accent: D2D1_COLOR_F,
+    accent_hover: D2D1_COLOR_F,
+    accent_soft: D2D1_COLOR_F,
+    accent_ink: D2D1_COLOR_F,
 }
 
 fn pal(dark: bool) -> Pal {
     let th = aether_ui::ThemeTokens::for_mode(dark);
-    if dark {
-        Pal {
-            bg: th.bg_bottom.to_d2d(),
-            bar: th.sidebar_bg.to_d2d(),
-            text: th.text_primary.to_d2d(),
-            dim: th.text_secondary.to_d2d(),
-            off: th.text_muted.to_d2d(),
-            hover: th.card_hover.to_d2d(),
-            press: th.pill_bg.to_d2d(),
-            line: th.sidebar_border.to_d2d(),
-            panel: th.card_bg.to_d2d(),
-            tile: rgba(0.11, 0.12, 0.19, 1.0),
-            track: rgba(1.0, 1.0, 1.0, 0.28),
-            ring: th.card_border.to_d2d(),
-            float: th.glass_bg.to_d2d(),
-        }
-    } else {
-        Pal {
-            bg: th.bg_bottom.to_d2d(),
-            bar: th.sidebar_bg.to_d2d(),
-            text: th.text_primary.to_d2d(),
-            dim: th.text_secondary.to_d2d(),
-            off: th.text_muted.to_d2d(),
-            hover: th.card_hover.to_d2d(),
-            press: th.pill_bg.to_d2d(),
-            line: th.sidebar_border.to_d2d(),
-            panel: th.card_bg.to_d2d(),
-            tile: rgba(0.90, 0.92, 0.97, 1.0),
-            track: rgba(0.0, 0.0, 0.0, 0.24),
-            ring: th.card_border.to_d2d(),
-            float: th.glass_bg.to_d2d(),
-        }
+    Pal {
+        bg: th.bg_bottom.to_d2d(),
+        bar: th.sidebar_bg.to_d2d(),
+        text: th.text_primary.to_d2d(),
+        dim: th.text_secondary.to_d2d(),
+        off: th.text_muted.to_d2d(),
+        hover: th.card_hover.to_d2d(),
+        press: th.pill_hover.to_d2d(),
+        pill: th.pill_bg.to_d2d(),
+        line: th.sidebar_border.to_d2d(),
+        border: th.glass_border.to_d2d(),
+        panel: th.card_bg.to_d2d(),
+        tile: if dark { rgba(0.11, 0.12, 0.19, 1.0) } else { rgba(0.90, 0.92, 0.97, 1.0) },
+        track: if dark { rgba(1.0, 1.0, 1.0, 0.24) } else { rgba(0.0, 0.0, 0.0, 0.22) },
+        float: th.glass_bg.to_d2d(),
+        accent: th.accent.to_d2d(),
+        accent_hover: th.accent_hover.to_d2d(),
+        accent_soft: th.accent_soft.to_d2d(),
+        accent_ink: th.accent_ink.to_d2d(),
     }
 }
 
@@ -150,10 +142,21 @@ fn places(p: &Player) -> Vec<Item> {
     p.hits.iter().filter_map(one).collect()
 }
 
-fn button(p: &mut Player, pen: &Pen, pl: &Pal, r: D2D_RECT_F, hit: Hit, g: char, color: D2D1_COLOR_F, enabled: bool) {
+fn button(p: &mut Player, pen: &Pen, pl: &Pal, r: D2D_RECT_F, hit: Hit, g: char, color: D2D1_COLOR_F, enabled: bool, active: bool) {
     let s = p.scale;
-    if enabled && p.hot == Some(hit) {
-        pen.fill(r, 4.0 * s, if p.pressed == Some(hit) { pl.press } else { pl.hover });
+    let rad = 6.0 * s;
+    let hot = enabled && p.hot == Some(hit);
+    let pressed = hot && p.pressed == Some(hit);
+    if active {
+        pen.fill(r, rad, if pressed { pl.press } else { pl.accent_soft });
+        pen.stroke(r, rad, pl.accent, 1.0 * s);
+        pen.fill(rect(r.left + 11.0 * s, r.bottom - 2.5 * s, r.right - 11.0 * s, r.bottom), 1.25 * s, pl.accent);
+    } else if pressed {
+        pen.fill(r, rad, pl.press);
+        pen.stroke(r, rad, pl.border, 1.0 * s);
+    } else if hot {
+        pen.fill(r, rad, pl.hover);
+        pen.stroke(r, rad, pl.line, 1.0 * s);
     }
     pen.glyph(g, &pen.f.icon, r, if enabled { color } else { pl.off });
     if enabled {
@@ -175,29 +178,45 @@ fn volume_glyph(p: &Player) -> char {
     }
 }
 
-/// A slider: track, filled part, and thumb. Returns the track rectangle.
-fn slider(p: &Player, pen: &Pen, pl: &Pal, l: f32, r: f32, cy: f32, frac: f64, hot: bool, acc: D2D1_COLOR_F) -> D2D_RECT_F {
+/// A slider: track, filled part, and thumb with crisp hover expansion and layered contrast. Returns the track rectangle.
+fn slider(p: &Player, pen: &Pen, pl: &Pal, l: f32, r: f32, cy: f32, frac: f64, hot: bool, enabled: bool) -> D2D_RECT_F {
     let s = p.scale;
-    let track = rect(l, cy - 2.0 * s, r.max(l + 1.0), cy + 2.0 * s);
-    pen.fill(track, 2.0 * s, pl.track);
+    let half_h = if hot { 3.0 * s } else { 2.0 * s };
+    let track = rect(l, cy - half_h, r.max(l + 1.0), cy + half_h);
+    pen.fill(track, half_h, pl.track);
     let x = l + (track.right - l) * frac.clamp(0.0, 1.0) as f32;
-    pen.fill(rect(l, track.top, x, track.bottom), 2.0 * s, acc);
-    pen.circle(x, cy, 9.0 * s, pl.ring);
-    pen.circle(x, cy, if hot { 6.0 * s } else { 5.0 * s }, acc);
+    let fill_c = if !enabled {
+        pl.off
+    } else if hot {
+        pl.accent_hover
+    } else {
+        pl.accent
+    };
+    if x > l + 0.5 {
+        pen.fill(rect(l, track.top, x, track.bottom), half_h, fill_c);
+    }
+    if enabled {
+        if hot {
+            pen.circle(x, cy, 10.5 * s, rgba(pl.accent.r, pl.accent.g, pl.accent.b, 0.28));
+        }
+        let outer = if hot { 7.5 * s } else { 6.0 * s };
+        let inner = if hot { 4.5 * s } else { 3.5 * s };
+        pen.circle(x, cy, outer, pl.text);
+        pen.circle_stroke(x, cy, outer, pl.border, 1.0 * s);
+        pen.circle(x, cy, inner, fill_c);
+    }
     track
 }
 
-fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: bool) {
+fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool) {
     let s = p.scale;
     let top = h - BAR * s;
     if video {
-        pen.vgrad(rect(0.0, top - 48.0 * s, w, h), rgba(0.0, 0.0, 0.0, 0.0), rgba(0.0, 0.0, 0.0, 0.78));
+        pen.vgrad(rect(0.0, top - 52.0 * s, w, h), rgba(0.0, 0.0, 0.0, 0.0), rgba(0.0, 0.0, 0.0, 0.84));
     } else {
         pen.fill(rect(0.0, top, w, h), 0.0, pl.bar);
         pen.fill(rect(0.0, top, w, top + 1.0), 0.0, pl.line);
     }
-    let acc = crate::canvas::accent(dark);
-    let on_acc = if dark { gray(0.0) } else { gray(1.0) };
     let has = !p.queue.is_empty();
     let dur = p.duration();
     let t = match p.drag {
@@ -205,74 +224,105 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: b
         _ => p.time(),
     };
 
-    // Seek row: elapsed, slider, length.
-    let sy = top + 26.0 * s;
-    let tw = 64.0 * s;
+    // Seek row: symmetric elapsed, slider, total duration.
+    let sy = top + 25.0 * s;
     let (left_t, right_t) = (clock(t), if dur > 0.0 { clock(dur) } else { "0:00".into() });
-    pen.text(&left_t, &pen.f.small, rect(20.0 * s, sy - 10.0 * s, 20.0 * s + tw, sy + 10.0 * s), pl.dim);
+    let lw = p.gpu.text_w(&left_t, &pen.f.small);
     let rw = p.gpu.text_w(&right_t, &pen.f.small);
-    pen.text(&right_t, &pen.f.small, rect(w - 20.0 * s - rw, sy - 10.0 * s, w - 20.0 * s + 2.0, sy + 10.0 * s), pl.dim);
+    let side = (lw.max(rw).max(38.0 * s) + 14.0 * s).min((w * 0.25).max(48.0 * s));
+    let track_l = 18.0 * s + side;
+    let track_r = (w - 18.0 * s - side).max(track_l + 24.0 * s);
+    pen.text(
+        &left_t,
+        &pen.f.small,
+        rect((track_l - 12.0 * s - lw).max(8.0 * s), sy - 10.0 * s, track_l - 10.0 * s, sy + 10.0 * s),
+        if dur > 0.0 { pl.text } else { pl.dim },
+    );
+    pen.text(
+        &right_t,
+        &pen.f.small,
+        rect(track_r + 12.0 * s, sy - 10.0 * s, (w - 8.0 * s).max(track_r + 14.0 * s), sy + 10.0 * s),
+        pl.dim,
+    );
     let seek_hot = p.hot == Some(Hit::Seek) || matches!(p.drag, Some((Hit::Seek, _)));
     let frac = if dur > 0.0 { t / dur } else { 0.0 };
-    p.seek_track = slider(p, pen, pl, 20.0 * s + tw, w - 20.0 * s - tw, sy, frac, seek_hot && dur > 0.0, acc);
+    p.seek_track = slider(p, pen, pl, track_l, track_r, sy, frac, seek_hot && dur > 0.0, dur > 0.0);
     if dur > 0.0 {
         let tr = p.seek_track;
-        p.hits.push((rect(tr.left - 8.0 * s, sy - 12.0 * s, tr.right + 8.0 * s, sy + 12.0 * s), Hit::Seek));
+        p.hits.push((rect(tr.left - 8.0 * s, sy - 13.0 * s, tr.right + 8.0 * s, sy + 13.0 * s), Hit::Seek));
     }
 
     // Transport buttons, centered.
-    let cy = top + 70.0 * s;
-    let (bw, pw, gap) = (40.0 * s, 44.0 * s, 8.0 * s);
+    let cy = top + 69.0 * s;
+    let (bw, pw, gap) = (38.0 * s, 46.0 * s, 8.0 * s);
     let total = 4.0 * bw + pw + 4.0 * gap;
     // Keep the centred group clear of the right-hand buttons (mute, queue, full screen, more) on narrow windows.
-    let right_w = 28.0 * s + 4.0 * bw;
+    let right_w = 38.0 * s + 4.0 * bw;
     let mut x = ((w - total) / 2.0).min(w - total - right_w - 8.0 * s).max(16.0 * s);
     let group_l = x;
     let sq = |x: f32, size: f32| rect(x, cy - size / 2.0, x + size, cy + size / 2.0);
-    let shuffle_c = if p.shuffle { acc } else { pl.text };
-    button(p, pen, pl, sq(x, bw), Hit::Shuffle, '\u{E8B1}', shuffle_c, true);
-    if p.shuffle {
-        pen.circle(x + bw / 2.0, cy + 15.0 * s, 2.0 * s, acc);
-    }
+    let shuffle_c = if p.shuffle { pl.accent } else { pl.text };
+    button(p, pen, pl, sq(x, bw), Hit::Shuffle, '\u{E8B1}', shuffle_c, true, p.shuffle);
     x += bw + gap;
-    button(p, pen, pl, sq(x, bw), Hit::Prev, '\u{E892}', pl.text, has);
+    button(p, pen, pl, sq(x, bw), Hit::Prev, '\u{E892}', pl.text, has, false);
     x += bw + gap;
     let pr = sq(x, pw);
-    let hot = p.hot == Some(Hit::Play);
-    let k = if hot { 0.9 } else { 1.0 };
-    pen.circle(x + pw / 2.0, cy, pw / 2.0, if has { rgba(acc.r * k, acc.g * k, acc.b * k, 1.0) } else { pl.off });
-    pen.glyph(if p.playing { '\u{E769}' } else { '\u{E768}' }, &pen.f.icon_big, pr, on_acc);
+    let hot = has && p.hot == Some(Hit::Play);
+    let pressed = hot && p.pressed == Some(Hit::Play);
+    let pcx = x + pw / 2.0;
+    if hot {
+        pen.circle(pcx, cy, pw / 2.0 + 3.5 * s, rgba(pl.accent.r, pl.accent.g, pl.accent.b, 0.24));
+    }
+    let play_bg = if !has {
+        pl.off
+    } else if pressed {
+        rgba(pl.accent.r * 0.85, pl.accent.g * 0.85, pl.accent.b * 0.85, 1.0)
+    } else if hot {
+        pl.accent_hover
+    } else {
+        pl.accent
+    };
+    pen.circle(pcx, cy, pw / 2.0, play_bg);
+    if has {
+        pen.circle_stroke(pcx, cy, pw / 2.0, rgba(1.0, 1.0, 1.0, 0.18), 1.0 * s);
+    }
+    let glyph_r = if p.playing {
+        pr
+    } else {
+        rect(pr.left + 1.5 * s, pr.top, pr.right + 1.5 * s, pr.bottom)
+    };
+    pen.glyph(if p.playing { '\u{E769}' } else { '\u{E768}' }, &pen.f.icon_big, glyph_r, pl.accent_ink);
     if has {
         p.hits.push((pr, Hit::Play));
     }
     x += pw + gap;
-    button(p, pen, pl, sq(x, bw), Hit::Next, '\u{E893}', pl.text, has);
+    button(p, pen, pl, sq(x, bw), Hit::Next, '\u{E893}', pl.text, has, false);
     x += bw + gap;
     let (rg, rc) = match p.repeat {
         Repeat::Off => ('\u{E8EE}', pl.text),
-        Repeat::All => ('\u{E8EE}', acc),
-        Repeat::One => ('\u{E8ED}', acc),
+        Repeat::All => ('\u{E8EE}', pl.accent),
+        Repeat::One => ('\u{E8ED}', pl.accent),
     };
-    button(p, pen, pl, sq(x, bw), Hit::Repeat, rg, rc, true);
-    if p.repeat != Repeat::Off {
-        pen.circle(x + bw / 2.0, cy + 15.0 * s, 2.0 * s, acc);
-    }
+    button(p, pen, pl, sq(x, bw), Hit::Repeat, rg, rc, true, p.repeat != Repeat::Off);
     let group_r = x + bw;
 
-    // Right side: volume, queue, full screen, more.
+    // Right side: volume cluster | divider | queue, full screen, more.
     let mut rx = w - 16.0 * s - bw;
-    button(p, pen, pl, sq(rx, bw), Hit::More, '\u{E712}', pl.text, true);
+    button(p, pen, pl, sq(rx, bw), Hit::More, '\u{E712}', pl.text, true, false);
     rx -= bw + 4.0 * s;
-    button(p, pen, pl, sq(rx, bw), Hit::Full, if p.full { '\u{E73F}' } else { '\u{E740}' }, pl.text, true);
+    button(p, pen, pl, sq(rx, bw), Hit::Full, if p.full { '\u{E73F}' } else { '\u{E740}' }, if p.full { pl.accent } else { pl.text }, true, p.full);
     rx -= bw + 4.0 * s;
-    if p.queue_open {
-        pen.fill(sq(rx, bw), 4.0 * s, pl.hover);
-    }
-    button(p, pen, pl, sq(rx, bw), Hit::Queue, '\u{E8FD}', if p.queue_open { acc } else { pl.text }, true);
-    let vol_w = 96.0 * s;
+    button(p, pen, pl, sq(rx, bw), Hit::Queue, '\u{E8FD}', if p.queue_open { pl.accent } else { pl.text }, true, p.queue_open);
+
+    // Clean vertical divider between utility controls and volume cluster.
+    let div_x = rx - 8.0 * s;
+    pen.fill(rect(div_x, cy - 12.0 * s, div_x + 1.0 * s, cy + 12.0 * s), 0.0, pl.line);
+    rx = div_x - 8.0 * s;
+
+    let vol_w = 92.0 * s;
     let room = rx - group_r;
-    if room > vol_w + bw + 40.0 * s {
-        let vr = rx - 12.0 * s;
+    if room > vol_w + bw + 24.0 * s {
+        let vr = rx - 4.0 * s;
         let vl = vr - vol_w;
         let vhot = p.hot == Some(Hit::Volume) || matches!(p.drag, Some((Hit::Volume, _)));
         let vf = match p.drag {
@@ -280,31 +330,32 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: b
             _ if p.muted => 0.0,
             _ => p.volume,
         };
-        p.vol_track = slider(p, pen, pl, vl, vr, cy, vf, vhot, acc);
+        p.vol_track = slider(p, pen, pl, vl, vr, cy, vf, vhot, true);
         p.hits.push((rect(vl - 8.0 * s, cy - 14.0 * s, vr + 8.0 * s, cy + 14.0 * s), Hit::Volume));
-        rx = vl - 12.0 * s - bw;
+        rx = vl - 10.0 * s - bw;
     } else {
-        rx -= bw + 4.0 * s;
+        rx -= bw;
         p.vol_track = D2D_RECT_F::default();
     }
     let vg = volume_glyph(p);
-    button(p, pen, pl, sq(rx, bw), Hit::Mute, vg, pl.text, true);
+    button(p, pen, pl, sq(rx, bw), Hit::Mute, vg, if p.muted { pl.accent } else { pl.text }, true, p.muted);
 
     // Left side: art and what is playing.
     let lx = 16.0 * s;
     let left_max = group_l - 24.0 * s;
     if has && left_max - lx > 140.0 * s {
-        let a = rect(lx, cy - 24.0 * s, lx + 48.0 * s, cy + 24.0 * s);
+        let a = rect(lx, cy - 23.0 * s, lx + 46.0 * s, cy + 23.0 * s);
         match &p.art {
             Some(b) => pen.image(b, a, true),
             None => {
-                pen.fill(a, 4.0 * s, pl.tile);
+                pen.fill(a, 6.0 * s, pl.tile);
                 pen.glyph(if p.has_video { '\u{E714}' } else { '\u{E8D6}' }, &pen.f.icon, a, pl.dim);
             }
         }
+        pen.stroke(a, 6.0 * s, pl.line, 1.0 * s);
         if let Some(path) = p.current().map(str::to_string) {
             let tags = p.tags.get(&path).clone();
-            let tl = lx + 60.0 * s;
+            let tl = lx + 58.0 * s;
             let line2 = tags.line2();
             if line2.is_empty() {
                 pen.text(crate::lang::keep(&tags.title), &pen.f.title, rect(tl, cy - 12.0 * s, left_max, cy + 12.0 * s), pl.text);
@@ -358,29 +409,35 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
 
     let ref_w = 34.0 * s;
     let ref_r = rect(rx - ref_w, btn_t, rx, btn_b);
-    pen.fill(ref_r, 6.0 * s, if p.hot == Some(Hit::LibRefresh) { pl.hover } else { pl.bg });
+    let ref_hot = p.hot == Some(Hit::LibRefresh);
+    pen.fill(ref_r, 6.0 * s, if ref_hot { pl.hover } else { pl.pill });
+    pen.stroke(ref_r, 6.0 * s, if ref_hot { pl.border } else { pl.line }, 1.0 * s);
     pen.glyph('\u{E72C}', &pen.f.icon, ref_r, pl.text);
     p.hits.push((ref_r, Hit::LibRefresh));
     rx = ref_r.left - 8.0 * s;
 
     let addf_w = 108.0 * s;
     let addf_r = rect(rx - addf_w, btn_t, rx, btn_b);
-    pen.fill(addf_r, 6.0 * s, if p.hot == Some(Hit::LibAddFolder) { pl.hover } else { pl.bg });
+    let addf_hot = p.hot == Some(Hit::LibAddFolder);
+    pen.fill(addf_r, 6.0 * s, if addf_hot { pl.hover } else { pl.pill });
+    pen.stroke(addf_r, 6.0 * s, if addf_hot { pl.border } else { pl.line }, 1.0 * s);
     pen.text("+ Add folder", &pen.f.center, addf_r, pl.text);
     p.hits.push((addf_r, Hit::LibAddFolder));
     rx = addf_r.left - 8.0 * s;
 
     let open_w = 96.0 * s;
     let open_r = rect(rx - open_w, btn_t, rx, btn_b);
-    pen.fill(open_r, 6.0 * s, if p.hot == Some(Hit::OpenFile) { rgba(acc.r * 0.9, acc.g * 0.9, acc.b * 0.9, 1.0) } else { acc });
-    pen.text("Open file", &pen.f.center, open_r, on_acc);
+    pen.fill(open_r, 6.0 * s, if p.hot == Some(Hit::OpenFile) { pl.accent_hover } else { pl.accent });
+    pen.text("Open file", &pen.f.center, open_r, pl.accent_ink);
     p.hits.push((open_r, Hit::OpenFile));
     rx = open_r.left - 8.0 * s;
 
     if super::win::has_saved_queue() && rx > area.left + 320.0 * s {
         let res_w = 100.0 * s;
         let res_r = rect(rx - res_w, btn_t, rx, btn_b);
-        pen.fill(res_r, 6.0 * s, if p.hot == Some(Hit::ResumeLast) { pl.hover } else { pl.bg });
+        let res_hot = p.hot == Some(Hit::ResumeLast);
+        pen.fill(res_r, 6.0 * s, if res_hot { pl.hover } else { pl.pill });
+        pen.stroke(res_r, 6.0 * s, if res_hot { pl.border } else { pl.line }, 1.0 * s);
         pen.text("Resume last", &pen.f.center, res_r, pl.text);
         p.hits.push((res_r, Hit::ResumeLast));
     }
@@ -486,23 +543,49 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
     let grid_w = (vp.right - vp.left - pad * 2.0 - 10.0 * s).max(180.0 * s);
 
     if items.is_empty() {
+        let mx = (vp.left + vp.right) * 0.5;
         let cy = (vp.top + vp.bottom) * 0.5;
+        let card_w = (470.0 * s).min((vp.right - vp.left - 32.0 * s).max(240.0 * s));
+        let card_h = 228.0 * s;
+        let card = rect(mx - card_w * 0.5, cy - card_h * 0.5, mx + card_w * 0.5, cy + card_h * 0.5);
+        pen.fill(card, 12.0 * s, pl.panel);
+        pen.stroke(card, 12.0 * s, pl.border, 1.0 * s);
+
+        let badge = rect(mx - 28.0 * s, card.top + 22.0 * s, mx + 28.0 * s, card.top + 78.0 * s);
+        pen.fill(badge, 14.0 * s, pl.accent_soft);
+        pen.glyph(
+            if p.lib_tab == super::MediaTab::Music { '\u{E8D6}' } else { '\u{E714}' },
+            &pen.f.icon_big,
+            badge,
+            pl.accent,
+        );
+
         let msg = if p.lib_tab == super::MediaTab::Recent {
             "No recently played files yet."
         } else {
-            "No media found here. Drop a video or audio file, or click + Add folder."
+            "Drop a video or audio file here, or add a media folder."
         };
-        pen.glyph('\u{E714}', &pen.f.icon_huge, rect(vp.left, cy - 86.0 * s, vp.right, cy - 22.0 * s), pl.dim);
-        pen.text(msg, &pen.f.center, rect(vp.left + 24.0 * s, cy - 12.0 * s, vp.right - 24.0 * s, cy + 16.0 * s), pl.text);
-        let mx = (vp.left + vp.right) * 0.5;
-        let b1 = rect(mx - 116.0 * s, cy + 28.0 * s, mx - 6.0 * s, cy + 62.0 * s);
-        pen.fill(b1, 6.0 * s, acc);
-        pen.text("Open file", &pen.f.center, b1, on_acc);
+        pen.text(msg, &pen.f.center, rect(card.left + 20.0 * s, card.top + 88.0 * s, card.right - 20.0 * s, card.top + 114.0 * s), pl.text);
+
+        let b1 = rect(mx - 118.0 * s, card.top + 126.0 * s, mx - 6.0 * s, card.top + 160.0 * s);
+        pen.fill(b1, 6.0 * s, if p.hot == Some(Hit::OpenFile) { pl.accent_hover } else { pl.accent });
+        pen.text("Open file", &pen.f.center, b1, pl.accent_ink);
         p.hits.push((b1, Hit::OpenFile));
-        let b2 = rect(mx + 6.0 * s, cy + 28.0 * s, mx + 116.0 * s, cy + 62.0 * s);
-        pen.fill(b2, 6.0 * s, pl.panel);
+
+        let b2 = rect(mx + 6.0 * s, card.top + 126.0 * s, mx + 118.0 * s, card.top + 160.0 * s);
+        let b2_hot = p.hot == Some(Hit::LibAddFolder);
+        pen.fill(b2, 6.0 * s, if b2_hot { pl.hover } else { pl.pill });
+        pen.stroke(b2, 6.0 * s, if b2_hot { pl.border } else { pl.line }, 1.0 * s);
         pen.text("+ Add folder", &pen.f.center, b2, pl.text);
         p.hits.push((b2, Hit::LibAddFolder));
+
+        pen.fill(rect(card.left + 24.0 * s, card.bottom - 44.0 * s, card.right - 24.0 * s, card.bottom - 43.0 * s), 0.0, pl.line);
+        pen.text(
+            "Ctrl+O Open  \u{00B7}  Space Play/Pause  \u{00B7}  M Mute  \u{00B7}  F11 Full screen",
+            &pen.f.center,
+            rect(card.left + 16.0 * s, card.bottom - 38.0 * s, card.right - 16.0 * s, card.bottom - 12.0 * s),
+            pl.dim,
+        );
         p.lib_grid_max_scroll = 0.0;
         return;
     }
@@ -765,13 +848,22 @@ fn now_playing(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
     match &p.art {
         Some(b) => pen.image(b, a, true),
         None => {
-            pen.fill(a, 8.0 * s, pl.tile);
+            pen.fill(a, 10.0 * s, pl.tile);
             pen.glyph('\u{E8D6}', &pen.f.icon_huge, a, pl.dim);
         }
     }
+    pen.stroke(a, 10.0 * s, pl.border, 1.0 * s);
     let ty = a.bottom + 24.0 * s;
     pen.text(crate::lang::keep(&tags.title), &pen.f.big_title, rect(area.left + 24.0 * s, ty, area.right - 24.0 * s, ty + 40.0 * s), pl.text);
     pen.text(crate::lang::keep(&tags.line2()), &pen.f.center, rect(area.left + 24.0 * s, ty + 40.0 * s, area.right - 24.0 * s, ty + 64.0 * s), pl.dim);
+    if area.bottom - (ty + 68.0 * s) >= 34.0 * s {
+        pen.text(
+            "Space Play/Pause  \u{00B7}  Left/Right Seek  \u{00B7}  M Mute  \u{00B7}  Ctrl+Q Queue",
+            &pen.f.center,
+            rect(area.left + 24.0 * s, area.bottom - 30.0 * s, area.right - 24.0 * s, area.bottom - 10.0 * s),
+            pl.off,
+        );
+    }
 }
 
 fn error(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F, msg: &str) {
@@ -910,7 +1002,8 @@ fn float_label(p: &Player, pen: &Pen, pl: &Pal, text: &str, cx: f32, bottom: f32
     let tw = p.gpu.text_w(text, &pen.f.small) + 20.0 * s;
     let l = (cx - tw / 2.0).clamp(4.0 * s, (w - tw - 4.0 * s).max(4.0 * s));
     let r = rect(l, bottom - 28.0 * s, l + tw, bottom);
-    pen.fill(r, 4.0 * s, pl.float);
+    pen.fill(r, 6.0 * s, pl.float);
+    pen.stroke(r, 6.0 * s, pl.border, 1.0 * s);
     pen.text(text, &pen.f.small, rect(r.left + 10.0 * s, r.top, r.right, r.bottom), pl.text);
 }
 
@@ -1009,7 +1102,7 @@ pub fn paint(p: &mut Player) {
         library_panel(p, &pen, &pl, w, if video && !bar_on { h } else { bar_top }, dark);
     }
     if bar_on {
-        bar(p, &pen, &pl, w, h, video, dark);
+        bar(p, &pen, &pl, w, h, video);
     }
     // Unified AetherRS Settings-style vector caption buttons (─ □ ×) from `aether-ui`:
     // always drawn on top of Library/Audio/Video HUD (hidden 100% when video HUD fades).
@@ -1078,7 +1171,8 @@ pub fn paint(p: &mut Player) {
         let tw = p.gpu.text_w(&t, &f.text) + 32.0 * s;
         let cx = area.right / 2.0;
         let r = rect(cx - tw / 2.0, 24.0 * s, cx + tw / 2.0, 64.0 * s);
-        pen.fill(r, 6.0 * s, pl.float);
+        pen.fill(r, 8.0 * s, pl.float);
+        pen.stroke(r, 8.0 * s, pl.border, 1.0 * s);
         pen.text(&t, &f.center, r, pl.text);
     }
     if let Some(at) = uia::offer(p.hwnd, 0.0, 1.0, || places(p)) {

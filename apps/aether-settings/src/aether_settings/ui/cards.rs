@@ -8,9 +8,10 @@ impl App {
     pub(super) fn draw_account_hero(&self, e: usize, x0: f32, x1: f32, y: f32) {
         let p = self.pal;
         let rh = self.heights[e];
-        let card_r = rf(x0 + 4.0, y + 4.0, x1 - 4.0, y + rh - 4.0);
-        self.fill(card_r, 12.0, p.card);
-        self.stroke(card_r, 12.0, p.line, 1.0);
+        let card_r = rf(x0, y, x1, y + rh);
+        if self.guide_target_entry() == Some(e) {
+            self.stroke(rf(card_r.left + 2.0, card_r.top + 2.0, card_r.right - 2.0, card_r.bottom - 2.0), 12.0, p.accent, 2.0);
+        }
 
         let acc = model::win_parity::query_account();
         let initial: String = acc
@@ -20,31 +21,34 @@ impl App {
             .map(|c| c.to_uppercase().to_string())
             .unwrap_or_else(|| "U".into());
 
-        // Circular Fluent avatar on the left
+        // Circular Obsidian avatar on the left
         let av_s = 68.0;
         let av_l = card_r.left + 20.0;
         let av_t = card_r.top + (card_r.bottom - card_r.top - av_s) * 0.5;
         let av_r = rf(av_l, av_t, av_l + av_s, av_t + av_s);
-        self.fill(av_r, av_s * 0.5, alpha(p.accent, 0.92));
-        self.stroke(av_r, av_s * 0.5, alpha(p.accent, 0.35), 2.5);
-        self.text(&initial, &self.fonts.title, rf(av_l + 22.0, av_t + 16.0, av_l + av_s - 4.0, av_t + av_s - 10.0), D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+        self.glow(av_r, av_s * 0.5, 1.0);
+        self.stroke(rf(av_l + 0.5, av_t + 0.5, av_l + av_s - 0.5, av_t + av_s - 0.5), av_s * 0.5 - 0.5, alpha(p.on_accent, 0.28), 1.5);
+        let iw = self.text_w(&initial, &self.fonts.title);
+        let ix = av_l + ((av_s - iw) * 0.5).max(0.0);
+        self.text(&initial, &self.fonts.title, rf(ix, av_t, av_l + av_s, av_t + av_s), p.on_accent);
 
         // Identity details on the right
         let tx = av_l + av_s + 20.0;
         let tr = card_r.right - 20.0;
-        self.text(&acc.username, &self.fonts.title, rf(tx, card_r.top + 18.0, tr, card_r.top + 50.0), p.text);
+        self.text(&acc.username, &self.fonts.title, rf(tx, card_r.top + 16.0, tr, card_r.top + 48.0), p.text);
         let sub = format!("{} \\ {}  \u{00B7}  Local account", acc.computer, acc.username);
-        self.text(&sub, &self.fonts.small, rf(tx, card_r.top + 50.0, tr, card_r.top + 70.0), p.sub);
+        self.text(&sub, &self.fonts.small, rf(tx, card_r.top + 48.0, tr, card_r.top + 68.0), p.sub);
 
         // Privilege badge pill (Administrator vs Standard user)
         let (role_lbl, role_col) = if acc.is_admin {
-            ("Administrator", rgb(34, 158, 92))
+            ("Administrator", p.ok)
         } else {
             ("Standard user", p.accent)
         };
-        let bw = 108.0;
+        let bw = self.text_w(role_lbl, &self.fonts.center) + 22.0;
         let br = rf(tx, card_r.top + 74.0, tx + bw, card_r.top + 96.0);
-        self.fill(br, 6.0, alpha(role_col, 0.14));
+        self.fill(br, 11.0, alpha(role_col, if self.dark { 0.16 } else { 0.12 }));
+        self.stroke(rf(br.left + 0.5, br.top + 0.5, br.right - 0.5, br.bottom - 0.5), 10.5, alpha(role_col, 0.35), 1.0);
         self.text(role_lbl, &self.fonts.center, br, role_col);
     }
 
@@ -151,9 +155,10 @@ impl App {
         let br = rf(cx + 2.0, r.top + 28.0, r.right - 12.0, r.top + 60.0);
         let hit = Hit::AppMgrOpt(3, 0);
         let k = self.heat(hit);
-        self.fill(br, 9.0, mix(alpha(p.accent, if self.dark { 0.22 } else { 0.14 }), alpha(p.accent, 0.34), k));
-        self.stroke(br, 9.0, alpha(p.accent, 0.55 + 0.35 * k), 1.0);
-        self.text("+ Install (WinGet)", &self.fonts.pill, br, p.accent);
+        self.glow(br, 9.0, 1.0);
+        self.fill(br, 9.0, D2D1_COLOR_F { a: 0.12 * k, ..p.on_accent });
+        self.stroke(rf(br.left + 0.5, br.top + 0.5, br.right - 0.5, br.bottom - 0.5), 8.5, alpha(p.on_accent, 0.22), 1.0);
+        self.text("+ Install (WinGet)", &self.fonts.pill, br, p.on_accent);
         self.push_hit(hit, br);
     }
 
@@ -242,7 +247,7 @@ impl App {
         // Col 6: Uninstall button
         let br = rf(c_act.0 + 6.0, cy - 15.0, c_act.1, cy + 15.0);
         self.fill(br, 8.0, mix(p.btn, p.btn_hot, warm));
-        self.stroke(rf(br.left + 0.5, br.top + 0.5, br.right - 0.5, br.bottom - 0.5), 7.5, p.line, 1.0);
+        self.stroke(rf(br.left + 0.5, br.top + 0.5, br.right - 0.5, br.bottom - 0.5), 7.5, mix(p.line, alpha(p.accent, 0.45), warm), 1.0);
         self.text("Uninstall", &self.fonts.pill, br, p.text);
     }
 }

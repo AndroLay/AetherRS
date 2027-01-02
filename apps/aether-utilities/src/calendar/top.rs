@@ -3,7 +3,7 @@
 use aether_core::lang::tr;
 use aether_ui::{ButtonKind, FontSpec, IconId, Rect, Size};
 
-use super::paint::{Hit, Painter, View, SMALL_MIDDLE};
+use super::paint::{Hit, Painter, View, SMALL_SEMI_MIDDLE};
 use super::when::{self, Form};
 use super::{hours, tasks, App};
 
@@ -62,6 +62,7 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
     right -= 34.0 + 10.0;
     let all = Rect::new(right - one * VIEWS.len() as f32 - 6.0, y, one * VIEWS.len() as f32 + 6.0, high);
     p.dc.fill_rounded(all, th.radius_control, th.pill_bg);
+    p.dc.stroke_rounded(all, th.radius_control, th.card_border, 1.0);
     for (i, (view, text)) in VIEWS.into_iter().enumerate() {
         let r = Rect::new(all.x + 3.0 + one * i as f32, y + 3.0, one, high - 6.0);
         p.choice(r, &tr(text), app.view == view, Hit::View(view));
@@ -77,7 +78,8 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
         let pill = Rect::new(x + p.dc.measure_text_width(&title, FontSpec::heading()) + 14.0, y + 6.0, wide, high - 12.0);
         if pill.right() < all.x - 10.0 {
             p.dc.fill_rounded(pill, pill.h * 0.5, th.accent_soft);
-            p.text(&label, pill, SMALL_MIDDLE, th.text_primary);
+            p.dc.stroke_rounded(pill, pill.h * 0.5, th.accent.with_alpha(0.42), 1.0);
+            p.text(&label, pill, SMALL_SEMI_MIDDLE, th.text_primary);
         }
     }
 }

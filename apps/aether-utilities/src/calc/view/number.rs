@@ -11,7 +11,7 @@ use crate::canvas::{Color, Rect};
 impl AppState {
     pub(super) fn paint_number(&mut self, p: &mut Pen) {
         let c = p.c;
-        let Colors { text, sub, fn_bg, card_bg, .. } = p.colors;
+        let Colors { dark, text, sub, border, border_hov, fn_bg, fn_hov, card_bg, .. } = p.colors;
         let Fonts { f_mode, f_expr, f_big, f_med, f_sub, .. } = p.fonts;
         let calc_w = p.calc_w;
         let main_hover = p.hover;
@@ -23,10 +23,14 @@ impl AppState {
 
         let disp_rect = Rect { left: PAD, top: 66.0, right: calc_w - PAD, bottom: 122.0 };
         if self.edit_caret.is_some() {
-            c.fill(disp_rect, 6.0, card_bg);
-            c.stroke(disp_rect, 6.0, self.accent, 1.5);
+            c.fill(disp_rect, 8.0, card_bg);
+            c.stroke(disp_rect, 8.0, self.accent, 1.5);
         } else if main_hover == Some(BtnAct::ClickDisplay) {
-            c.fill(disp_rect, 6.0, fn_bg);
+            c.fill(disp_rect, 8.0, fn_bg);
+            c.stroke(disp_rect, 8.0, border_hov, 1.0);
+        } else {
+            c.fill(disp_rect, 8.0, Color { a: if dark { 0.03 } else { 0.45 }, ..card_bg });
+            c.stroke(disp_rect, 8.0, border, 1.0);
         }
         let big_font = if disp.len() > 14 { f_med } else { f_big };
         let dw = c.text_w(&disp, big_font);
@@ -59,15 +63,18 @@ impl AppState {
                 let y = 126.0 + i as f32 * 23.0;
                 let r = Rect { left: PAD, top: y, right: calc_w - PAD, bottom: y + 21.0 };
                 let active = self.eng.radix == *rad;
-                if main_hover == Some(BtnAct::Radix(*rad)) {
-                    c.fill(r, 4.0, fn_bg);
+                let hov = main_hover == Some(BtnAct::Radix(*rad));
+                if active {
+                    c.fill(r, 5.0, Color { a: if dark { 0.16 } else { 0.11 }, ..self.accent });
+                } else if hov {
+                    c.fill(r, 5.0, fn_hov);
                 }
                 if active {
-                    c.fill(Rect { left: r.left, top: r.top + 3.0, right: r.left + 3.0, bottom: r.bottom - 3.0 }, 1.5, self.accent);
+                    c.fill(Rect { left: r.left + 1.0, top: r.top + 3.0, right: r.left + 4.0, bottom: r.bottom - 3.0 }, 1.5, self.accent);
                 }
-                c.text(tag, f_mode, Rect { left: r.left + 8.0, top: r.top, right: r.left + 44.0, bottom: r.bottom }, if active { self.accent } else { sub });
+                c.text(tag, f_mode, Rect { left: r.left + 8.0, top: r.top, right: r.left + 44.0, bottom: r.bottom }, if active { self.accent } else if hov { text } else { sub });
                 let val_s = self.eng.fmt_radix(self.eng.prog_val, *rad);
-                c.text(&val_s, f_sub, Rect { left: r.left + 50.0, top: r.top + 2.0, right: r.right - 6.0, bottom: r.bottom }, if active { text } else { sub });
+                c.text(&val_s, f_sub, Rect { left: r.left + 50.0, top: r.top + 2.0, right: r.right - 6.0, bottom: r.bottom }, if active || hov { text } else { sub });
                 p.hits.push((r, BtnAct::Radix(*rad)));
             }
             // Programmer quick bar: QWORD / NAND / NOR

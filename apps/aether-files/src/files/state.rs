@@ -203,7 +203,12 @@ pub const FM_TIMER_TAB_ANIM: usize = 0xCB2;
 /// FM_TOOL_ID: tooltip tool id (one tool for the whole client). usize type to match TTTOOLINFOW.uId.
 pub const FM_TOOL_ID: usize = 1;
 
-pub const NAV_TIP: [&str; 4] = ["Back", "Forward", "Up to parent folder", "Refresh"];
+pub const NAV_TIP: [&str; 4] = [
+    "Back (Alt+Left)",
+    "Forward (Alt+Right)",
+    "Up to parent folder (Alt+Up)",
+    "Refresh (F5)",
+];
 pub const SORT_LABEL: [&str; 4] = ["Name", "Date modified", "Size", "Type"];
 
 /// kMsgSearchDone: WM_APP + 0x31. Finished search results are sent to the UI thread.

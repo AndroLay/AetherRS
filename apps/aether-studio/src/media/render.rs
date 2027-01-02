@@ -444,11 +444,31 @@ impl Pen<'_> {
         }
     }
 
+    pub fn stroke(&self, r: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F, width: f32) {
+        // SAFETY: drawing during the frame.
+        unsafe {
+            self.br.SetColor(&c);
+            if rad > 0.0 {
+                self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, self.br, width, None);
+            } else {
+                self.dc.DrawRectangle(&r, self.br, width, None);
+            }
+        }
+    }
+
     pub fn circle(&self, cx: f32, cy: f32, rad: f32, c: D2D1_COLOR_F) {
         // SAFETY: drawing during the frame.
         unsafe {
             self.br.SetColor(&c);
             self.dc.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: rad, radiusY: rad }, self.br);
+        }
+    }
+
+    pub fn circle_stroke(&self, cx: f32, cy: f32, rad: f32, c: D2D1_COLOR_F, width: f32) {
+        // SAFETY: drawing during the frame.
+        unsafe {
+            self.br.SetColor(&c);
+            self.dc.DrawEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: rad, radiusY: rad }, self.br, width, None);
         }
     }
 

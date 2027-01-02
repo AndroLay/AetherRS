@@ -39,7 +39,7 @@ pub struct Panel {
 impl Panel {
     pub fn new() -> Self {
         let open = aether_core::ini::IniStore::new().get("calendar", "tasks").map(|v| v.trim() != "0");
-        Self { open, list: List::Today, adding: String::new(), scroll: ScrollArea::new(ScrollMode::OverlayAutoHide) }
+        Self { open, list: List::Today, adding: String::new(), scroll: ScrollArea::new(ScrollMode::AlwaysSubtle) }
     }
 }
 
@@ -254,7 +254,7 @@ fn task(p: &mut Painter, i: usize, t: &Task, today: i64, r: Rect) {
     let tick = Rect::new(r.x, r.y, 36.0, r.h);
     let hot_tick = p.hit(tick, Hit::Tick(i));
     p.dc.fill_rounded(r, 8.0, if hot { th.card_hover } else { th.card_bg });
-    p.dc.stroke_rounded(r, 8.0, th.card_border, 1.0);
+    p.dc.stroke_rounded(r, 8.0, if hot { th.glass_border } else { th.card_border }, 1.0);
     let (cx, cy) = (tick.center_x(), tick.center_y());
     p.tick(cx, cy, 9.0, t.done, hot_tick);
     let line = Rect::new(tick.right() + 2.0, r.y + 4.0, r.right() - tick.right() - 10.0, 19.0);
@@ -299,7 +299,7 @@ fn soon(p: &mut Painter, app: &App, at: &Places) {
         let line = Rect::new(r.x, r.y + 30.0 + SOON * i as f32, r.w, SOON - 4.0);
         let hot = p.hit(line, Hit::Soon(i));
         if hot {
-            p.dc.fill_rounded(line, 6.0, th.pill_bg);
+            p.dc.fill_rounded(line, 6.0, th.pill_hover);
         }
         p.dc.fill_rounded(Rect::new(line.x + 2.0, line.y + 4.0, 3.0, line.h - 8.0), 1.5, p.colors(app.data.color(t.of), true).1);
         // One that began before tomorrow has no beginning there.

@@ -4,13 +4,13 @@ use super::{Colors, Fonts, Pen, PAD};
 use crate::calc::act::BtnAct;
 use crate::calc::engine::{ConvKind, Mode};
 use crate::calc::{rgba, AppState};
-use crate::canvas::Rect;
+use crate::canvas::{Color, Rect};
 
 impl AppState {
     pub(super) fn paint_drawer(&mut self, p: &mut Pen) {
         let c = p.c;
-        let Colors { dark, text, sub, border, fn_hov, fn_prs, .. } = p.colors;
-        let Fonts { f_mode_l, f_sec, f_ico, .. } = p.fonts;
+        let Colors { dark, text, sub, border, border_hov, fn_hov, fn_prs, .. } = p.colors;
+        let Fonts { f_mode_l, f_mode_active, f_sec, f_ico, .. } = p.fonts;
 
         p.hits.clear();
         let dw = 252.0f32.min(self.w - 36.0);
@@ -25,8 +25,12 @@ impl AppState {
 
         // Close / hamburger button inside drawer header
         let dhb = Rect { left: PAD, top: 8.0, right: PAD + 34.0, bottom: 38.0 };
-        if self.hover == Some(BtnAct::ToggleNav) {
+        if self.pressed == Some(BtnAct::ToggleNav) {
+            c.fill(dhb, 6.0, fn_prs);
+            c.stroke(dhb, 6.0, border_hov, 1.0);
+        } else if self.hover == Some(BtnAct::ToggleNav) {
             c.fill(dhb, 6.0, fn_hov);
+            c.stroke(dhb, 6.0, border, 1.0);
         }
         c.text("\u{E700}", f_ico, dhb, text);
         p.hits.push((dhb, BtnAct::ToggleNav));
@@ -49,19 +53,20 @@ impl AppState {
             let hov = self.hover == Some(act);
             let prs = self.pressed == Some(act);
             if prs {
-                c.fill(r, 6.0, fn_prs);
-            } else if active && hov {
-                c.fill(r, 6.0, if dark { rgba(255, 255, 255, 0.13) } else { rgba(0, 0, 0, 0.10) });
+                c.fill(r, 7.0, fn_prs);
+                c.stroke(r, 7.0, border_hov, 1.0);
             } else if active {
-                c.fill(r, 6.0, if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.06) });
+                c.fill(r, 7.0, Color { a: if dark { if hov { 0.22 } else { 0.16 } } else if hov { 0.16 } else { 0.11 }, ..self.accent });
+                c.stroke(r, 7.0, Color { a: if hov { 0.50 } else { 0.34 }, ..self.accent }, 1.0);
             } else if hov {
-                c.fill(r, 6.0, fn_hov);
+                c.fill(r, 7.0, fn_hov);
+                c.stroke(r, 7.0, border, 1.0);
             }
             if active {
-                c.fill(Rect { left: r.left + 2.0, top: r.top + 7.0, right: r.left + 5.0, bottom: r.bottom - 7.0 }, 1.5, self.accent);
+                c.fill(Rect { left: r.left + 3.0, top: r.top + 6.0, right: r.left + 6.5, bottom: r.bottom - 6.0 }, 1.75, self.accent);
             }
-            c.text(m.icon(), f_ico, Rect { left: r.left + 10.0, top: r.top, right: r.left + 34.0, bottom: r.bottom }, if active { self.accent } else { text });
-            c.text(m.label(), f_mode_l, Rect { left: r.left + 38.0, top: r.top, right: r.right - 8.0, bottom: r.bottom }, text);
+            c.text(m.icon(), f_ico, Rect { left: r.left + 12.0, top: r.top, right: r.left + 36.0, bottom: r.bottom }, if active { self.accent } else if hov { text } else { sub });
+            c.text(m.label(), if active { f_mode_active } else { f_mode_l }, Rect { left: r.left + 40.0, top: r.top, right: r.right - 8.0, bottom: r.bottom }, text);
             if r.bottom > list_rect.top && r.top < list_rect.bottom {
                 p.hits.push((
                     Rect { left: r.left, top: r.top.max(list_rect.top), right: r.right, bottom: r.bottom.min(list_rect.bottom) },
@@ -82,19 +87,20 @@ impl AppState {
             let hov = self.hover == Some(act);
             let prs = self.pressed == Some(act);
             if prs {
-                c.fill(r, 6.0, fn_prs);
-            } else if active && hov {
-                c.fill(r, 6.0, if dark { rgba(255, 255, 255, 0.13) } else { rgba(0, 0, 0, 0.10) });
+                c.fill(r, 7.0, fn_prs);
+                c.stroke(r, 7.0, border_hov, 1.0);
             } else if active {
-                c.fill(r, 6.0, if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.06) });
+                c.fill(r, 7.0, Color { a: if dark { if hov { 0.22 } else { 0.16 } } else if hov { 0.16 } else { 0.11 }, ..self.accent });
+                c.stroke(r, 7.0, Color { a: if hov { 0.50 } else { 0.34 }, ..self.accent }, 1.0);
             } else if hov {
-                c.fill(r, 6.0, fn_hov);
+                c.fill(r, 7.0, fn_hov);
+                c.stroke(r, 7.0, border, 1.0);
             }
             if active {
-                c.fill(Rect { left: r.left + 2.0, top: r.top + 7.0, right: r.left + 5.0, bottom: r.bottom - 7.0 }, 1.5, self.accent);
+                c.fill(Rect { left: r.left + 3.0, top: r.top + 6.0, right: r.left + 6.5, bottom: r.bottom - 6.0 }, 1.75, self.accent);
             }
-            c.text(k.icon(), f_ico, Rect { left: r.left + 10.0, top: r.top, right: r.left + 34.0, bottom: r.bottom }, if active { self.accent } else { text });
-            c.text(k.label(), f_mode_l, Rect { left: r.left + 38.0, top: r.top, right: r.right - 8.0, bottom: r.bottom }, text);
+            c.text(k.icon(), f_ico, Rect { left: r.left + 12.0, top: r.top, right: r.left + 36.0, bottom: r.bottom }, if active { self.accent } else if hov { text } else { sub });
+            c.text(k.label(), if active { f_mode_active } else { f_mode_l }, Rect { left: r.left + 40.0, top: r.top, right: r.right - 8.0, bottom: r.bottom }, text);
             if r.bottom > list_rect.top && r.top < list_rect.bottom {
                 p.hits.push((
                     Rect { left: r.left, top: r.top.max(list_rect.top), right: r.right, bottom: r.bottom.min(list_rect.bottom) },

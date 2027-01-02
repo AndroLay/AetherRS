@@ -84,6 +84,8 @@ struct Fonts {
     clock: Font,
     body: Font,
     small: Font,
+    mono_sm: Font,
+    pill: Font,
     center: Font,
     icon: Font,
     icon_big: Font,
@@ -96,9 +98,11 @@ impl Fonts {
         Fonts {
             scale: s,
             title: Font::new("Segoe UI Variable Display", 22.0, 600, false, s),
-            clock: Font::new("Segoe UI Variable Display", 44.0, 600, true, s),
+            clock: Font::new("Cascadia Mono", 40.0, 600, true, s),
             body: text(14.0, 500, false),
             small: text(12.0, 400, false),
+            mono_sm: Font::new("Cascadia Mono", 11.5, 500, false, s),
+            pill: text(11.5, 600, true),
             center: text(13.0, 500, true),
             icon: icon(16.0),
             icon_big: icon(22.0),
@@ -482,11 +486,20 @@ impl App {
         rgba(r, g, b, 1.0)
     }
 
+    fn on_accent(&self, acc: Color) -> Color {
+        if acc.r * 0.299 + acc.g * 0.587 + acc.b * 0.114 > 0.58 {
+            rgba(16, 16, 22, 1.0)
+        } else {
+            rgba(255, 255, 255, 1.0)
+        }
+    }
+
     /// Round button with a symbol.
     fn round(&self, c: &Canvas, hits: &mut Vec<(Rect, Hit)>, cx: f32, cy: f32, r: f32, icon: &str, hit: Hit, on: bool) {
         let (text, faint) = self.ink();
         let hot = on && self.hover == Some(hit);
-        c.circle(cx, cy, r, self.soft(if hot { 0.16 } else { 0.08 }));
+        c.circle(cx, cy, r, self.soft(if hot { 0.17 } else { 0.08 }));
+        c.stroke(rc(cx - r, cy - r, cx + r, cy + r), r, self.soft(if hot { 0.26 } else { 0.12 }), 1.0);
         let f = if r > 22.0 { &self.fonts.icon_big } else { &self.fonts.icon };
         let half = if r > 22.0 { 14.0 } else { 11.0 };
         c.text(icon, f, rc(cx - r, cy - half, cx + r, cy + half), if on { text } else { faint });
@@ -497,6 +510,7 @@ impl App {
 
     fn draw_list(&self, c: &Canvas, hits: &mut Vec<(Rect, Hit)>) {
         let (text, sub) = self.ink();
+        let acc = self.accent();
         c.text("Recordings", &self.fonts.title, rc(18.0, 44.0, LIST_W - 12.0, 74.0), text);
         let (top, bot) = (82.0, 82.0 + self.view_h());
         c.set_clip(Some(rc(0.0, top, LIST_W, bot)));
@@ -507,59 +521,71 @@ impl App {
             }
             let r = rc(10.0, y + 2.0, LIST_W - 8.0, y + ROW_H - 2.0);
             let chosen = self.sel == Some(i) && !self.recording();
-            if chosen || self.hover == Some(Hit::Row(i)) {
-                c.fill(r, 8.0, self.soft(if chosen { 0.10 } else { 0.05 }));
-            }
+            let hot = self.hover == Some(Hit::Row(i));
             if chosen {
-                c.fill(rc(r.left + 1.0, y + 19.0, r.left + 4.0, y + ROW_H - 19.0), 1.5, self.accent());
+                c.fill(r, 8.0, Color { a: if self.dark { if hot { 0.20 } else { 0.15 } } else if hot { 0.15 } else { 0.10 }, ..acc });
+                c.stroke(r, 8.0, Color { a: if hot { 0.48 } else { 0.32 }, ..acc }, 1.0);
+                c.fill(rc(r.left + 2.5, y + 16.0, r.left + 6.0, y + ROW_H - 16.0), 1.75, acc);
+            } else if hot {
+                c.fill(r, 8.0, self.soft(0.09));
+                c.stroke(r, 8.0, self.soft(0.12), 1.0);
             }
             c.text(keep(&it.name), &self.fonts.body, rc(r.left + 14.0, y + 9.0, r.right - 10.0, y + 29.0), text);
-            c.text(keep(&aether_core::local_time::short(it.when)), &self.fonts.small, rc(r.left + 14.0, y + 30.0, r.right - 64.0, y + 48.0), sub);
+            c.text(keep(&aether_core::local_time::short(it.when)), &self.fonts.small, rc(r.left + 14.0, y + 30.0, r.right - 68.0, y + 48.0), sub);
             if let Some(s) = it.seconds {
                 let t = time_text(s);
-                let w = c.text_w(&t, &self.fonts.small);
-                c.text(keep(&t), &self.fonts.small, rc(r.right - 10.0 - w, y + 30.0, r.right - 8.0, y + 48.0), sub);
+                let w = c.text_w(&t, &self.fonts.mono_sm);
+                c.text(keep(&t), &self.fonts.mono_sm, rc(r.right - 10.0 - w, y + 30.0, r.right - 8.0, y + 48.0), if chosen { text } else { sub });
             }
             hits.push((rc(r.left, r.top.max(top), r.right, r.bottom.min(bot)), Hit::Row(i)));
         }
         c.set_clip(None);
-        c.fill(rc(LIST_W, crate::chrome::TITLE_H, LIST_W + 1.0, self.ht), 0.0, self.soft(0.08));
+        c.fill(rc(LIST_W, crate::chrome::TITLE_H, LIST_W + 1.0, self.ht), 0.0, self.soft(0.10));
     }
 
     fn draw_foot(&self, c: &Canvas, hits: &mut Vec<(Rect, Hit)>) {
         let (text, sub) = self.ink();
+        let acc = self.accent();
         let y = self.ht - FOOT_H;
-        c.fill(rc(0.0, y, LIST_W, y + 1.0), 0.0, self.soft(0.08));
-        // Microphone
+        c.fill(rc(0.0, y, LIST_W, y + 1.0), 0.0, self.soft(0.10));
+        // Source & microphone selector pill
         let on = !self.recording();
-        let r = rc(12.0, y + 10.0, LIST_W - 12.0, y + 42.0);
-        if on && self.hover == Some(Hit::Mic) {
-            c.fill(r, 6.0, self.soft(0.08));
-        }
-        c.text("\u{E720}", &self.fonts.icon, rc(r.left + 4.0, y + 15.0, r.left + 32.0, y + 37.0), sub);
-        // What is recorded, then with which microphone.
+        let r = rc(12.0, y + 10.0, LIST_W - 12.0, y + 44.0);
+        let mic_hot = on && self.hover == Some(Hit::Mic);
+        c.fill(r, 8.0, self.soft(if mic_hot { 0.14 } else { 0.065 }));
+        c.stroke(r, 8.0, self.soft(if mic_hot { 0.24 } else { 0.12 }), 1.0);
+        c.text("\u{E720}", &self.fonts.icon, rc(r.left + 4.0, y + 16.0, r.left + 30.0, y + 38.0), if mic_hot { acc } else { sub });
+        // What is recorded (pill badge), then with which microphone.
         let short = MODES[self.mode].1;
-        let ink = if on { text } else { sub };
-        let sw = c.text_w(short, &self.fonts.small).min(120.0);
-        c.text(short, &self.fonts.small, rc(r.left + 36.0, y + 17.0, r.left + 40.0 + sw, y + 37.0), ink);
+        let sw = (c.text_w(short, &self.fonts.pill) + 14.0).min(116.0);
+        let badge_r = rc(r.left + 32.0, y + 16.0, r.left + 32.0 + sw, y + 38.0);
+        c.fill(badge_r, 6.0, Color { a: if self.dark { 0.20 } else { 0.13 }, ..acc });
+        c.stroke(badge_r, 6.0, Color { a: 0.36, ..acc }, 1.0);
+        c.text(short, &self.fonts.pill, badge_r, if on { text } else { sub });
         if self.mode != 3 {
             let name = self.mic_name();
             let name = name.as_deref().map(keep).unwrap_or("Default microphone");
-            c.text(name, &self.fonts.small, rc(r.left + 48.0 + sw, y + 17.0, r.right - 26.0, y + 37.0), sub);
+            c.text(name, &self.fonts.small, rc(badge_r.right + 8.0, y + 18.0, r.right - 26.0, y + 38.0), if mic_hot { text } else { sub });
         }
-        c.text("\u{E70D}", &self.fonts.icon, rc(r.right - 26.0, y + 15.0, r.right - 4.0, y + 37.0), sub);
+        c.text("\u{E70D}", &self.fonts.icon, rc(r.right - 26.0, y + 16.0, r.right - 4.0, y + 38.0), if mic_hot { text } else { sub });
         if on {
             hits.push((r, Hit::Mic));
         }
-        // Red button
-        let (cx, cy) = (LIST_W / 2.0, y + 86.0);
-        let red = rgba(216, 59, 52, 1.0);
-        let hot = matches!(self.hover, Some(Hit::Record | Hit::StopRecording));
-        c.circle(cx, cy, 31.0, self.soft(if hot { 0.20 } else { 0.12 }));
-        c.circle(cx, cy, 25.0, if self.saving { self.soft(0.2) } else { red });
+        // High-contrast Record / Stop primary action button
+        let (cx, cy) = (LIST_W / 2.0, y + 88.0);
+        let hot = !self.saving && matches!(self.hover, Some(Hit::Record | Hit::StopRecording));
+        let red = if hot { rgba(236, 62, 54, 1.0) } else { rgba(216, 46, 40, 1.0) };
+        let halo_a = if self.recording() { if hot { 0.26 } else { 0.18 } } else if hot { 0.20 } else { 0.10 };
+        c.circle(cx, cy, 31.0, rgba(226, 52, 46, halo_a));
+        c.stroke(rc(cx - 31.0, cy - 31.0, cx + 31.0, cy + 31.0), 31.0, rgba(236, 62, 54, if hot || self.recording() { 0.78 } else { 0.42 }), 1.5);
+        c.circle(cx, cy, 24.5, if self.saving { self.soft(0.22) } else { red });
+        c.stroke(rc(cx - 24.5, cy - 24.5, cx + 24.5, cy + 24.5), 24.5, rgba(255, 255, 255, if hot { 0.34 } else { 0.20 }), 1.0);
         let hit = if self.recording() { Hit::StopRecording } else { Hit::Record };
-        let sign = if self.recording() { "\u{E71A}" } else { "\u{E720}" };
-        c.text(sign, &self.fonts.icon_big, rc(cx - 24.0, cy - 14.0, cx + 24.0, cy + 14.0), rgba(255, 255, 255, 1.0));
+        if self.recording() {
+            c.fill(rc(cx - 8.5, cy - 8.5, cx + 8.5, cy + 8.5), 2.5, rgba(255, 255, 255, 1.0));
+        } else {
+            c.text("\u{E720}", &self.fonts.icon_big, rc(cx - 24.0, cy - 14.0, cx + 24.0, cy + 14.0), rgba(255, 255, 255, 1.0));
+        }
         if !self.saving {
             hits.push((rc(cx - 31.0, cy - 31.0, cx + 31.0, cy + 31.0), hit));
         }
@@ -586,56 +612,97 @@ impl App {
     fn draw_recording(&self, c: &Canvas, hits: &mut Vec<(Rect, Hit)>) {
         let Some(rec) = &self.rec else { return };
         let (text, sub) = self.ink();
+        let acc = self.accent();
         let (l, r) = (LIST_W + 32.0, self.w - 32.0);
         let cx = (l + r) / 2.0;
-        let state = if self.saving {
-            "Saving…"
+        let (state, dot_col, border_col) = if self.saving {
+            ("Saving\u{2026}", acc, Color { a: 0.45, ..acc })
         } else if !rec.running() {
-            "Starting the microphone…"
+            ("Starting the microphone\u{2026}", acc, Color { a: 0.45, ..acc })
         } else if rec.paused() {
-            "Paused"
+            ("Paused", rgba(242, 180, 62, 1.0), rgba(242, 180, 62, 0.45))
         } else {
-            "Recording"
+            ("Recording", rgba(232, 58, 52, 1.0), rgba(232, 58, 52, 0.52))
         };
-        let red = rgba(226, 72, 64, 1.0);
+        let red = rgba(232, 62, 56, 1.0);
         let live = rec.running() && !rec.paused() && !self.saving;
-        let mid = self.ht * 0.44;
-        c.text(state, &self.fonts.center, rc(l, 52.0, r, 72.0), if live { red } else { sub });
-        c.text(keep(&time_text(rec.seconds())), &self.fonts.clock, rc(l, 76.0, r, 134.0), text);
-        let n = (((r - l) / 5.0) as usize).max(10);
+        let pill_w = (c.text_w(state, &self.fonts.pill) + 34.0).min((r - l).max(96.0));
+        let pill = rc(cx - pill_w * 0.5, 48.0, cx + pill_w * 0.5, 74.0);
+        c.fill(pill, 13.0, self.soft(0.08));
+        c.stroke(pill, 13.0, border_col, 1.0);
+        c.circle(pill.left + 13.0, (pill.top + pill.bottom) * 0.5, 4.0, dot_col);
+        c.text(state, &self.fonts.pill, rc(pill.left + 20.0, pill.top, pill.right - 8.0, pill.bottom), if live { red } else { text });
+
+        c.text(keep(&time_text(rec.seconds())), &self.fonts.clock, rc(l, 80.0, r, 136.0), text);
+        let mid = self.ht * 0.46;
+        let half = (self.ht * 0.16).clamp(40.0, 124.0);
+        let wave_card = rc(l, mid - half + 20.0, r, mid + half + 36.0);
+        crate::chrome::draw_card(
+            c,
+            wave_card,
+            12.0,
+            self.dark,
+            if self.dark { rgba(255, 255, 255, 0.04) } else { rgba(255, 255, 255, 0.72) },
+            self.soft(0.10),
+        );
+        let inner = rc(wave_card.left + 14.0, wave_card.top + 12.0, wave_card.right - 14.0, wave_card.bottom - 12.0);
+        let n = (((inner.right - inner.left) / 5.0) as usize).max(10);
         let mut bars = rec.tail(n);
         let empty = n - bars.len();
         bars.splice(0..0, std::iter::repeat_n(0.0, empty));
-        let half = (self.ht * 0.17).clamp(40.0, 130.0);
-        self.draw_bars(c, rc(l, mid - half + 30.0, r, mid + half + 30.0), &bars, 1.0, if live { red } else { sub });
-        let y = self.ht - 66.0;
+        self.draw_bars(c, inner, &bars, 1.0, if live { red } else { sub });
+
+        let y = self.ht - 64.0;
         let on = rec.running() && !self.saving;
-        self.round(c, hits, cx - 36.0, y, 26.0, if rec.paused() { "\u{E768}" } else { "\u{E769}" }, Hit::PauseRecording, on);
-        self.round(c, hits, cx + 36.0, y, 26.0, "\u{E71A}", Hit::StopRecording, !self.saving);
+        self.round(c, hits, cx - 38.0, y, 25.0, if rec.paused() { "\u{E768}" } else { "\u{E769}" }, Hit::PauseRecording, on);
+        // Primary Stop button with high-contrast crimson surface
+        let stop_hot = !self.saving && self.hover == Some(Hit::StopRecording);
+        let stop_bg = if self.saving { self.soft(0.20) } else if stop_hot { rgba(238, 66, 58, 1.0) } else { rgba(216, 46, 40, 1.0) };
+        c.circle(cx + 38.0, y, 25.0, stop_bg);
+        c.stroke(rc(cx + 13.0, y - 25.0, cx + 63.0, y + 25.0), 25.0, rgba(255, 255, 255, if stop_hot { 0.34 } else { 0.20 }), 1.0);
+        c.fill(rc(cx + 38.0 - 7.5, y - 7.5, cx + 38.0 + 7.5, y + 7.5), 2.0, rgba(255, 255, 255, 1.0));
+        if !self.saving {
+            hits.push((rc(cx + 13.0, y - 25.0, cx + 63.0, y + 25.0), Hit::StopRecording));
+        }
     }
 
     fn draw_player(&self, c: &Canvas, hits: &mut Vec<(Rect, Hit)>) {
         let (text, sub) = self.ink();
+        let acc = self.accent();
         let (l, r) = (LIST_W + 32.0, self.w - 32.0);
         let mut top = 46.0;
         if let Some((note, settings)) = &self.note {
             let b = rc(l, top, r, top + 40.0);
-            c.fill(b, 7.0, rgba(216, 59, 52, if self.dark { 0.22 } else { 0.12 }));
+            c.fill(b, 8.0, rgba(216, 59, 52, if self.dark { 0.22 } else { 0.12 }));
+            c.stroke(b, 8.0, rgba(216, 59, 52, 0.40), 1.0);
             let end = if *settings { r - 130.0 } else { r - 12.0 };
             c.text(note, &self.fonts.small, rc(l + 14.0, top + 11.0, end, top + 32.0), text);
             if *settings {
                 let k = rc(r - 122.0, top + 6.0, r - 8.0, top + 34.0);
-                c.fill(k, 5.0, self.soft(if self.hover == Some(Hit::MicSettings) { 0.18 } else { 0.10 }));
+                let s_hot = self.hover == Some(Hit::MicSettings);
+                c.fill(k, 6.0, self.soft(if s_hot { 0.20 } else { 0.11 }));
+                c.stroke(k, 6.0, self.soft(if s_hot { 0.28 } else { 0.16 }), 1.0);
                 c.text("Open settings", &self.fonts.center, rc(k.left, k.top + 5.0, k.right, k.bottom), text);
                 hits.push((k, Hit::MicSettings));
             }
             top += 50.0;
         }
         let Some(it) = self.item() else {
-            let y = self.ht * 0.40;
-            c.text("\u{E720}", &self.fonts.icon_big, rc(l, y - 40.0, r, y - 10.0), sub);
-            c.text("No recordings yet", &self.fonts.center, rc(l, y, r, y + 22.0), text);
-            c.text("Press the red button or Ctrl+R to start.", &self.fonts.center, rc(l, y + 24.0, r, y + 46.0), sub);
+            let cx = (l + r) * 0.5;
+            let cy = self.ht * 0.44;
+            let card = rc((cx - 170.0).max(l), cy - 72.0, (cx + 170.0).min(r), cy + 72.0);
+            crate::chrome::draw_card(
+                c,
+                card,
+                14.0,
+                self.dark,
+                if self.dark { rgba(255, 255, 255, 0.045) } else { rgba(255, 255, 255, 0.78) },
+                self.soft(0.11),
+            );
+            c.circle(cx, cy - 26.0, 24.0, Color { a: if self.dark { 0.18 } else { 0.12 }, ..acc });
+            c.text("\u{E720}", &self.fonts.icon_big, rc(cx - 24.0, cy - 40.0, cx + 24.0, cy - 12.0), acc);
+            c.text("No recordings yet", &self.fonts.center, rc(card.left + 14.0, cy + 8.0, card.right - 14.0, cy + 30.0), text);
+            c.text("Press the red button or Ctrl+R to start.", &self.fonts.center, rc(card.left + 14.0, cy + 32.0, card.right - 14.0, cy + 54.0), sub);
             return;
         };
         // Heading and file buttons
@@ -646,36 +713,74 @@ impl App {
         }
         c.text(keep(&it.name), &self.fonts.title, rc(l, top, x + 10.0, top + 30.0), text);
         c.text(keep(&aether_core::local_time::short(it.when)), &self.fonts.small, rc(l, top + 32.0, x + 10.0, top + 50.0), sub);
-        // Picture of the sound; a click goes there.
+        // Picture of the sound inside an Obsidian card; a click seeks there.
         let (total, pos) = (self.total(), self.position());
-        let area = rc(l, top + 74.0, r, (self.ht - 150.0).max(top + 124.0));
-        let n = (((r - l) / 5.0) as usize).max(10);
+        let card_r = rc(l, top + 66.0, r, (self.ht - 148.0).max(top + 124.0));
+        crate::chrome::draw_card(
+            c,
+            card_r,
+            12.0,
+            self.dark,
+            if self.dark { rgba(255, 255, 255, 0.04) } else { rgba(255, 255, 255, 0.72) },
+            self.soft(0.10),
+        );
+        let area = rc(card_r.left + 14.0, card_r.top + 14.0, card_r.right - 14.0, card_r.bottom - 14.0);
+        let n = (((area.right - area.left) / 5.0) as usize).max(10);
         match &self.wave {
             Some(w) => {
                 let done = if total > 0.0 { (pos / total) as f32 } else { 0.0 };
-                self.draw_bars(c, area, &fit(&w.bars, n), done, self.accent());
-                let px = l + (r - l) * done.clamp(0.0, 1.0);
+                self.draw_bars(c, area, &fit(&w.bars, n), done, acc);
+                let px = area.left + (area.right - area.left) * done.clamp(0.0, 1.0);
                 c.fill(rc(px - 1.0, area.top, px + 1.0, area.bottom), 1.0, text);
                 hits.push((area, Hit::Wave));
             }
             None => {
                 let y = (area.top + area.bottom) / 2.0;
-                let t = if self.wave_bad { "This recording can't be read." } else { "Reading the recording…" };
-                c.text(t, &self.fonts.center, rc(l, y - 10.0, r, y + 12.0), sub);
+                let t = if self.wave_bad { "This recording can't be read." } else { "Reading the recording\u{2026}" };
+                c.text(t, &self.fonts.center, rc(area.left, y - 10.0, area.right, y + 12.0), sub);
             }
         }
-        // Times and controls
-        let y = self.ht - 128.0;
-        c.text(keep(&time_text(pos)), &self.fonts.small, rc(l, y, l + 90.0, y + 18.0), sub);
-        let t = time_text(total);
-        c.text(keep(&t), &self.fonts.small, rc(r - c.text_w(&t, &self.fonts.small) - 2.0, y, r + 2.0, y + 18.0), sub);
-        let (cx, cy, ok) = ((l + r) / 2.0, self.ht - 66.0, !self.wave_bad);
+        // Aligned tabular timer footer & playback controls
+        let y = self.ht - 134.0;
+        let pos_s = time_text(pos);
+        c.text(keep(&pos_s), &self.fonts.mono_sm, rc(l + 2.0, y, l + 100.0, y + 18.0), text);
+        let tot_s = time_text(total);
+        let tot_w = c.text_w(&tot_s, &self.fonts.mono_sm);
+        c.text(keep(&tot_s), &self.fonts.mono_sm, rc(r - tot_w - 2.0, y, r + 2.0, y + 18.0), sub);
+
+        let (cx, cy, ok) = ((l + r) / 2.0, self.ht - 64.0, !self.wave_bad);
         self.round(c, hits, cx - 64.0, cy, 20.0, "\u{ED3C}", Hit::Back, ok);
-        self.round(c, hits, cx, cy, 28.0, if self.playing() { "\u{E769}" } else { "\u{E768}" }, Hit::Play, ok);
+        // Primary Play / Pause button in accent with luminance-safe ink
+        let play_hot = ok && self.hover == Some(Hit::Play);
+        let play_bg = if !ok {
+            self.soft(0.10)
+        } else if play_hot {
+            if self.dark {
+                Color {
+                    r: (acc.r + (1.0 - acc.r) * 0.14).clamp(0.0, 1.0),
+                    g: (acc.g + (1.0 - acc.g) * 0.14).clamp(0.0, 1.0),
+                    b: (acc.b + (1.0 - acc.b) * 0.14).clamp(0.0, 1.0),
+                    a: 1.0,
+                }
+            } else {
+                Color { r: acc.r * 0.88, g: acc.g * 0.88, b: acc.b * 0.88, a: 1.0 }
+            }
+        } else {
+            acc
+        };
+        let play_ink = if ok { self.on_accent(acc) } else { sub };
+        c.circle(cx, cy, 27.0, play_bg);
+        c.stroke(rc(cx - 27.0, cy - 27.0, cx + 27.0, cy + 27.0), 27.0, Color { a: if play_hot { 0.34 } else { 0.18 }, ..play_ink }, 1.0);
+        c.text(if self.playing() { "\u{E769}" } else { "\u{E768}" }, &self.fonts.icon_big, rc(cx - 27.0, cy - 14.0, cx + 27.0, cy + 14.0), play_ink);
+        if ok {
+            hits.push((rc(cx - 27.0, cy - 27.0, cx + 27.0, cy + 27.0), Hit::Play));
+        }
         self.round(c, hits, cx + 64.0, cy, 20.0, "\u{ED3D}", Hit::Forward, ok);
-        let k = rc(cx + 104.0, cy - 15.0, cx + 160.0, cy + 15.0);
-        c.fill(k, 15.0, self.soft(if self.hover == Some(Hit::Speed) { 0.16 } else { 0.08 }));
-        c.text(keep(&speed_text(SPEEDS[self.speed])), &self.fonts.center, rc(k.left, k.top + 6.0, k.right, k.bottom), text);
+        let k = rc(cx + 104.0, cy - 15.0, cx + 162.0, cy + 15.0);
+        let sp_hot = self.hover == Some(Hit::Speed);
+        c.fill(k, 15.0, self.soft(if sp_hot { 0.17 } else { 0.08 }));
+        c.stroke(k, 15.0, self.soft(if sp_hot { 0.26 } else { 0.12 }), 1.0);
+        c.text(keep(&speed_text(SPEEDS[self.speed])), &self.fonts.pill, k, text);
         hits.push((k, Hit::Speed));
     }
 }
@@ -992,7 +1097,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     a.tracking = TrackMouseEvent(&mut t).is_ok();
                 }
                 if a.drag {
-                    let (l, r) = (LIST_W + 32.0, a.w - 32.0);
+                    let (l, r) = (LIST_W + 46.0, a.w - 46.0);
                     a.at = ((x - l) / (r - l).max(1.0)).clamp(0.0, 1.0) as f64 * a.total();
                     a.redraw();
                 }
@@ -1024,7 +1129,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             if hit == Some(Hit::Wave) {
                 with(|a| {
                     a.drag = true;
-                    let (l, r) = (LIST_W + 32.0, a.w - 32.0);
+                    let (l, r) = (LIST_W + 46.0, a.w - 46.0);
                     a.at = ((x - l) / (r - l).max(1.0)).clamp(0.0, 1.0) as f64 * a.total();
                     a.redraw();
                 });

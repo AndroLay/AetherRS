@@ -19,6 +19,8 @@ pub(super) struct Col {
     pub title: &'static str,
     /// Large summary value above the title (Processes: "12%").
     pub total: Option<String>,
+    /// Optional 0..=1 utilization fraction rendered as a micro progress bar in summary column headers.
+    pub pct: Option<f32>,
     /// Width in DIP; 0 = fill the remaining space.
     pub w: f32,
     pub right: bool,
@@ -39,11 +41,31 @@ pub(super) struct Row {
 }
 
 fn col(title: &'static str, w: f32, right: bool) -> Col {
-    Col { title, total: None, w, right, key: 0 }
+    Col { title, total: None, pct: None, w, right, key: 0 }
 }
 
 fn col_k(title: &'static str, w: f32, right: bool, key: u8) -> Col {
-    Col { title, total: None, w, right, key }
+    Col { title, total: None, pct: None, w, right, key }
+}
+
+/// Format a non-negative integer with ASCII comma thousand separators (e.g. `142,890`).
+pub(super) fn fmt_int(n: u64) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(bytes.len() + bytes.len() / 3);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
+/// Format a non-negative float with 1 decimal place and thousand separators (e.g. `1,428.5`).
+fn fmt_f1(v: f64) -> String {
+    let tenths = (v.max(0.0) * 10.0).round() as u64;
+    format!("{}.{}", fmt_int(tenths / 10), tenths % 10)
 }
 
 fn power_score(cpu: f64, disk: f64, gpu: f64) -> f64 {
@@ -69,7 +91,7 @@ pub(super) fn pct(v: f64) -> String {
 }
 
 pub(super) fn mb(b: u64) -> String {
-    format!("{:.1} MB", b as f64 / 1_048_576.0)
+    format!("{} MB", fmt_f1(b as f64 / 1_048_576.0))
 }
 
 pub(super) fn gb(b: f64) -> String {
@@ -77,7 +99,7 @@ pub(super) fn gb(b: f64) -> String {
 }
 
 pub(super) fn rate(bps: f64) -> String {
-    format!("{:.1} MB/s", bps / 1_048_576.0)
+    format!("{} MB/s", fmt_f1(bps / 1_048_576.0))
 }
 
 /// Bits per second as "12.3 Mbps" / "450 Kbps".
@@ -183,19 +205,55 @@ impl App {
             cols.push(col_k("Status", 132.0, false, 2));
         }
         if mask & COL_CPU != 0 {
-            cols.push(Col { title: "CPU", total: Some(format!("{:.0}%", m.cpu)), w: 88.0, right: true, key: 3 });
+            cols.push(Col {
+                title: "CPU",
+                total: Some(format!("{:.0}%", m.cpu)),
+                pct: Some((m.cpu / 100.0).clamp(0.0, 1.0) as f32),
+                w: 88.0,
+                right: true,
+                key: 3,
+            });
         }
         if mask & COL_MEM != 0 {
-            cols.push(Col { title: "Memory", total: Some(format!("{:.0}%", 100.0 * used / m.mem.total.max(1) as f64)), w: 108.0, right: true, key: 4 });
+            let mem_p = 100.0 * used / m.mem.total.max(1) as f64;
+            cols.push(Col {
+                title: "Memory",
+                total: Some(format!("{:.0}%", mem_p)),
+                pct: Some((mem_p / 100.0).clamp(0.0, 1.0) as f32),
+                w: 112.0,
+                right: true,
+                key: 4,
+            });
         }
         if mask & COL_DISK != 0 {
-            cols.push(Col { title: "Disk", total: Some(format!("{:.0}%", disk_max)), w: 100.0, right: true, key: 5 });
+            cols.push(Col {
+                title: "Disk",
+                total: Some(format!("{:.0}%", disk_max)),
+                pct: Some((disk_max / 100.0).clamp(0.0, 1.0) as f32),
+                w: 104.0,
+                right: true,
+                key: 5,
+            });
         }
         if mask & COL_NET != 0 {
-            cols.push(Col { title: "Network", total: Some(format!("{:.0}%", net_max)), w: 94.0, right: true, key: 6 });
+            cols.push(Col {
+                title: "Network",
+                total: Some(format!("{:.0}%", net_max)),
+                pct: Some((net_max / 100.0).clamp(0.0, 1.0) as f32),
+                w: 96.0,
+                right: true,
+                key: 6,
+            });
         }
         if mask & COL_GPU != 0 {
-            cols.push(Col { title: "GPU", total: Some(format!("{:.0}%", gpu_max)), w: 86.0, right: true, key: 7 });
+            cols.push(Col {
+                title: "GPU",
+                total: Some(format!("{:.0}%", gpu_max)),
+                pct: Some((gpu_max / 100.0).clamp(0.0, 1.0) as f32),
+                w: 86.0,
+                right: true,
+                key: 7,
+            });
         }
         if mask & COL_GPU_ENG != 0 {
             cols.push(col_k("GPU engine", 118.0, false, 8));
@@ -271,7 +329,7 @@ impl App {
             let sec_open = !self.collapsed_sections.contains(&sec_id);
             rows.push(Row {
                 id: sec_id,
-                cells: vec![format!("{} ({})", kind_title(k), g.len())],
+                cells: vec![format!("{} ({})", kind_title(k), fmt_int(g.len() as u64))],
                 heat: Vec::new(),
                 icon: None,
                 indent: 0,
@@ -367,9 +425,9 @@ impl App {
                         .map(|u| if self.full_acct { u.to_string() } else { u.rsplit('\\').next().unwrap_or(u).to_string() })
                         .unwrap_or_default(),
                     format!("{:02.0}", p.cpu.min(99.0)),
-                    format!("{} K", (p.mem / 1024).to_string().as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join(",")),
-                    p.handles.to_string(),
-                    p.threads.to_string(),
+                    format!("{} K", fmt_int(p.mem / 1024)),
+                    fmt_int(p.handles as u64),
+                    fmt_int(p.threads as u64),
                     p.meta.desc.clone(),
                 ],
                 heat: Vec::new(),
@@ -460,7 +518,7 @@ impl App {
             let open = self.expanded.contains(&id);
             rows.push(Row {
                 id: id.clone(),
-                cells: vec![format!("{name} ({})", ps.len()), if *active { "Active".into() } else { "Disconnected".into() }, pct(cpu), mb(mem), rate(disk)],
+                cells: vec![format!("{name} ({})", fmt_int(ps.len() as u64)), if *active { "Active".into() } else { "Disconnected".into() }, pct(cpu), mb(mem), rate(disk)],
                 heat: vec![-1.0, -1.0, (cpu / 100.0) as f32, (mem as f64 / 8e9) as f32, (disk / 20e6) as f32],
                 icon: None,
                 indent: 0,

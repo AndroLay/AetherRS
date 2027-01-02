@@ -707,49 +707,62 @@ impl AppState {
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
 
         let dark = self.dark;
-        let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
-        let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
-        let bar = if dark { rgba(255, 255, 255, 0.055) } else { rgba(248, 248, 250, 0.92) };
-        let border = if dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.09) };
-        let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
-        let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(238, 238, 244, 0.98) };
+        let th = aether_ui::ThemeTokens::for_mode(dark);
+        let text = th.text_primary.to_d2d();
+        let sub = th.text_secondary.to_d2d();
+        let muted = th.text_muted.to_d2d();
+        let bar = if dark { rgba(18, 16, 34, 0.78) } else { rgba(248, 250, 255, 0.88) };
+        let border = th.glass_border.to_d2d();
+        let line = th.sidebar_border.to_d2d();
+        let btn_bg = th.pill_bg.to_d2d();
+        let btn_hov = th.pill_hover.to_d2d();
+        let card_bg = th.card_bg.to_d2d();
 
         let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let f_chip = Font::new("Segoe UI Variable Text", 11.0, 500, true, self.scale);
         let f_hint = Font::new("Segoe UI Variable Text", 13.0, 400, true, self.scale);
         let f_ico = Font::new("Segoe Fluent Icons", 16.0, 400, true, self.scale);
         let f_h1 = Font::new("Segoe UI Variable Display", 18.0, 600, true, self.scale);
 
         // Top toolbar (y: 0..52)
         c.fill(Rect { left: 0.0, top: 0.0, right: self.w, bottom: 52.0 }, 0.0, bar);
-        c.line(0.0, 51.5, self.w, 51.5, border, 1.0);
+        c.line(0.0, 51.5, self.w, 51.5, line, 1.0);
 
         let hover = self.hover;
-        let accent = self.accent;
-        let (ar, ag, ab) = ((accent.r * 255.0) as u8, (accent.g * 255.0) as u8, (accent.b * 255.0) as u8);
-        let (or, og, ob) = crate::app_frame::contrast_on_accent(ar, ag, ab);
-        let on_accent = rgba(or, og, ob, 1.0);
-        let draw_btn = |hits: &mut Vec<(Rect, Hit)>, r: Rect, lbl: &str, active: bool, hit: Hit| {
+        let accent = th.accent.to_d2d();
+        let accent_hov = th.accent_hover.to_d2d();
+        let accent_soft = th.accent_soft.to_d2d();
+        let on_accent = th.accent_ink.to_d2d();
+
+        let draw_primary = |hits: &mut Vec<(Rect, Hit)>, r: Rect, lbl: &str, hit: Hit| {
             let idx = hits.len();
-            let bg = if active { accent } else if hover == Some(idx) { btn_hov } else { btn_bg };
-            c.fill(r, 6.0, bg);
-            if !active {
-                c.stroke(r, 6.0, border, 1.0);
-            }
-            c.text(lbl, &f_btn, r, if active { on_accent } else { text });
+            let bg = if hover == Some(idx) { accent_hov } else { accent };
+            c.fill(r, 7.0, bg);
+            c.text(lbl, &f_btn, r, on_accent);
             hits.push((r, hit));
         };
 
-        // Icon button; its name shows in the status bar while the pointer is on it.
-        let draw_ico = |hits: &mut Vec<(Rect, Hit)>, x: f32, glyph: &str, active: bool, hit: Hit| {
+        // Crisp mode pill or icon button with active indicator bar; hover hint appears in status bar.
+        let draw_ico = |hits: &mut Vec<(Rect, Hit)>, x: f32, glyph: &str, active: bool, enabled: bool, hit: Hit| {
             let r = Rect { left: x, top: 9.0, right: x + 36.0, bottom: 43.0 };
             let idx = hits.len();
+            let is_hot = hover == Some(idx);
             if active {
-                c.fill(r, 6.0, accent);
-            } else if hover == Some(idx) {
-                c.fill(r, 6.0, btn_hov);
+                c.fill(r, 7.0, accent_soft);
+                c.stroke(r, 7.0, accent, 1.2);
+                c.fill(Rect { left: r.left + 8.0, top: r.bottom - 2.5, right: r.right - 8.0, bottom: r.bottom }, 1.25, accent);
+            } else if enabled && is_hot {
+                c.fill(r, 7.0, btn_hov);
+                c.stroke(r, 7.0, border, 1.0);
             }
-            let ink = if active { on_accent } else { text };
+            let ink = if !enabled {
+                muted
+            } else if active {
+                accent
+            } else {
+                text
+            };
             let (cx, cy) = (x + 18.0, 26.0);
             match hit {
                 Hit::Tool(Tool::RectShape) => c.stroke(Rect { left: cx - 8.0, top: cy - 6.0, right: cx + 8.0, bottom: cy + 6.0 }, 1.5, ink, 1.6),
@@ -762,25 +775,30 @@ impl AppState {
             }
             hits.push((r, hit));
         };
-        let sep = |x: f32| c.line(x, 16.0, x, 36.0, border, 1.0);
+        let sep = |x: f32| c.line(x, 14.0, x, 38.0, border, 1.0);
 
         let mut x = 10.0f32;
-        let new_w = (c.text_w("New", &f_btn) + 40.0).max(64.0);
+        let new_w = (c.text_w("New", &f_btn) + 38.0).max(66.0);
         let new_r = Rect { left: x, top: 10.0, right: x + new_w, bottom: 42.0 };
-        draw_btn(&mut hits, new_r, &format!("+  {}", crate::lang::tr("New")), true, Hit::NewCapture);
+        draw_primary(&mut hits, new_r, &format!("+  {}", crate::lang::tr("New")), Hit::NewCapture);
         x += new_w + 6.0;
-        draw_ico(&mut hits, x, "\u{E737}", false, Hit::CaptureWindow);
+        draw_ico(&mut hits, x, "\u{E737}", false, true, Hit::CaptureWindow);
         x += 38.0;
         if self.delay_sec > 0 {
-            draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 36.0, bottom: 42.0 }, &format!("{} s", self.delay_sec), true, Hit::DelayNext);
+            let dr = Rect { left: x, top: 9.0, right: x + 36.0, bottom: 43.0 };
+            c.fill(dr, 7.0, accent_soft);
+            c.stroke(dr, 7.0, accent, 1.2);
+            c.fill(Rect { left: dr.left + 8.0, top: dr.bottom - 2.5, right: dr.right - 8.0, bottom: dr.bottom }, 1.25, accent);
+            c.text(&format!("{}s", self.delay_sec), &f_btn, dr, accent);
+            hits.push((dr, Hit::DelayNext));
         } else {
-            draw_ico(&mut hits, x, "\u{E916}", false, Hit::DelayNext);
+            draw_ico(&mut hits, x, "\u{E916}", false, true, Hit::DelayNext);
         }
         x += 38.0;
-        draw_ico(&mut hits, x, "\u{E8E5}", false, Hit::OpenFile);
-        x += 43.0;
+        draw_ico(&mut hits, x, "\u{E8E5}", false, true, Hit::OpenFile);
+        x += 42.0;
         sep(x);
-        x += 6.0;
+        x += 7.0;
         for (t, glyph) in [
             (Tool::Pen, "\u{ED63}"),
             (Tool::Highlighter, "\u{E7E6}"),
@@ -789,19 +807,23 @@ impl AppState {
             (Tool::Eraser, "\u{E75C}"),
             (Tool::PickColor, "\u{EF3C}"),
         ] {
-            draw_ico(&mut hits, x, glyph, !self.text_on && self.tool == t, Hit::Tool(t));
+            draw_ico(&mut hits, x, glyph, !self.text_on && self.tool == t, true, Hit::Tool(t));
             x += 38.0;
         }
         x += 5.0;
         sep(x);
-        x += 10.0;
-        // All swatches need room next to the buttons on the right; a narrow window shows only the chosen one.
-        let all = x + SWATCHES.len() as f32 * 26.0 + 42.0 <= self.w - 170.0;
+        x += 9.0;
+        // All swatches need room next to the right-aligned mode & action buttons; narrow windows cycle one swatch.
+        let all = x + SWATCHES.len() as f32 * 26.0 + 44.0 <= self.w - 188.0;
         for (i, &(r, g, b)) in SWATCHES.iter().enumerate() {
             if !all && i != self.color_idx {
                 continue;
             }
             let sr = Rect { left: x, top: 14.0, right: x + 24.0, bottom: 38.0 };
+            let s_hot = hover == Some(hits.len());
+            if s_hot && self.color_idx != i {
+                c.stroke(Rect { left: x + 1.0, top: 15.0, right: x + 23.0, bottom: 37.0 }, 11.0, border, 1.5);
+            }
             c.circle(x + 12.0, 26.0, 9.0, border);
             c.circle(x + 12.0, 26.0, 8.0, rgba(r, g, b, 1.0));
             if self.color_idx == i {
@@ -811,63 +833,113 @@ impl AppState {
             x += 26.0;
         }
         x += 6.0;
-        // Line width, shown as a dot of that size.
+        // Line width pill, shown as a dot of that size.
         let zr = Rect { left: x, top: 9.0, right: x + 36.0, bottom: 43.0 };
-        if hover == Some(hits.len()) {
-            c.fill(zr, 6.0, btn_hov);
-        }
-        c.circle(x + 18.0, 26.0, 1.5 + self.size_idx as f32 * 2.2, text);
+        let z_hot = hover == Some(hits.len());
+        c.fill(zr, 7.0, if z_hot { btn_hov } else { btn_bg });
+        c.stroke(zr, 7.0, if z_hot { border } else { line }, 1.0);
+        c.circle(x + 18.0, 26.0, 1.8 + self.size_idx as f32 * 2.1, text);
         hits.push((zr, Hit::SizeNext));
 
-        // Right-aligned Text / Undo / Copy / Save
-        draw_ico(&mut hits, self.w - 162.0, "\u{E8D2}", self.text_on, Hit::Text);
-        draw_ico(&mut hits, self.w - 124.0, "\u{E7A7}", false, Hit::Undo);
-        draw_ico(&mut hits, self.w - 86.0, "\u{E8C8}", false, Hit::Copy);
-        draw_ico(&mut hits, self.w - 48.0, "\u{E74E}", false, Hit::Save);
+        // Clean dividers + right-aligned Text OCR toggle | Undo / Copy / Save action buttons.
+        let has_img = self.img.is_some();
+        let has_undo = !self.undo.is_empty();
+        if x + 42.0 < self.w - 180.0 {
+            sep(self.w - 180.0);
+        }
+        draw_ico(&mut hits, self.w - 172.0, "\u{E8D2}", self.text_on, has_img, Hit::Text);
+        sep(self.w - 129.0);
+        draw_ico(&mut hits, self.w - 122.0, "\u{E7A7}", false, has_undo, Hit::Undo);
+        draw_ico(&mut hits, self.w - 84.0, "\u{E8C8}", false, has_img, Hit::Copy);
+        draw_ico(&mut hits, self.w - 46.0, "\u{E74E}", false, has_img, Hit::Save);
 
         // Landing state when no image is loaded
         if self.img.is_none() {
-            let card = Rect { left: (self.w - 420.0) * 0.5, top: (self.h - 150.0) * 0.5, right: (self.w + 420.0) * 0.5, bottom: (self.h + 150.0) * 0.5 };
-            c.fill(card, 10.0, if dark { rgba(255, 255, 255, 0.055) } else { rgba(255, 255, 255, 0.86) });
-            c.stroke(card, 10.0, border, 1.0);
-            c.text("Snipping Tool", &f_h1, Rect { left: card.left + 16.0, top: card.top + 32.0, right: card.right - 16.0, bottom: card.top + 62.0 }, text);
-            c.text("Press New to capture your screen,", &f_hint, Rect { left: card.left + 16.0, top: card.top + 70.0, right: card.right - 16.0, bottom: card.top + 90.0 }, sub);
-            c.text("or open or drop a picture to mark it up.", &f_hint, Rect { left: card.left + 16.0, top: card.top + 90.0, right: card.right - 16.0, bottom: card.top + 110.0 }, sub);
+            let cw = 468.0f32.min((self.w - 32.0).max(260.0));
+            let ch = 196.0;
+            let card = Rect { left: (self.w - cw) * 0.5, top: (self.h - ch) * 0.5, right: (self.w + cw) * 0.5, bottom: (self.h + ch) * 0.5 };
+            c.fill(card, 12.0, card_bg);
+            c.stroke(card, 12.0, border, 1.0);
+
+            let badge = Rect { left: self.w * 0.5 - 22.0, top: card.top + 20.0, right: self.w * 0.5 + 22.0, bottom: card.top + 64.0 };
+            c.fill(badge, 12.0, accent_soft);
+            c.stroke(badge, 12.0, accent, 1.0);
+            c.text("\u{E722}", &f_ico, badge, accent);
+
+            c.text("Snipping Tool", &f_h1, Rect { left: card.left + 16.0, top: card.top + 72.0, right: card.right - 16.0, bottom: card.top + 100.0 }, text);
+            c.text(
+                "Click + New to capture your screen, pick a window, or drop a picture.",
+                &f_hint,
+                Rect { left: card.left + 18.0, top: card.top + 104.0, right: card.right - 18.0, bottom: card.top + 126.0 },
+                sub,
+            );
+
+            // Shortcut hint chips row
+            c.line(card.left + 20.0, card.bottom - 52.0, card.right - 20.0, card.bottom - 52.0, line, 1.0);
+            let chips = ["Ctrl+T Text OCR", "Ctrl+C Copy", "Ctrl+Z Undo", "C Pick Color"];
+            let chip_w = ((cw - 36.0 - 18.0) / 4.0).max(60.0);
+            let mut cx = card.left + 18.0;
+            for lbl in chips {
+                let cr = Rect { left: cx, top: card.bottom - 40.0, right: cx + chip_w, bottom: card.bottom - 14.0 };
+                c.fill(cr, 6.0, btn_bg);
+                c.stroke(cr, 6.0, line, 1.0);
+                c.text(lbl, &f_chip, cr, sub);
+                cx += chip_w + 6.0;
+            }
         }
 
         // Status bar
         c.fill(Rect { left: 0.0, top: self.h - 26.0, right: self.w, bottom: self.h }, 0.0, bar);
-        c.line(0.0, self.h - 25.5, self.w, self.h - 25.5, border, 1.0);
-        let hint = self.hover.and_then(|i| hits.get(i)).map(|(_, h)| match h {
-            Hit::NewCapture => "New screenshot",
-            Hit::CaptureWindow => "Capture a window",
-            Hit::DelayNext => "Wait before capturing (off, 3 or 5 seconds)",
-            Hit::OpenFile => "Open a picture",
-            Hit::Tool(Tool::Pen) => "Pen",
-            Hit::Tool(Tool::Highlighter) => "Highlighter",
-            Hit::Tool(Tool::RectShape) => "Rectangle",
-            Hit::Tool(Tool::Arrow) => "Arrow",
-            Hit::Tool(Tool::Eraser) => "Eraser",
-            Hit::Tool(Tool::PickColor) => "Pick a color from the picture",
-            Hit::Color(_) => "Color",
-            Hit::ColorNext => "Next color",
-            Hit::SizeNext => "Line width",
-            Hit::Undo => "Undo",
-            Hit::Text => "Select and copy the text in the picture (Ctrl+T)",
-            Hit::Copy if self.words.is_some() => "Copy the text",
-            Hit::Copy => "Copy",
-            Hit::Save => "Save as",
+        c.line(0.0, self.h - 25.5, self.w, self.h - 25.5, line, 1.0);
+        let hint: Option<String> = self.hover.and_then(|i| hits.get(i)).map(|(_, h)| match h {
+            Hit::NewCapture => "New full-screen capture".into(),
+            Hit::CaptureWindow => "Capture a specific window".into(),
+            Hit::DelayNext => "Capture delay (off, 3s, or 5s)".into(),
+            Hit::OpenFile => "Open an image file".into(),
+            Hit::Tool(Tool::Pen) => "Pen tool".into(),
+            Hit::Tool(Tool::Highlighter) => "Highlighter tool".into(),
+            Hit::Tool(Tool::RectShape) => "Rectangle outline tool".into(),
+            Hit::Tool(Tool::Arrow) => "Arrow callout tool".into(),
+            Hit::Tool(Tool::Eraser) => "Eraser tool".into(),
+            Hit::Tool(Tool::PickColor) => "Pick a color from the picture (or press C anywhere)".into(),
+            Hit::Color(_) => "Stroke color".into(),
+            Hit::ColorNext => "Cycle stroke color".into(),
+            Hit::SizeNext => format!("Line width: {} px (click to cycle)", SIZES[self.size_idx]),
+            Hit::Undo => "Undo last edit (Ctrl+Z)".into(),
+            Hit::Text => "Select & copy text in picture (Ctrl+T)".into(),
+            Hit::Copy if self.words.is_some() => "Copy selected text (Ctrl+C)".into(),
+            Hit::Copy => "Copy image to clipboard (Ctrl+C)".into(),
+            Hit::Save => "Save annotated PNG".into(),
         });
+        let right_meta = if let Some(img) = &self.img {
+            let mode = if self.text_on {
+                "Text OCR"
+            } else {
+                match self.tool {
+                    Tool::Pen => "Pen",
+                    Tool::Highlighter => "Highlighter",
+                    Tool::RectShape => "Rectangle",
+                    Tool::Arrow => "Arrow",
+                    Tool::Eraser => "Eraser",
+                    Tool::PickColor => "Eyedropper",
+                }
+            };
+            format!("{mode}  \u{00B7}  {} px  \u{00B7}  {} \u{00D7} {} px", SIZES[self.size_idx], img.w, img.h)
+        } else {
+            "Ctrl+T Text  \u{00B7}  Ctrl+C Copy  \u{00B7}  C Pick Color".into()
+        };
+        let meta_w = (c.text_w(&right_meta, &f_sub) + 16.0).min(self.w * 0.45);
         let st_txt = if let Some(h) = hint {
-            h.to_string()
+            h
         } else if !self.status.is_empty() {
             self.status.clone()
         } else if let Some(img) = &self.img {
-            format!("{} x {} px", img.w, img.h)
+            format!("{} \u{00D7} {} px", img.w, img.h)
         } else {
             "Ready".into()
         };
-        c.text(&st_txt, &f_sub, Rect { left: 12.0, top: self.h - 21.0, right: self.w - 12.0, bottom: self.h - 4.0 }, sub);
+        c.text(&st_txt, &f_sub, Rect { left: 12.0, top: self.h - 21.0, right: (self.w - meta_w - 16.0).max(80.0), bottom: self.h - 4.0 }, text);
+        c.text(&right_meta, &f_sub, Rect { left: self.w - meta_w - 8.0, top: self.h - 21.0, right: self.w - 12.0, bottom: self.h - 4.0 }, muted);
 
         self.hits = hits;
         // Leave the picture's place alone: painting it empty first made it flash while drawing.

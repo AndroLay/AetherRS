@@ -8,13 +8,7 @@ impl App {
         let p = self.pal;
         let gh = 128.0;
         let top = h - gh;
-        let bg = if contrast::now().is_some() {
-            p.menu
-        } else if self.dark {
-            D2D1_COLOR_F { r: 0.105, g: 0.115, b: 0.142, a: 0.98 }
-        } else {
-            D2D1_COLOR_F { r: 0.965, g: 0.975, b: 0.992, a: 0.98 }
-        };
+        let bg = alpha(p.menu, 0.98);
         self.fill(rf(self.rail_w(), top, x1 + 32.0, h), 0.0, bg);
         self.line(self.rail_w(), top, x1 + 32.0, top, p.line, 1.0);
 
@@ -25,29 +19,34 @@ impl App {
 
         let card_r = rf(x0, top + 10.0, x1, h - 10.0);
         self.fill(card_r, 12.0, p.card);
-        self.stroke(card_r, 12.0, alpha(p.accent, 0.45), 1.2);
+        self.stroke(rf(card_r.left + 0.5, card_r.top + 0.5, card_r.right - 0.5, card_r.bottom - 0.5), 11.5, alpha(p.accent, 0.48), 1.2);
 
         // Header row: Guide badge + step title + step counter + Prev / Next / Close
         let hy0 = card_r.top + 8.0;
         let hy1 = hy0 + 26.0;
         let badge_r = rf(card_r.left + 12.0, hy0 + 2.0, card_r.left + 74.0, hy1 - 2.0);
-        self.fill(badge_r, 11.0, alpha(p.accent, if self.dark { 0.24 } else { 0.14 }));
-        self.text("GUIDE", &self.fonts.small, rf(badge_r.left + 14.0, badge_r.top + 2.0, badge_r.right, badge_r.bottom), p.accent);
+        self.glow(badge_r, 11.0, 1.0);
+        self.text("GUIDE", &self.fonts.pill, badge_r, p.on_accent);
 
         // Right action buttons: Close | Next | Prev | counter
         let close_r = rf(card_r.right - 74.0, hy0, card_r.right - 10.0, hy1);
-        self.fill(close_r, 7.0, mix(p.btn, p.btn_hot, self.heat(Hit::GuideClose)));
-        self.stroke(close_r, 7.0, p.line, 1.0);
+        let ck = self.heat(Hit::GuideClose);
+        self.fill(close_r, 7.0, mix(p.btn, p.btn_hot, ck));
+        self.stroke(rf(close_r.left + 0.5, close_r.top + 0.5, close_r.right - 0.5, close_r.bottom - 0.5), 6.5, mix(p.line, alpha(p.accent, 0.45), ck), 1.0);
         self.text("Close", &self.fonts.center, close_r, p.text);
         self.push_hit(Hit::GuideClose, close_r);
 
         let next_r = rf(close_r.left - 68.0, hy0, close_r.left - 6.0, hy1);
-        self.fill(next_r, 7.0, mix(p.btn, p.btn_hot, self.heat(Hit::GuideNext)));
+        let nk = self.heat(Hit::GuideNext);
+        self.fill(next_r, 7.0, mix(p.btn, p.btn_hot, nk));
+        self.stroke(rf(next_r.left + 0.5, next_r.top + 0.5, next_r.right - 0.5, next_r.bottom - 0.5), 6.5, mix(p.line, alpha(p.accent, 0.45), nk), 1.0);
         self.text("Next \u{203A}", &self.fonts.center, next_r, p.text);
         self.push_hit(Hit::GuideNext, next_r);
 
         let prev_r = rf(next_r.left - 68.0, hy0, next_r.left - 6.0, hy1);
-        self.fill(prev_r, 7.0, mix(p.btn, p.btn_hot, self.heat(Hit::GuidePrev)));
+        let pk = self.heat(Hit::GuidePrev);
+        self.fill(prev_r, 7.0, mix(p.btn, p.btn_hot, pk));
+        self.stroke(rf(prev_r.left + 0.5, prev_r.top + 0.5, prev_r.right - 0.5, prev_r.bottom - 0.5), 6.5, mix(p.line, alpha(p.accent, 0.45), pk), 1.0);
         self.text("\u{2039} Prev", &self.fonts.center, prev_r, p.text);
         self.push_hit(Hit::GuidePrev, prev_r);
 

@@ -69,6 +69,8 @@ impl App {
             match *h {
                 Hit::Nav(i) => one.role = Role::Tab(self.nav().0.get(self.nav().1) == Some(&i)),
                 Hit::Search => (one.role, one.focused) = (Role::Edit, self.caret_on),
+                Hit::SearchClear(_) => one = one.named("Clear search"),
+                Hit::SearchSuggest(i) => one = one.named(SEARCH_SUGGESTIONS.get(i).copied().unwrap_or("Search suggestion")),
                 Hit::Row(e) => {
                     let Some((p, i, it)) = row(e) else { continue };
                     if matches!(it.kind, Kind::Slider { .. }) {
@@ -298,19 +300,40 @@ impl App {
             // Search box.
             let sr = rf(14.0, 58.0, nw - 14.0, 94.0);
             let active = self.caret_on || self.searching();
-            self.fill(sr, 18.0, p.field);
-            self.stroke(sr, 18.0, if active { p.accent } else { mix(p.line, p.faint, self.heat(Hit::Search)) }, if active { 1.6 } else { 1.0 });
-            self.text("\u{E721}", &self.fonts.icon_s, rf(sr.left + 10.0, sr.top, sr.left + 34.0, sr.bottom), p.sub);
-            let tx = rf(sr.left + 40.0, sr.top, sr.right - 12.0, sr.bottom);
-            if self.search.is_empty() {
+            let sr_k = self.heat(Hit::Search);
+            if self.caret_on && contrast::now().is_none() {
+                self.stroke(rf(sr.left - 1.5, sr.top - 1.5, sr.right + 1.5, sr.bottom + 1.5), 11.5, alpha(p.accent, 0.22), 2.5);
+            }
+            self.fill(sr, 10.0, mix(p.field, p.card_hot, if active { 0.55 } else { 0.30 * sr_k }));
+            self.stroke(
+                rf(sr.left + 0.5, sr.top + 0.5, sr.right - 0.5, sr.bottom - 0.5),
+                9.5,
+                if active { p.accent } else { mix(p.line, p.faint, sr_k) },
+                if active { 1.5 } else { 1.0 },
+            );
+            self.text("\u{E721}", &self.fonts.icon_s, rf(sr.left + 10.0, sr.top, sr.left + 34.0, sr.bottom), if active { p.accent } else { mix(p.sub, p.text, sr_k * 0.5) });
+            let has_text = !self.search.is_empty();
+            let tx = rf(sr.left + 38.0, sr.top, sr.right - if has_text { 34.0 } else { 12.0 }, sr.bottom);
+            if !has_text {
+                let hint = crate::lang::tr("Find a setting");
                 self.text("Find a setting", &self.fonts.body, tx, p.faint);
+                if !self.caret_on {
+                    let _raw = crate::lang::raw();
+                    let kw = self.text_w("Ctrl+F", &self.fonts.small) + 12.0;
+                    if self.text_w(&hint, &self.fonts.body) + kw + 14.0 < tx.right - tx.left {
+                        let kr = rf(sr.right - kw - 8.0, sr.top + 8.0, sr.right - 8.0, sr.bottom - 8.0);
+                        self.fill(kr, 5.0, alpha(p.btn, 0.85));
+                        self.stroke(rf(kr.left + 0.5, kr.top + 0.5, kr.right - 0.5, kr.bottom - 0.5), 4.5, alpha(p.line, 0.9), 1.0);
+                        self.text("Ctrl+F", &self.fonts.small, rf(kr.left + 6.0, kr.top, kr.right - 4.0, kr.bottom), p.faint);
+                    }
+                }
             }
             let (caret, sel) = crate::text_edit::view("settings", &self.search);
             let x_of = |at: usize| tx.left + if at == 0 { 0.0 } else { self.text_w(&self.search[..at], &self.fonts.body) };
             if self.caret_on && !sel.is_empty() {
                 self.fill(rf(x_of(sel.start), sr.top + 8.0, x_of(sel.end).min(tx.right), sr.bottom - 8.0), 3.0, alpha(p.accent, 0.4));
             }
-            if !self.search.is_empty() {
+            if has_text {
                 self.text(&self.search, &self.fonts.body, tx, p.text);
             }
             if self.caret_on {
@@ -321,6 +344,15 @@ impl App {
                 self.line(cx, sr.top + 10.0, cx, sr.bottom - 10.0, p.text, 1.0);
             }
             self.push_hit(Hit::Search, sr);
+            if has_text {
+                let cr = rf(sr.right - 30.0, sr.top + 6.0, sr.right - 6.0, sr.bottom - 6.0);
+                let ck = self.heat(Hit::SearchClear(false));
+                if ck > 0.01 {
+                    self.fill(cr, 7.0, alpha(p.btn_hot, ck));
+                }
+                self.text("\u{E711}", &self.fonts.cap, cr, mix(p.sub, p.text, ck));
+                self.push_hit(Hit::SearchClear(false), cr);
+            }
         } else {
             // Compact search icon button (expands drawer and focuses search).
             let sr = rf(10.0, 56.0, nw - 10.0, 90.0);
@@ -360,26 +392,38 @@ impl App {
         let at = self.ease((NAV, 1, h.to_bits() as usize), at, 19.0) - by;
         let pad_x = if slim { 8.0 } else { 12.0 };
         let lamp = rf(pad_x, at, nw - pad_x, at + row_h);
-        for g in [6.0f32, 4.0, 2.0] {
-            self.glow(rf(lamp.left - g * 0.5, lamp.top + 3.0, lamp.right + g * 0.5, lamp.bottom + g), 9.0 + g, 0.09 * shown);
+        let hc = contrast::now().is_some();
+        if shown > 0.01 {
+            if hc {
+                self.fill(lamp, 9.0, alpha(p.nav_sel, shown));
+                self.stroke(rf(lamp.left + 0.5, lamp.top + 0.5, lamp.right - 0.5, lamp.bottom - 0.5), 8.5, alpha(p.accent, shown), 1.5);
+            } else {
+                self.fill(lamp, 9.0, alpha(p.accent, (if self.dark { 0.16 } else { 0.12 }) * shown));
+                self.stroke(rf(lamp.left + 0.5, lamp.top + 0.5, lamp.right - 0.5, lamp.bottom - 0.5), 8.5, alpha(p.accent, (if self.dark { 0.28 } else { 0.22 }) * shown), 1.0);
+            }
+            let pill_bar = rf(lamp.left + 1.0, lamp.top + 7.0, lamp.left + 4.0, lamp.bottom - 7.0);
+            self.glow(pill_bar, 1.5, shown);
         }
-        self.glow(lamp, 9.0, shown);
         let mut y = top - by;
         for (n, i) in nav.iter().copied().enumerate() {
             let pg = &self.pages[i];
             if apart(n) {
+                let div_y = y + SECTION_GAP * 0.5 - 1.0;
+                self.line(pad_x + 8.0, div_y, nw - pad_x - 8.0, div_y, alpha(p.line, 0.85), 1.0);
                 y += SECTION_GAP;
             }
             let r = rf(pad_x, y, nw - pad_x, y + row_h);
             let sel = n == chosen && !self.searching();
-            // As much as the light covers the row, its words are white.
             let k = (1.0 - (at - y).abs() / row_h).clamp(0.0, 1.0) * shown;
-            self.fill(r, 9.0, alpha(p.nav_sel, self.heat(Hit::Nav(i)) * (1.0 - k)));
+            let hk = self.heat(Hit::Nav(i));
+            self.fill(r, 9.0, alpha(p.nav_sel, hk * (1.0 - k)));
+            let icon_c = if hc { mix(p.sub, p.accent, k) } else { mix(mix(p.sub, p.text, hk * 0.65), p.accent, k) };
+            let text_c = mix(mix(p.sub, p.text, 0.82 + 0.18 * hk), p.text, k);
             if slim {
-                self.text(&pg.icon.to_string(), &self.fonts.icon, r, mix(p.sub, p.on_accent, k));
+                self.text(&pg.icon.to_string(), &self.fonts.icon, r, icon_c);
             } else {
-                self.text(&pg.icon.to_string(), &self.fonts.icon, rf(22.0, y, 46.0, y + row_h), mix(p.sub, p.on_accent, k));
-                self.text(pg.title, if sel { &self.fonts.group } else { &self.fonts.body }, rf(57.0, y, nw - 16.0, y + row_h), mix(p.text, p.on_accent, k));
+                self.text(&pg.icon.to_string(), &self.fonts.icon, rf(24.0, y, 48.0, y + row_h), icon_c);
+                self.text(pg.title, if sel { &self.fonts.group } else { &self.fonts.body }, rf(58.0, y, nw - 16.0, y + row_h), text_c);
             }
             if r.bottom > view.top + 4.0 && r.top < view.bottom - 4.0 {
                 self.push_hit(Hit::Nav(i), rf(r.left, r.top.max(view.top), r.right, r.bottom.min(view.bottom)));
@@ -389,7 +433,7 @@ impl App {
         if over > 0.0 {
             let (room, len) = (end - top, (end - top) * (end - top) / (end - top + over));
             let t = top + (room - len) * by / over;
-            self.fill(rf(nw - 7.0, t, nw - 4.0, t + len), 1.5, alpha(p.sub, 0.45));
+            self.fill(rf(nw - 7.5, t, nw - 3.5, t + len), 2.0, alpha(p.sub, 0.55));
         }
         if let Some(cv) = &self.cv {
             cv.set_clip(None);
@@ -490,11 +534,12 @@ impl App {
                     let dr = rf(x, 40.0, x + 32.0, 70.0);
                     let k = self.heat(Hit::CrumbOverflow);
                     self.fill(dr, 8.0, mix(p.btn, p.btn_hot, k));
-                    self.text("\u{2026}", &self.fonts.group, rf(dr.left + 8.0, dr.top, dr.right, dr.bottom), p.text);
+                    self.stroke(rf(dr.left + 0.5, dr.top + 0.5, dr.right - 0.5, dr.bottom - 0.5), 7.5, mix(p.line, alpha(p.accent, 0.55), k), 1.0);
+                    self.text("\u{2026}", &self.fonts.center, dr, p.text);
                     self.push_hit(Hit::CrumbOverflow, dr);
                     self.crumb_at.set(dr);
                     x = dr.right;
-                    self.text("\u{E76C}", &self.fonts.cap, rf(x, 38.0, x + chev_w, 72.0), alpha(p.sub, 0.72));
+                    self.text("\u{E76C}", &self.fonts.cap, rf(x, 38.0, x + chev_w, 72.0), alpha(p.faint, 0.9));
                     x += chev_w;
                 }
                 for (k_i, &pi) in chain.iter().enumerate().skip(start) {
@@ -509,33 +554,64 @@ impl App {
                         let pill_r = rf(sr.left - 6.0, 39.0, sr.right + 4.0, 71.0);
                         if hk > 0.01 {
                             self.fill(pill_r, 8.0, alpha(p.btn_hot, hk * 0.85));
+                            self.stroke(rf(pill_r.left + 0.5, pill_r.top + 0.5, pill_r.right - 0.5, pill_r.bottom - 0.5), 7.5, alpha(p.line, hk * 0.9), 1.0);
                         }
                         self.text(seg_title, &self.fonts.title, sr, mix(p.sub, p.text, hk));
                         self.push_hit(Hit::Link(pi), pill_r);
                     }
                     x = sr.right;
                     if !is_last && x + chev_w < max_end {
-                        self.text("\u{E76C}", &self.fonts.cap, rf(x, 38.0, x + chev_w, 72.0), alpha(p.sub, 0.72));
+                        self.text("\u{E76C}", &self.fonts.cap, rf(x, 38.0, x + chev_w, 72.0), alpha(p.faint, 0.9));
                         x += chev_w;
                     }
                 }
             } else {
                 self.text(title, &self.fonts.title, rf(x, 34.0, max_end, 76.0), p.text);
+                if self.searching() {
+                    let n = self.entries.iter().filter(|e| matches!(e, Entry::Row(..))).count();
+                    let badge = match n {
+                        0 => "0 matches".to_string(),
+                        1 => "1 match".to_string(),
+                        _ => format!("{n} matches"),
+                    };
+                    let bx = x + self.text_w(title, &self.fonts.title) + 14.0;
+                    let bw = self.text_w(&badge, &self.fonts.center) + 18.0;
+                    if bx + bw < max_end {
+                        let br = rf(bx, 44.0, bx + bw, 66.0);
+                        let bc = if n == 0 { p.sub } else { p.accent };
+                        self.fill(br, 11.0, alpha(bc, if self.dark { 0.16 } else { 0.12 }));
+                        self.stroke(rf(br.left + 0.5, br.top + 0.5, br.right - 0.5, br.bottom - 0.5), 10.5, alpha(bc, 0.35), 1.0);
+                        self.text(&badge, &self.fonts.center, br, if n == 0 { p.sub } else if self.dark { p.text } else { p.accent });
+                    }
+                }
             }
             *self.crumb_hidden.borrow_mut() = hidden_ancestors;
             self.text(&sub, &self.fonts.body, rf(x0 + 2.0, 77.0, x1, 101.0), p.sub);
+            // Subtle header divider appears smoothly as content scrolls underneath.
+            let hdr_k = (self.scroll / 20.0).clamp(0.0, 1.0);
+            if hdr_k > 0.01 {
+                self.line(x0, CONTENT_TOP - 6.0, x1, CONTENT_TOP - 6.0, alpha(p.line, hdr_k), 1.0);
+            }
         }
         if !self.setting_up() {
             let gr = rf(x1 - guide_w, 40.0, x1, 70.0);
             let k = self.heat(Hit::Help);
             let active = self.guide_open;
-            let bg = if active { alpha(p.accent, if self.dark { 0.24 } else { 0.16 }) } else { mix(p.card, p.btn_hot, k) };
-            let bd = if active { alpha(p.accent, 0.75) } else { mix(p.line, alpha(p.accent, 0.65), k) };
-            let fg = if active { p.accent } else { mix(p.sub, p.text, 0.35 + 0.65 * k) };
-            self.fill(gr, 15.0, bg);
-            self.stroke(rf(gr.left + 0.5, gr.top + 0.5, gr.right - 0.5, gr.bottom - 0.5), 14.5, bd, 1.0);
-            self.text("\u{E897}", &self.fonts.icon_s, rf(gr.left + 10.0, gr.top, gr.left + 28.0, gr.bottom), if active { p.accent } else { mix(p.accent, p.text, 0.25 * (1.0 - k)) });
-            self.text("Guide", &self.fonts.small, rf(gr.left + 30.0, gr.top, gr.right - 8.0, gr.bottom), fg);
+            if active {
+                self.glow(gr, 15.0, 1.0);
+                self.fill(gr, 15.0, D2D1_COLOR_F { a: 0.10 * k, ..p.on_accent });
+                self.stroke(rf(gr.left + 0.5, gr.top + 0.5, gr.right - 0.5, gr.bottom - 0.5), 14.5, alpha(p.on_accent, 0.25), 1.0);
+                self.text("\u{E897}", &self.fonts.icon_s, rf(gr.left + 10.0, gr.top, gr.left + 28.0, gr.bottom), p.on_accent);
+                self.text("Guide", &self.fonts.pill, rf(gr.left + 28.0, gr.top, gr.right - 8.0, gr.bottom), p.on_accent);
+            } else {
+                let bg = mix(p.card, p.btn_hot, k);
+                let bd = mix(p.line, alpha(p.accent, 0.65), k);
+                let fg = mix(p.sub, p.text, 0.45 + 0.55 * k);
+                self.fill(gr, 15.0, bg);
+                self.stroke(rf(gr.left + 0.5, gr.top + 0.5, gr.right - 0.5, gr.bottom - 0.5), 14.5, bd, 1.0);
+                self.text("\u{E897}", &self.fonts.icon_s, rf(gr.left + 10.0, gr.top, gr.left + 28.0, gr.bottom), mix(p.accent, p.text, 0.20 * (1.0 - k)));
+                self.text("Guide", &self.fonts.small, rf(gr.left + 30.0, gr.top, gr.right - 8.0, gr.bottom), fg);
+            }
             self.push_hit(Hit::Help, gr);
         }
         let top0 = self.top0();
@@ -550,14 +626,49 @@ impl App {
         let clip = rf(x0 - 4.0, if !self.at_home() { CONTENT_TOP - 4.0 } else if self.scroll > HERO_H - TITLE_H - 16.0 { TITLE_H } else { 0.0 }, w, h - bottom_reserve);
         cv.faded(clip, come, || self.draw_rows(x0, x1, h, clip, top0 - scroll, slide));
         if self.searching() && !self.entries.iter().any(|e| matches!(e, Entry::Row(..))) {
-            let cy = CONTENT_TOP + 56.0;
-            self.text("No settings match your search", &self.fonts.group, rf(x0, cy, x1, cy + 28.0), p.text);
-            self.text(
-                "Try other words, such as \"theme\", \"sound\", or \"startup\". Press Esc to clear.",
-                &self.fonts.body,
-                rf(x0, cy + 32.0, x1, cy + 60.0),
-                p.sub,
-            );
+            let card_r = rf(x0, CONTENT_TOP + 12.0, x1, CONTENT_TOP + 228.0);
+            let cx = (card_r.left + card_r.right) * 0.5;
+            self.fill(card_r, 14.0, p.card);
+            self.stroke(rf(card_r.left + 0.5, card_r.top + 0.5, card_r.right - 0.5, card_r.bottom - 0.5), 13.5, mix(p.line, p.faint, 0.15), 1.0);
+            // Centered search medallion
+            let icon_r = rf(cx - 24.0, card_r.top + 26.0, cx + 24.0, card_r.top + 74.0);
+            self.fill(icon_r, 24.0, alpha(p.accent, if self.dark { 0.14 } else { 0.10 }));
+            self.stroke(rf(icon_r.left + 0.5, icon_r.top + 0.5, icon_r.right - 0.5, icon_r.bottom - 0.5), 23.5, alpha(p.accent, 0.30), 1.0);
+            self.text("\u{E721}", &self.fonts.icon, icon_r, p.accent);
+            // Headline & guidance
+            let q = self.search.trim();
+            let head = format!("No settings match \"{q}\"");
+            let hw = self.text_w(&head, &self.fonts.h).min(card_r.right - card_r.left - 32.0);
+            self.text(&head, &self.fonts.h, rf(cx - hw * 0.5, card_r.top + 86.0, cx + hw * 0.5 + 2.0, card_r.top + 112.0), p.text);
+            let hint = "Try a different keyword or pick a popular topic below. Press Esc to clear.";
+            self.text(hint, &self.fonts.center, rf(card_r.left + 20.0, card_r.top + 114.0, card_r.right - 20.0, card_r.top + 138.0), p.sub);
+            // Quick suggestion chips + Clear search CTA
+            let clear_lbl = "Clear search";
+            let clear_w = self.text_w(clear_lbl, &self.fonts.pill) + 32.0;
+            let chip_ws: Vec<f32> = SEARCH_SUGGESTIONS.iter().map(|s| self.text_w(s, &self.fonts.center) + 26.0).collect();
+            let gap = 8.0;
+            let total_w = chip_ws.iter().sum::<f32>() + clear_w + gap * SEARCH_SUGGESTIONS.len() as f32;
+            let mut sx = (cx - total_w * 0.5).max(card_r.left + 16.0);
+            let sy = card_r.top + 158.0;
+            for (i, (&term, &cw)) in SEARCH_SUGGESTIONS.iter().zip(&chip_ws).enumerate() {
+                if sx + cw + gap + clear_w > card_r.right - 16.0 {
+                    break;
+                }
+                let r = rf(sx, sy, sx + cw, sy + 32.0);
+                let hk = self.heat(Hit::SearchSuggest(i));
+                self.fill(r, 16.0, mix(p.btn, p.btn_hot, hk));
+                self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 15.5, mix(p.line, alpha(p.accent, 0.55), hk), 1.0);
+                self.text(term, &self.fonts.center, r, mix(p.sub, p.text, 0.55 + 0.45 * hk));
+                self.push_hit(Hit::SearchSuggest(i), r);
+                sx += cw + gap;
+            }
+            let cr = rf(sx, sy, (sx + clear_w).min(card_r.right - 16.0), sy + 32.0);
+            let ck = self.heat(Hit::SearchClear(true));
+            self.glow(cr, 16.0, 1.0);
+            self.fill(cr, 16.0, D2D1_COLOR_F { a: 0.12 * ck, ..p.on_accent });
+            self.stroke(rf(cr.left + 0.5, cr.top + 0.5, cr.right - 0.5, cr.bottom - 0.5), 15.5, alpha(p.on_accent, 0.22), 1.0);
+            self.text(clear_lbl, &self.fonts.pill, cr, p.on_accent);
+            self.push_hit(Hit::SearchClear(true), cr);
         }
         if self.setting_up() {
             self.draw_steps(x0, x1, h);
@@ -575,8 +686,9 @@ impl App {
                 let ml = anchor.left.clamp(12.0, (w - mw - 12.0).max(12.0));
                 let mt = (anchor.bottom + 4.0).clamp(12.0, (h - mh - 12.0).max(12.0));
                 let mr = rf(ml, mt, ml + mw, mt + mh);
-                self.fill(mr, 10.0, if contrast::now().is_some() { p.menu } else if self.dark { D2D1_COLOR_F { r: 0.125, g: 0.133, b: 0.165, a: 0.98 } } else { D2D1_COLOR_F { r: 0.988, g: 0.992, b: 1.0, a: 0.98 } });
-                self.stroke(mr, 10.0, p.line, 1.0);
+                self.shade(mr, 12.0);
+                self.fill(mr, 12.0, p.menu);
+                self.stroke(rf(mr.left + 0.5, mr.top + 0.5, mr.right - 0.5, mr.bottom - 0.5), 11.5, mix(p.line, alpha(p.accent, 0.35), 0.3), 1.0);
                 for (idx, pi) in hidden.into_iter().enumerate() {
                     let rr = rf(ml + 5.0, mt + 5.0 + idx as f32 * 34.0, ml + mw - 5.0, mt + 37.0 + idx as f32 * 34.0);
                     let hk = self.heat(Hit::Link(pi));
@@ -588,17 +700,28 @@ impl App {
                 }
             }
         }
-        // The scrollbar is thin until the pointer comes near.
+        // Crisp Obsidian scrollbar with subtle track groove and clear hover/drag prominence.
         let ms = self.max_scroll();
         if ms > 0.0 {
             let vh = self.view_h();
             let base = top0.max(TITLE_H + 4.0);
             let track = vh - 8.0 - (base - top0);
-            let thumb = (track * vh / (vh + ms)).max(40.0);
+            let thumb = (track * vh / (vh + ms)).max(42.0);
             let ty = base + (track - thumb) * (self.scroll / ms).clamp(0.0, 1.0);
             let k = if self.drag_bar.is_some() { 1.0 } else { self.heat(Hit::Bar) };
-            let wide = 4.0 + 4.0 * k;
-            self.fill(rf(w - 7.0 - wide, ty, w - 7.0, ty + thumb), wide * 0.5, alpha(mix(p.faint, p.accent, k), 0.6 + 0.35 * k));
+            let track_r = rf(w - 13.0, base, w - 5.0, base + track);
+            self.fill(track_r, 4.0, alpha(p.field, 0.35 + 0.50 * k));
+            if k > 0.01 {
+                self.stroke(rf(track_r.left + 0.5, track_r.top + 0.5, track_r.right - 0.5, track_r.bottom - 0.5), 3.5, alpha(p.line, 0.55 * k), 1.0);
+            }
+            let wide = 5.0 + 3.0 * k;
+            let cx = w - 9.0;
+            let thumb_r = rf(cx - wide * 0.5, ty, cx + wide * 0.5, ty + thumb);
+            if k > 0.25 {
+                self.glow(thumb_r, wide * 0.5, 0.65 + 0.35 * k);
+            } else {
+                self.fill(thumb_r, wide * 0.5, alpha(mix(p.sub, p.accent, k), 0.62 + 0.38 * k));
+            }
             self.bar_at.set((base, track - thumb));
             self.push_hit(Hit::Bar, rf(w - 20.0, base, w, base + track));
         }
@@ -626,7 +749,11 @@ impl App {
             let r = rf(x0, top(first), x1, top(e) + self.heights[e]);
             if r.bottom > clip.top - 4.0 && r.top < h {
                 self.fill(r, 14.0, p.card);
-                self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, p.line, 1.0);
+                let border = if contrast::now().is_some() { p.line } else { mix(p.line, p.faint, if self.dark { 0.16 } else { 0.12 }) };
+                self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, border, 1.0);
+                if self.dark && contrast::now().is_none() {
+                    self.line(r.left + 14.0, r.top + 1.0, r.right - 14.0, r.top + 1.0, D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.04 }, 1.0);
+                }
             }
             e += 1;
         }
@@ -650,13 +777,18 @@ impl App {
                         self.draw_look_name(i, r);
                     }
                 }
-                Entry::Head(t) => self.text(t, &self.fonts.group, rf(x0 + 4.0, y + self.heights[e] - 30.0, x1, y + self.heights[e] - 4.0), p.text),
+                Entry::Head(t) => self.text(
+                    t,
+                    &self.fonts.group,
+                    rf(x0 + 4.0, y + self.heights[e] - 28.0, x1, y + self.heights[e] - 6.0),
+                    mix(p.text, p.accent, if self.dark { 0.14 } else { 0.08 }),
+                ),
                 Entry::Row(pi, ii) => {
                     if e > 0 && self.on_card(e) && self.on_card(e - 1) {
                         let is_installed_tbl = self.pages[*pi].id == "installed" && !self.searching() && matches!(self.item(*pi, *ii).kind, Kind::Action(model::Act::Uninstall(_)));
                         let theme = matches!(self.item(*pi, *ii).kind, Kind::Action(model::Act::ApplyTheme(_)));
                         let line_x = if is_installed_tbl { x0 + 16.0 } else if theme { x0 + LOOK_W + 30.0 } else { x0 + 56.0 };
-                        self.line(line_x, y, x1 - 1.0, y, p.line, 1.0);
+                        self.line(line_x, y, x1 - 16.0, y, alpha(p.line, 0.65), 1.0);
                     }
                     if self.pages[*pi].id == "installed" && !self.searching() && matches!(self.item(*pi, *ii).kind, Kind::Action(model::Act::Uninstall(_))) {
                         self.draw_installed_table_row(e, *pi, *ii, x0, x1, y);

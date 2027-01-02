@@ -311,22 +311,6 @@ fn rgb(c: u32) -> COLORREF {
     COLORREF(((c >> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16))
 }
 
-fn fmt_size(bytes: u64) -> String {
-    const GB: f64 = 1073741824.0;
-    const MB: f64 = 1048576.0;
-    const KB: f64 = 1024.0;
-    let b = bytes as f64;
-    if b >= GB {
-        format!("{:.2} GB", b / GB)
-    } else if b >= MB {
-        format!("{:.2} MB", b / MB)
-    } else if b >= KB {
-        format!("{:.1} KB", b / KB)
-    } else {
-        format!("{bytes} bytes")
-    }
-}
-
 fn fmt_time(t: Option<SystemTime>) -> String {
     let Some(t) = t else { return "-".into() };
     let Ok(d) = t.duration_since(UNIX_EPOCH) else { return "-".into() };
@@ -785,11 +769,12 @@ fn fit_preview(h: HWND, show: bool) {
 
 fn preview_host_rect(h: HWND) -> RECT {
     let mut rc = RECT::default();
+    // SAFETY: local RECT for our own child window.
     let _ = unsafe { GetClientRect(h, &mut rc) };
     let dpi = dpi_of(h);
     let pad = px(12, dpi);
     let top = px(48, dpi);
-    let bot = (rc.bottom - px(78, dpi)).max(top + px(80, dpi));
+    let bot = (rc.bottom - px(82, dpi)).max(top + px(80, dpi));
     RECT {
         left: pad,
         top,
@@ -984,9 +969,13 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
     let kind = shell_type_name(&path, is_dir);
     let size_str = if is_dir {
         let count = fs::read_dir(&path).map(|rd| rd.take(1000).count()).unwrap_or(0);
-        if count >= 1000 { "1000+ items".into() } else { format!("{count} items") }
+        if count >= 1000 {
+            "1,000+ items".into()
+        } else {
+            format!("{} item{}", crate::files::status::fmt_count(count as u64), if count == 1 { "" } else { "s" })
+        }
     } else {
-        fmt_size(file_len)
+        crate::files::status::fmt_size(file_len)
     };
     let modified = fmt_time(md.modified().ok());
     let created = fmt_time(md.created().ok());
@@ -1167,16 +1156,19 @@ struct PaneFonts {
     value: HFONT,
     code: HFONT,
     button: HFONT,
+    button_semi: HFONT,
     icon: HFONT,
     big_icon: HFONT,
 }
 
 fn paint(h: HWND, dc: HDC) {
     let mut rc = RECT::default();
+    // SAFETY: local RECT for our own window.
     let _ = unsafe { GetClientRect(h, &mut rc) };
     let dpi = dpi_of(h);
     // A paint may arrive while the state is in use; paint again shortly instead of ending the program.
     let Ok(mut states) = STATES.try_borrow_mut() else {
+        // SAFETY: setting a short retry timer on our own window.
         let _ = unsafe { SetTimer(Some(h), TIMER_REPAINT, 30, None) };
         return;
     };
@@ -1189,6 +1181,7 @@ fn paint(h: HWND, dc: HDC) {
         value: chrome::font(dpi, 9, text),
         code: chrome::font(dpi, 8, "Cascadia Mono"),
         button: chrome::font(dpi, 8, text),
+        button_semi: chrome::font_w(dpi, 8, text, 600),
         icon: chrome::font(dpi, 9, "Segoe Fluent Icons"),
         big_icon: chrome::font(dpi, 30, "Segoe Fluent Icons"),
     };
@@ -1207,7 +1200,7 @@ fn paint(h: HWND, dc: HDC) {
     // SAFETY: both DCs are valid; the fonts were created above.
     unsafe {
         let _ = BitBlt(dc, 0, 0, rc.right, rc.bottom, Some(sf.dc), 0, 0, SRCCOPY);
-        for x in [f.title, f.label, f.value, f.code, f.button, f.icon, f.big_icon] {
+        for x in [f.title, f.label, f.value, f.code, f.button, f.button_semi, f.icon, f.big_icon] {
             let _ = DeleteObject(HGDIOBJ(x.0));
         }
     }
@@ -1270,7 +1263,8 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
             chrome::round_fill(mem, &b, d(6), chrome::blend(p.hover, p.raised, 0.35));
         }
         let lbl_tr = crate::lang::tr(label);
-        let tw = chrome::text_width(mem, &to_wide(&lbl_tr), f.button);
+        let btn_f = if on { f.button_semi } else { f.button };
+        let tw = chrome::text_width(mem, &to_wide(&lbl_tr), btn_f);
         let iw = d(13);
         let gap = d(5);
         let tot = iw + gap + tw;
@@ -1280,7 +1274,7 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
         chrome::text(mem, &RECT { left: sx, top: b.top, right: (sx + iw).min(b.right - d(2)), bottom: b.bottom - d(1) }, glyph, ic, f.icon, mid);
         let lbl_l = (sx + iw + gap).min(b.right - d(4));
         if lbl_l < b.right - d(4) {
-            chrome::text(mem, &RECT { left: lbl_l, top: b.top, right: b.right - d(4), bottom: b.bottom - d(1) }, label, tc, f.button, left);
+            chrome::text(mem, &RECT { left: lbl_l, top: b.top, right: b.right - d(4), bottom: b.bottom - d(1) }, label, tc, btn_f, left);
         }
     }
     let mut y = d(46);
@@ -1294,20 +1288,44 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
             _ => chrome::text(mem, &card, if many { "\u{E762}" } else if st.place.0.starts_with("Results for ") { "\u{E721}" } else { "\u{E8B7}" }, if many { acc } else { p.dim }, f.big_icon, mid),
         }
         y = card.bottom + d(12);
-        let n = st.folder_items.max(0);
+        let n = st.folder_items.max(0) as u64;
         let title = if many {
-            format!("{} items selected", st.sel_count)
+            format!("{} items selected", crate::files::status::fmt_count(st.sel_count as u64))
+        } else if st.place.0.is_empty() {
+            "No item selected".to_string()
         } else {
             st.place.0.clone()
         };
-        y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + d(40) }, &title, p.text, f.title) + d(4);
+        y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + d(46) }, &title, p.text, f.title) + d(4);
         let hint = if many {
             let total = if st.note.is_empty() { String::new() } else { format!("{}. ", st.note) };
             format!("{total}Select a single item to see its preview and details.")
         } else {
-            format!("{n} item{}. Select one to see its preview and details.", if n == 1 { "" } else { "s" })
+            format!(
+                "{} item{}. Select one to see its preview and details.",
+                crate::files::status::fmt_count(n),
+                if n == 1 { "" } else { "s" }
+            )
         };
-        draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + d(48) }, &hint, p.sub, f.value);
+        y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + d(56) }, &hint, p.sub, f.value) + d(14);
+        let shortcuts = [("Quick Look", "Space"), ("Properties", "Alt+Enter"), ("Toggle pane", "Alt+P")];
+        let sh_row = d(24);
+        let sh_h = sh_row * shortcuts.len() as i32;
+        if y + sh_h <= ch - d(12) {
+            let sh_card = RECT { left: l, top: y, right: r, bottom: y + sh_h };
+            block(&sh_card, d(10));
+            let (il, ir) = (l + d(10), r - d(10));
+            for (k, (action, keys)) in shortcuts.iter().enumerate() {
+                let ry = y + k as i32 * sh_row;
+                if k > 0 {
+                    chrome::fill(mem, &RECT { left: il, top: ry, right: ir, bottom: ry + 1 }, p.card_line);
+                }
+                let kw = chrome::text_width(mem, &to_wide(keys), f.label) + d(8);
+                let act_r = (ir - kw).max(il + d(40));
+                chrome::text(mem, &RECT { left: il, top: ry, right: act_r, bottom: ry + sh_row }, action, p.sub, f.label, left);
+                chrome::text(mem, &RECT { left: act_r, top: ry, right: ir, bottom: ry + sh_row }, crate::lang::keep(keys), p.dim, f.label, DT_RIGHT | DT_VCENTER);
+            }
+        }
         splitter(st, mem, ch, acc, dpi);
         return;
     }
@@ -1367,7 +1385,7 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
                 d(14),
             ) {
                 let tw = d(3).max(2);
-                chrome::round_fill(mem, &RECT { left: inner.right - tw, top: thumb_y, right: inner.right, bottom: thumb_y + thumb_h }, tw / 2, p.dim);
+                chrome::round_fill(mem, &RECT { left: inner.right - tw, top: thumb_y, right: inner.right, bottom: thumb_y + thumb_h }, tw / 2, chrome::blend(p.dim, p.sub, 0.35));
             }
             if max_sx > 0 {
                 if let Some((thumb_x, thumb_w)) = aether_core::ScrollbarMetrics::compute_i32(
@@ -1379,7 +1397,7 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
                     d(18),
                 ) {
                     let th = d(3).max(2);
-                    chrome::round_fill(mem, &RECT { left: thumb_x, top: inner.bottom - th, right: thumb_x + thumb_w, bottom: inner.bottom }, th / 2, p.dim);
+                    chrome::round_fill(mem, &RECT { left: thumb_x, top: inner.bottom - th, right: thumb_x + thumb_w, bottom: inner.bottom }, th / 2, chrome::blend(p.dim, p.sub, 0.35));
                 }
             }
         } else if info.thumb.is_valid() && info.thumb_w > 0 && info.thumb_h > 0 {
@@ -1398,7 +1416,7 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     }
 
     // Name and compact inline summary (kind · size · dimensions) to save vertical room.
-    let name_h = if has_com { d(20) } else { d(38) };
+    let name_h = if has_com { d(24) } else { d(46) };
     y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + name_h }, crate::lang::keep(&info.name), p.text, f.title) + d(2);
     let summary = if has_com {
         format!("{} \u{00B7} {} \u{00B7} {}", info.kind, info.size_str, info.modified)
@@ -1444,7 +1462,14 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
             chrome::round_fill(mem, &b, d(11), chrome::blend(p.tabrow, *color, 0.24));
             let (cy, dot) = ((b.top + b.bottom) / 2, d(3).max(2));
             chrome::round_fill(mem, &RECT { left: b.left + d(8), top: cy - dot, right: b.left + d(8) + dot * 2, bottom: cy + dot }, dot, *color);
-            chrome::text(mem, &RECT { left: b.left + d(19), ..b }, crate::lang::keep(name), p.text, f.button, left);
+            chrome::text(
+                mem,
+                &RECT { left: b.left + d(19), right: (b.right - d(8)).max(b.left + d(19)), ..b },
+                crate::lang::keep(name),
+                p.text,
+                f.button,
+                left,
+            );
             x += w + d(5);
         }
         y += d(28);
@@ -1538,7 +1563,7 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
         d(16),
     ) {
         let tw = d(3).max(2);
-        chrome::round_fill(mem, &RECT { left: card_rc.right - d(5) - tw, top: thumb_y, right: card_rc.right - d(5), bottom: thumb_y + thumb_h }, tw / 2, p.dim);
+        chrome::round_fill(mem, &RECT { left: card_rc.right - d(5) - tw, top: thumb_y, right: card_rc.right - d(5), bottom: thumb_y + thumb_h }, tw / 2, chrome::blend(p.dim, p.sub, 0.35));
     }
     splitter(st, mem, ch, acc, dpi);
 }

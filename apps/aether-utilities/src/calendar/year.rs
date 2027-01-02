@@ -4,7 +4,7 @@ use aether_core::lang::tr;
 use aether_ical::CalDate;
 use aether_ui::{FontSpec, Rect, TextAlign};
 
-use super::paint::{Hit, Painter, SMALL_MIDDLE};
+use super::paint::{Hit, Painter, SMALL_MIDDLE, SMALL_SEMI_MIDDLE};
 use super::when::{self, Form};
 use super::App;
 
@@ -73,20 +73,22 @@ fn month(p: &mut Painter, app: &App, begin: i64, year: i64, r: Rect) {
         let fill = app.year.get((day - year) as usize).copied().unwrap_or_default();
         if fill.n > 0 {
             p.dc.fill_rounded(spot, 5.0, th.accent.with_alpha(strength(fill.n)));
+        } else if hot {
+            p.dc.fill_rounded(spot, 5.0, th.pill_hover);
         }
         if day == app.day || hot {
-            p.dc.stroke_rounded(spot, 5.0, if day == app.day { th.accent } else { th.text_muted }, 1.0);
+            p.dc.stroke_rounded(spot, 5.0, if day == app.day { th.accent } else { th.glass_border }, if day == app.day { 1.4 } else { 1.0 });
         }
         // Dots only where they don't touch the number.
         let dots = if high >= 25.0 { fill.colors().len() } else { 0 };
         let text = Rect::new(cell.x, cell.y, cell.w, if dots > 0 { cell.h - 7.0 } else { cell.h });
-        let ink = if day == app.today {
-            p.dc.fill_circle(text.center_x(), text.center_y(), (text.h * 0.5).min(10.0), th.accent);
-            th.accent_ink
+        let (ink, font) = if day == app.today {
+            p.dc.fill_circle(text.center_x(), text.center_y(), (text.h * 0.5).min(10.0), if hot { th.accent_hover } else { th.accent });
+            (th.accent_ink, if high >= 20.0 { SMALL_SEMI_MIDDLE } else { SMALL })
         } else {
-            th.text_primary
+            (th.text_primary, if high >= 20.0 { SMALL_MIDDLE } else { SMALL })
         };
-        p.text(&CalDate::from_epoch_days(day).day.to_string(), text, if high >= 20.0 { SMALL_MIDDLE } else { SMALL }, ink);
+        p.text(&CalDate::from_epoch_days(day).day.to_string(), text, font, ink);
         for (i, color) in fill.colors().iter().take(dots).enumerate() {
             let x = cell.center_x() + 6.0 * (i as f32 - (dots - 1) as f32 * 0.5);
             p.dc.fill_circle(x, cell.bottom() - 6.0, 2.0, p.colors(*color, true).1);

@@ -5,7 +5,7 @@ use aether_ical::CalDate;
 use aether_ui::{ButtonKind, Color, FontSpec, IconId, Rect};
 
 use super::data::Fill;
-use super::paint::{Hit, Painter, SMALL_MIDDLE};
+use super::paint::{Hit, Painter, SMALL_MIDDLE, SMALL_SEMI_MIDDLE};
 use super::when::{self, Form};
 use super::App;
 
@@ -43,21 +43,24 @@ pub fn small_month(p: &mut Painter, x: f32, y: f32, wide: f32, m: &Small) {
         let spot = Rect::new(r.center_x() - 12.0, r.y + 0.5, 24.0, 24.0);
         let hot = p.hit(r, (m.day)(day));
         let inside = (m.month..next).contains(&day);
-        let ink = if day == m.today {
-            p.dc.fill_rounded(spot, 7.0, th.accent);
-            th.accent_ink
+        let (ink, font) = if day == m.today {
+            p.dc.fill_rounded(spot, 7.0, if hot { th.accent_hover } else { th.accent });
+            (th.accent_ink, SMALL_SEMI_MIDDLE)
         } else {
             if day == m.chosen {
-                p.dc.fill_rounded(spot, 7.0, th.accent_soft);
+                p.dc.fill_rounded(spot, 7.0, if hot { th.pill_hover } else { th.accent_soft });
+                p.dc.stroke_rounded(spot, 7.0, th.accent.with_alpha(0.70), 1.0);
             } else if hot {
                 p.dc.fill_rounded(spot, 7.0, th.pill_hover);
+                p.dc.stroke_rounded(spot, 7.0, th.card_border, 1.0);
             }
-            if inside { th.text_primary } else { th.text_muted.with_alpha(0.55) }
+            let c = if inside || hot || day == m.chosen { th.text_primary } else { th.text_muted.with_alpha(0.55) };
+            (c, if day == m.chosen { SMALL_SEMI_MIDDLE } else { SMALL_MIDDLE })
         };
         if day == m.chosen && day == m.today {
             p.dc.stroke_rounded(Rect::new(spot.x - 2.0, spot.y - 2.0, spot.w + 4.0, spot.h + 4.0), 9.0, th.accent, 1.0);
         }
-        p.text(&CalDate::from_epoch_days(day).day.to_string(), r, SMALL_MIDDLE, ink);
+        p.text(&CalDate::from_epoch_days(day).day.to_string(), r, font, ink);
     }
 }
 
@@ -111,11 +114,14 @@ pub fn draw(p: &mut Painter, app: &App, r: Rect) {
             let hot = p.hit(cell, Hit::OfYear(m));
             if m == shown_month {
                 p.dc.fill_rounded(cell, 6.0, th.accent_soft);
-                p.dc.stroke_rounded(cell, 6.0, th.accent.with_alpha(0.6), 1.0);
+                p.dc.stroke_rounded(cell, 6.0, th.accent.with_alpha(0.70), 1.0);
             } else if hot {
                 p.dc.fill_rounded(cell, 6.0, th.pill_hover);
+                p.dc.stroke_rounded(cell, 6.0, th.card_border, 1.0);
             }
-            p.text(&when::date(begin, Form::OnlyMonth), Rect::new(cell.x + 3.0, cell.y + 1.0, cell.w - 4.0, 13.0), FontSpec { size_tenths: 100, ..FontSpec::small() }, th.text_secondary);
+            let m_ink = if m == shown_month { th.accent } else if hot { th.text_primary } else { th.text_secondary };
+            let m_weight = if m == shown_month { 600 } else { 400 };
+            p.text(&when::date(begin, Form::OnlyMonth), Rect::new(cell.x + 3.0, cell.y + 1.0, cell.w - 4.0, 13.0), FontSpec { size_tenths: 100, weight: m_weight, ..FontSpec::small() }, m_ink);
             let from = (begin - first) as usize;
             if let Some(fill) = app.year.get(from..from + days as usize) {
                 dots(p, cell.x + 3.0, cell.y + 16.0, begin, app.week_start, fill);
@@ -138,18 +144,26 @@ pub fn draw(p: &mut Painter, app: &App, r: Rect) {
         let pen = Rect::new(line.right() - 28.0, y, 28.0, row);
         let hot_pen = p.hit(pen, Hit::EditCalendar(i));
         if hot || hot_pen {
-            p.dc.fill_rounded(line, 6.0, th.pill_bg);
+            p.dc.fill_rounded(line, 6.0, th.pill_hover);
+            p.dc.stroke_rounded(line, 6.0, th.card_border, 1.0);
         }
         let color = p.colors(c.color, true).1;
         let tick = Rect::new(x + 5.0, line.center_y() - 8.0, 16.0, 16.0);
         if c.shown {
             p.dc.fill_rounded(tick, 5.0, color);
-            p.dc.draw_icon(IconId::Check, Rect::new(tick.x + 3.0, tick.y + 3.0, 10.0, 10.0), Color::rgb(12, 14, 22));
+            let lum = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b;
+            let check_ink = if lum > 0.56 { Color::rgb(12, 14, 22) } else { Color::rgb(248, 250, 255) };
+            p.dc.draw_icon(IconId::Check, Rect::new(tick.x + 3.0, tick.y + 3.0, 10.0, 10.0), check_ink);
         } else {
             p.dc.stroke_rounded(tick, 5.0, color, 1.5);
         }
-        p.text(&app.calendar_name(i), Rect::new(x + 30.0, y, wide - 62.0, row), FontSpec::body(), if c.shown { th.text_primary } else { th.text_muted });
+        let name_ink = if c.shown || hot { th.text_primary } else { th.text_muted };
+        p.text(&app.calendar_name(i), Rect::new(x + 30.0, y, wide - 62.0, row), FontSpec::body(), name_ink);
         if hot || hot_pen || app.focus == Some(Hit::EditCalendar(i)) {
+            if hot_pen {
+                let pr = Rect::new(pen.x + 2.0, pen.center_y() - 10.0, 24.0, 20.0);
+                p.dc.fill_rounded(pr, 5.0, th.card_hover);
+            }
             p.dc.draw_icon(IconId::Edit, Rect::new(pen.center_x() - 6.5, pen.center_y() - 6.5, 13.0, 13.0), if hot_pen { th.text_primary } else { th.text_muted });
         }
         y += row;

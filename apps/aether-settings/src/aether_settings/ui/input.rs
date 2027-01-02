@@ -241,7 +241,7 @@ impl App {
     pub(super) fn click(&mut self, x: f32, y: f32) {
         self.kb_focus = false;
         let h = self.hit(x, y);
-        if h != Some(Hit::Search) {
+        if !matches!(h, Some(Hit::Search | Hit::SearchClear(_) | Hit::SearchSuggest(_))) {
             self.set_caret(false);
         }
         if !matches!(h, Some(Hit::NumEdit(_))) && self.num_edit.is_some() {
@@ -287,6 +287,20 @@ impl App {
                     self.nav_expanded = true;
                 }
                 self.set_caret(true);
+            }
+            Some(Hit::SearchClear(in_card)) => {
+                self.search.clear();
+                self.set_caret(!in_card);
+                self.rebuild();
+                self.kick_anim();
+            }
+            Some(Hit::SearchSuggest(i)) => {
+                if let Some(&term) = SEARCH_SUGGESTIONS.get(i) {
+                    self.search = term.to_string();
+                    self.set_caret(true);
+                    self.rebuild();
+                    self.kick_anim();
+                }
             }
             Some(Hit::Opt(e, o)) => {
                 self.focus = Some(e);
