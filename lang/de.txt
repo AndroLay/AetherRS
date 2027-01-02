@@ -5854,7 +5854,6 @@ Drag a task from the list onto the hour when you want to do it. = Ziehen Sie ein
 Reminders also come while Calendar is closed, as long as the taskbar or the notch of AetherRS runs. = Erinnerungen kommen auch bei geschlossenem Kalender, solange die Taskleiste oder die Notch von AetherRS läuft.
 New task = Neue Aufgabe
 No reminder came? Look whether the event has one, and whether Do not disturb is on. = Keine Erinnerung? Sehen Sie nach, ob der Termin eine hat und ob „Nicht stören“ an ist.
-
 # Daily Tools
 Fit Width = An Breite anpassen
 Fit Page = An Seite anpassen

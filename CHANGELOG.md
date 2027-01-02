@@ -4,9 +4,13 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
-## [0.8.0] - 2027-01-01 (public beta)
+## [0.8.0] - 2027-01-02 (public beta)
 
 ### Added
+- **Live per-app audio meters in Volume Mixer:** smooth 144 Hz peak bars with peak hold on each active audio stream so you can see at a glance which apps are making sound, while staying idle when closed or silent.
+- **Notepad Markdown & Settings upgrade:** searchable, scrollable Settings popup with 45+ built-in themes and installed Windows fonts; horizontally scrollable tab strip (wheel, horizontal trackpad, and overflow arrows) with unsaved dot and middle-click close; hanging list indents, smart list continuation, selection auto-wrap, `Centered` / `Full Width` toggle, interactive status bar, and floating Find/Replace with Case, Whole Word, and Regex.
+- **Fast File Search overhaul:** vector category icons, hover/selection quick actions (`Open`, `Reveal`, `Copy Path`), sortable `Modified` and right-aligned tabular `Size` columns, unified `User | All PC` scope pill, newest-first empty state, query match highlighting, two-tone paths, formatted counters, and an optional Quick Details / Preview Pane.
+- **Store visual previews & WIC screenshot cache:** upgraded theme-matched procedural previews (`Desktop`, `Explorer`, `Notch`), 5-color labeled palette swatches, balanced `Pack Details` + `What's new` + `Feedback` layout, `Discover / <Pack>` breadcrumb, and an on-demand Windows WIC PNG/JPEG/WebP preview cache (40 MB LRU cap, zero extra crate dependencies).
 - **Updates bring what is new:** programs that a version adds are ticked and marked in the setup, also when you come from an older version. What you left out yourself stays out.
 - **What's new:** the most important changes in six points, in the setup and in Settings, Home. After an update one notification leads there.
 - Settings, System Apps: programs that are not on this PC have an "Install" button. Aether Calendar and Daily Tools have a switch like the others.
@@ -83,6 +87,8 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Obsidian Standard polish across all 16 native apps:** unified WCAG high-contrast accent ink, right-aligned tabular numerals, thousand-separated counters, crisp active navigation indicators, visible subtle scrollbars, and structured empty states across Disk Cleanup & Storage (5-tab consistency, non-auto-checked Recycle Bin with `Permanent` badge, `Stale` Developer badges, categorical treemap, Applications search/sort), File Explorer, Settings, Photos, Media Player, Snipping Tool, Task Manager, Daily Tools, Calendar, Clock, Calculator, Camera, Sound Recorder, Copy Dialog, Notepad, and Store.
+- **Idle CPU, RAM, and GPU efficiency:** widgets, overlays, and auxiliary surfaces stay dormant when unused or minimized, releasing GPU surfaces cleanly and resuming immediately on demand.
 - **Daily Tools**: letters arrive in the search box of a PDF and in the boxes for a QR code again; each key took the focus away before.
 - **Media Player keeps answering**: waiting for the screen no longer holds up the window, so changing to another app or a full-screen game does not freeze it.
 - **PDF pages no longer stay white**: pages are drawn one after the other, and a page that comes out empty is drawn a second time in another way.

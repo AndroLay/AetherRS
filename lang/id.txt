@@ -5854,7 +5854,6 @@ Drag a task from the list onto the hour when you want to do it. = Seret tugas da
 Reminders also come while Calendar is closed, as long as the taskbar or the notch of AetherRS runs. = Pengingat tetap muncul saat Kalender ditutup, selama taskbar atau notch AetherRS berjalan.
 New task = Tugas baru
 No reminder came? Look whether the event has one, and whether Do not disturb is on. = Pengingat tidak muncul? Periksa apakah acaranya punya pengingat dan apakah Jangan ganggu sedang aktif.
-
 # Daily Tools
 Fit Width = Pas lebar
 Fit Page = Pas halaman

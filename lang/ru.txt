@@ -5854,7 +5854,6 @@ Drag a task from the list onto the hour when you want to do it. = Перетащ
 Reminders also come while Calendar is closed, as long as the taskbar or the notch of AetherRS runs. = Напоминания приходят и при закрытом календаре, пока работает панель задач или вырез AetherRS.
 New task = Новая задача
 No reminder came? Look whether the event has one, and whether Do not disturb is on. = Напоминание не пришло? Проверьте, есть ли оно у события и не включён ли режим «Не беспокоить».
-
 # Daily Tools
 Fit Width = По ширине
 Fit Page = По странице

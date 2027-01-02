@@ -5854,7 +5854,6 @@ Drag a task from the list onto the hour when you want to do it. = 将列表中�
 Reminders also come while Calendar is closed, as long as the taskbar or the notch of AetherRS runs. = 只要 AetherRS 的任务栏或刘海在运行，即使日历已关闭也会提醒。
 New task = 新建任务
 No reminder came? Look whether the event has one, and whether Do not disturb is on. = 没有收到提醒？请查看该日程是否设置了提醒，以及是否开启了勿扰模式。
-
 # Daily Tools
 Fit Width = 适合宽度
 Fit Page = 适合页面
