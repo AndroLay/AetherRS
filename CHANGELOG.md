@@ -238,6 +238,13 @@ All notable changes to **AetherRS** are documented in this file.
 - The printer menu no longer holds up the taskbar while a printer takes long to answer.
 - *Cancel* in Edit Desktop, actions of screen corners and dragging over folders in File Explorer can no longer end the program.
 - Releases can be signed, and AetherRS then accepts only updates with the right signature (`scripts/sign-release.ps1`).
+- **File Explorer search filters on non-English Windows**: `kind:`, `size:`, `date:`, and `modified:` now map to language-neutral `System.*` property names so filter queries work on every Windows display language (#22, thanks to @diogomcasado).
+- **Sound Recorder**: stopping a recording immediately no longer leaves behind an empty 0-byte `.m4a` file.
+
+### Community Contributors
+- **@diogomcasado** — language-neutral File Explorer search filters (`kind:`, `size:`, `date:`) and hardware-independent Settings tests (#22).
+- **@guilhermedemelocabral** — Brazilian Portuguese (`lang/pt-BR.txt`) translation improvements across 258 entries (#20).
+- **@zuxx50** — Indonesian (`lang/id.txt`) translation improvements (#21).
 - Copying from a slow or hung program no longer holds up the taskbar: the clipboard history (`Win+V`) reads on its own thread, tries again when another program is in the way, and refuses pictures whose header is false.
 - `Win+Shift+V` pastes long texts completely, and waits until the keys of the shortcut are up. The history keeps a text whole or not at all.
 - The clipboard window fits the size of text set in Windows and small screens.
