@@ -144,7 +144,7 @@ A compact, unobtrusive hub at the top edge of your display for **Media & Lyrics*
 
 ### Quick Settings & Per-App Audio Mixer
 
-Press **Win+A** for instant control over **Wi-Fi**, **Bluetooth**, **VPN**, **Mobile Hotspot**, **Night Light**, **Do Not Disturb**, **Battery Saver**, **Accessibility**, and an integrated **Core Audio Per-App Volume Mixer** with real application names and icons.
+Press **Win+A** for instant control over **Wi-Fi**, **Bluetooth**, **VPN**, **Mobile Hotspot** (with inline QR code), **Night Light**, **Do Not Disturb**, **Battery Saver**, **Accessibility**, and an integrated **Core Audio Per-App Volume Mixer** with real application names, icons, and smooth **144 Hz live audio peak meters** with peak hold (idling cleanly when silent or closed).
 
 </td>
 <td width="60%">
@@ -160,7 +160,7 @@ Press **Win+A** for instant control over **Wi-Fi**, **Bluetooth**, **VPN**, **Mo
 
 ### File Explorer (`aetherfiles.exe`)
 
-Fast native file manager with **Tabs**, **Split View**, **Color Tags**, **Details & Quick Look Preview**, **Multi-threaded ZIP / TAR.ZST / TAR.XZ**, **File Lock Inspector** (*What's using this file?*), **SHA-256/MD5 Checksum Verifier**, **Batch Rename**, **Smart Conflict Comparison**, and an async bounded-LRU icon pipeline built for folders with thousands of `.exe`/`.msi` files.
+Fast native file manager with **Tabs**, **Split View**, **Color Tags**, **Instant Quick Look (`Space`)** (WIC images, Shell thumbnails, ZIP archive inspector, numbered code/Markdown viewer, folder summaries, and `Left`/`Right` navigation), **Multi-threaded ZIP / TAR.ZST / TAR.XZ**, **File Lock Inspector** (*What's using this file?*), **SHA-256/MD5 Checksum Verifier**, **Batch Rename (`F2`)**, **Smart Conflict Comparison**, and an async bounded-LRU icon pipeline built for folders with thousands of `.exe`/`.msi` files.
 
 </td>
 <td width="60%">
@@ -192,9 +192,9 @@ Everything stays on this PC and no account is needed.
 <tr>
 <td width="40%" valign="middle">
 
-### Photos Gallery & Windows 11-Style Editor
+### Photos Gallery & Built-in Editor
 
-Instant photo gallery with date grouping, favorites, folder sidebar, and a fast `IShellItemImageFactory` thumbnail cache for 4K/OneDrive photos. Press **`Ctrl+E`** to open the built-in **Image Editor**: **8-handle draggable Crop & Rotate**, **9 Light & Color Adjustments** (Brightness, Exposure, Contrast, Highlights, Shadows, Saturation, Warmth, Tint, Vignette), and **Presets/Filters** with non-destructive *Save a copy*.
+Instant photo gallery with date grouping, favorites, folder sidebar, and native support for **SVG** (Direct2D), camera **RAW** preview fallback (`CR2`/`CR3`/`NEF`/`ARW`/`DNG`/`RAF`/`ORF`/`RW2`), **PSD**, **TGA**, **Radiance HDR**, **ICNS**, multi-layer **ICO**, and animated **GIF** frame stepping/PNG export. Press **`Ctrl+E`** for the built-in **Image Editor**: **8-handle Rect & Ellipse Crop**, **Live RGB Histogram + 1-Click Auto Levels**, Light & Color sliders, **1-Click Remove Background & Instant Alpha**, **Arrow/Box/Text Markup**, **Adjust Size & Convert** (`PNG`/`JPG`/`BMP`/`TIFF`/`PDF`), **Batch Export**, `New from Clipboard`, and EXIF/ICC/GPS mini-map inspector.
 
 </td>
 <td width="60%">
@@ -210,7 +210,7 @@ Instant photo gallery with date grouping, favorites, folder sidebar, and a fast 
 
 ### Media Player with Visual Library Gallery
 
-Lightweight native video & audio player featuring a Photos-style **Media Library Gallery** (`All media`, `Videos`, `Music`, `Recent`, and custom folders) with crisp 16:9 thumbnail cards, instant playback controls, and seamless switching between Library and Player views.
+Lightweight native video & audio player featuring a Photos-style **Media Library Gallery** (`All media`, `Videos`, `Music`, `Recent`, and custom folders) with crisp 16:9 thumbnail cards, **Picture-in-Picture (`Ctrl+Shift+P`)**, **A-B Loop**, **Frame-by-Frame Stepping**, **Snapshot Frame PNG (`S`)**, and **Subtitle Sync Offset**.
 
 </td>
 <td width="60%">
@@ -226,7 +226,7 @@ Lightweight native video & audio player featuring a Photos-style **Media Library
 
 ### AetherRS Store *(Preview · In Development)*
 
-**AetherRS Store** lets you browse curated **Global Themes**, **Icon Themes**, **Cursor Themes**, **Desktop Widgets**, **Notch Styles**, and **Dock Styles** with 3-slide previews, local package installation, File Explorer browsing, and an inline **Bug Reporter**. *(Online catalog sync is currently in development; local packs & built-in themes work today.)*
+**AetherRS Store** lets you browse curated **Global Themes**, **Icon Themes**, **Cursor Themes**, **Desktop Widgets**, **Notch Styles**, and **Dock Styles** with theme-matched 3-slide previews, 5-swatch color palettes, on-demand WIC screenshot caching, local package installation, File Explorer browsing, and an inline **Bug Reporter**. *(Online catalog sync is currently in development; local packs & built-in themes work today.)*
 
 </td>
 <td width="60%">
@@ -258,7 +258,7 @@ One cohesive Settings app for both **AetherRS** and core **Windows** controls �
 
 ### Notepad (`aethernotepad.exe`)
 
-Instant multi-tab text & Markdown editor (about 2.5 MB of memory). Features live Markdown formatting, split rendered preview with images & responsive tables, command palette, diff view, auto-saved scratch tabs, and PDF export.
+Instant multi-tab text & Markdown editor (about 2.5 MB of memory) with horizontally scrollable tabs, searchable **45+ themes** & installed system fonts, live Markdown styling with hanging list indents & smart editing, split rendered preview with images & responsive tables, interactive status bar, floating regex Find/Replace, diff view, auto-saved scratch tabs, and PDF export.
 
 </td>
 <td width="60%">
@@ -290,7 +290,7 @@ Clean, fast process & performance monitor with live CPU, RAM, Disk, Network, and
 
 ### Daily Tools (`aethertools.exe`)
 
-Small jobs without a website: open, search, print, merge and split PDF files, scan paper, copy text out of a scan, back up folders, and make or read QR codes. Everything happens on this PC.
+Offline document & utility suite: **multi-tab PDF reader & editor** (Single / Two-Page / Contact Sheet Grid, Table of Contents, bookmarks, reorder/delete/rotate pages, Highlight / Underline / Fill Text / Note / Signature Ink / saved 1-click Stamp Signature / Date Stamp / permanent pixel-burning Redact, diagonal Watermark & Page Numbers, Compress, RC4-128 Password Encrypt, Merge/Split, `New from Clipboard`), **Document Scanner** with auto-crop & offline OCR, incremental **Folder Backup**, and **QR Code** generator/decoder. Everything stays on this PC.
 
 </td>
 <td width="60%">
@@ -327,10 +327,10 @@ AetherRS is modular — pick the full suite or only the tools you want in the in
 | Category | Applications | Highlights |
 | :--- | :--- | :--- |
 | **Desktop & Shell** | `aethershell.exe`, `aetherboot.exe`, `aetherguard.exe`, `aetherwall.exe`, `aetherisland.exe`, `aetherwidgets.exe` | Floating Dock / Classic Bar, Dock Magnification, Live Acrylic Glass, Start Menu, Notch / Island, Quick Settings, Edit Desktop, Workspaces, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), Live Wallpaper (scenes & video with auto game-pause), crash watchdog. |
-| **Core Productivity** | `aetherfiles.exe`, `aethernotepad.exe`, `aethersearch.exe`, `aethercopy.exe` | Tabbed File Explorer + tags + checksums + lock inspector + fast ZIP/ZST/XZ; Multi-tab Markdown Notepad; Instant PC Search; Smart Copy/Move conflict dialog. |
-| **Media & Creation** | `aetherphotos.exe`, `aethermedia.exe`, `aethersnip.exe`, `aethercam.exe`, `aetherrecorder.exe` | Photos Gallery + Windows 11-style Image Editor; Media Player Visual Library; Snipping Tool with OCR & screen recording; Camera; Sound Recorder. |
-| **System & Optimization** | `aethersettings.exe`, `aethertaskmgr.exe`, `aethercleanup.exe`, `aethergov.exe`, `aethervolmixer.exe` | Unified Settings; Task Manager; Disk Cleanup & duplicate finder; Adaptive Resource Governor (EcoQoS + memory/GPU priority); Per-App Volume Mixer; sleep and wake diagnostics (`aether wake`). |
-| **Everyday & Personalization** | `aetherstore.exe`, `aethercalc.exe`, `aetherclock.exe`, `aethercalendar.exe`, `aethertools.exe`, `aether.exe`, `aether-island-ctl.exe` | AetherRS Store (Preview); Calculator (Standard, Scientific, Programmer, Graphing, Unit/Currency); Clock (Focus, Timers, Alarms, Stopwatch, World Clock); Aether Calendar (events, tasks, and reminders on this PC, without an account); Daily Tools (join PDF files, Scan/OCR, Backup, QR); CLI & AI/MCP bridge (`aether`); Scriptable Notch CLI. |
+| **Core Productivity** | `aetherfiles.exe`, `aethernotepad.exe`, `aethersearch.exe`, `aethercopy.exe` | Tabbed File Explorer + Quick Look (`Space`) + tags + checksums + lock inspector + Batch Rename + fast ZIP/ZST/XZ; Multi-tab Markdown Notepad (scrollable tabs, 45+ searchable themes, regex Find/Replace); Instant PC Search with vector icons, sortable Modified/Size & Preview Pane; Smart Copy/Move conflict dialog. |
+| **Media & Creation** | `aetherphotos.exe`, `aethermedia.exe`, `aethersnip.exe`, `aethercam.exe`, `aetherrecorder.exe` | Photos Pro (SVG, RAW preview, PSD/TGA/HDR/ICNS/GIF, histogram, cutout, markup, batch convert); Media Player Pro (Library Gallery, PiP, A-B Loop, Snapshot PNG, subtitle sync); Snipping Tool Pro (Pin to Screen, Pixelate, Step Callouts, Text Labels, Crop, Beautify, OCR & recording); Camera; Sound Recorder Pro (Trim & Cut, Timestamp Markers, Auto-Normalize, M4A/WAV). |
+| **System & Optimization** | `aethersettings.exe`, `aethertaskmgr.exe`, `aethercleanup.exe`, `aethergov.exe`, `aethervolmixer.exe` | Unified Settings; Task Manager; 5-tab Disk Cleanup (Developer stale estimates & categorical treemap); Adaptive Resource Governor (EcoQoS + memory/GPU priority); Per-App Volume Mixer with live 144 Hz peak meters; sleep and wake diagnostics (`aether wake`). |
+| **Everyday & Personalization** | `aetherstore.exe`, `aethercalc.exe`, `aetherclock.exe`, `aethercalendar.exe`, `aethertools.exe`, `aether.exe`, `aether-island-ctl.exe` | AetherRS Store (Preview, WIC screenshot cache); Calculator (Standard, Scientific, Programmer, Graphing, Unit/Currency); Clock (Focus, Timers, Alarms, Stopwatch, World Clock); Aether Calendar (events, tasks, and reminders on this PC, without an account); Daily Tools (multi-tab PDF Fill & Sign / Redact / Compress / Encrypt, Scan/OCR, Backup, QR); CLI & AI/MCP bridge (`aether`); Scriptable Notch CLI. |
 
 ---
 
@@ -354,7 +354,7 @@ The memory is where AetherRS saves. The processor time at rest is about the same
 | **Settings** | 1.00 s / 1.00 s | **0.27 s** / **0.33 s** | 59 → **23 MB** |
 | **Notepad** | 0.50 s / 1.42 s | **0.09 s** / **0.16 s** | 24 → **2.5 MB** |
 
-The installer with every app and seven languages is **15.9 MB**, down from 38.76 MB in 0.7.1.
+The installer with every app and seven languages is **16.35 MB**, down from 38.76 MB in 0.7.1.
 
 Measured with 0.7 on a laptop: packing a folder of 1.1 GB as ZIP takes about 3 seconds (71 in Windows Explorer), and Disk Cleanup looks through 777,000 files in 3.1 seconds.
 

@@ -5,7 +5,7 @@
 /target/
 /dist/
 
-# Local install directory (deploy-win12-rust.ps1)
+# Local install directory
 /install/
 
 # Compiled binaries & object files
@@ -35,6 +35,12 @@ widgets.ini
 calendar-login.ini
 *OAuth*.json
 client_secret*.json
+.env
+*.env
+.env.*
+*.pem
+*.pfx
+*.key
 
 # OS & editor files
 Thumbs.db

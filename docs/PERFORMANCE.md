@@ -44,9 +44,9 @@ The window of File Explorer comes 0.2 seconds later than that of Windows, whose 
 
 | | 0.7.1 | 0.8.0 |
 | --- | ---: | ---: |
-| `AetherRS-Setup.exe`, every app and seven languages | 38.76 MB | **15.9 MB** |
+| `AetherRS-Setup.exe`, every app and seven languages | 38.76 MB | **16.35 MB** |
 | `aethershell.exe` | 4.38 MB | **3.50 MB** |
-| `aethersettings.exe` | 3.64 MB | **2.47 MB** |
+| `aethersettings.exe` | 3.64 MB | **2.48 MB** |
 
 `scripts/measure-budget.ps1` stops a change that goes over the limits for size, memory or processor time ([why](decisions/0003-budgets-are-gates.md)).
 
