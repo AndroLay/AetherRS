@@ -65,7 +65,10 @@ impl App {
                 let t = crate::notepad::settings::next_theme(&self.cfg.theme);
                 self.set_cfg("ui", "theme", crate::notepad::config::theme_key(t));
             }
+            1029 => self.toggle_full_width(),
             1045 => self.open_overlay(crate::notepad::overlay::Kind::Theme),
+            1055 => self.open_overlay(crate::notepad::overlay::Kind::Font),
+            1056 => self.open_overlay(crate::notepad::overlay::Kind::UiFont),
             1046 if self.editing() => self.open_overlay(crate::notepad::overlay::Kind::Line),
             1047 => {
                 // SAFETY: fills a local structure.
@@ -145,7 +148,7 @@ impl App {
         }
     }
 
-    /// Format buttons of the command bar and the selection bar: 0 bold, 1 italic, 2 heading, 3 code, 4 link, 5
+    /// Format buttons of the command bar and the selection bar: 0 bold, 1 italic, 2 heading, 3 code, 4 checklist, 5
     /// strikethrough, 6 bullets.
     pub fn fmt(&mut self, k: u8) {
         if !self.editing() {
@@ -157,11 +160,55 @@ impl App {
             1 => self.apply(|b| b.wrap("*", "*")),
             2 => self.apply(|b| b.toggle_heading()),
             3 => self.apply(|b| b.wrap("`", "`")),
-            4 => self.apply(|b| b.link(false)),
+            4 => self.apply(|b| b.list(Mark::Task)),
             5 => self.apply(|b| b.wrap("~~", "~~")),
             6 => self.apply(|b| b.list(Mark::Bullet)),
             _ => false,
         };
+    }
+
+    /// Click on interactive status bar items: 0 zoom, 1 encoding, 2 line ending, 3 syntax mode.
+    pub fn status_click(&mut self, k: u8) {
+        match k {
+            0 => {
+                let next = match self.zoom {
+                    100 => 110,
+                    110 => 125,
+                    125 => 150,
+                    150 => 90,
+                    _ => 100,
+                };
+                self.zoom = next;
+                self.fonts.clear();
+                self.widths.clear();
+                self.pics.clear();
+                self.pcache = None;
+                self.gen += 1;
+                self.follow = true;
+                self.inval();
+            }
+            1 => self.restyle(|d| {
+                d.enc = match d.enc {
+                    Encoding::Utf8 => Encoding::Utf8Bom,
+                    Encoding::Utf8Bom => Encoding::Utf16Le,
+                    _ => Encoding::Utf8,
+                };
+            }),
+            2 => self.restyle(|d| {
+                d.eol = match d.eol {
+                    Eol::Crlf => Eol::Lf,
+                    _ => Eol::Crlf,
+                };
+            }),
+            3 => {
+                if let Some(d) = self.doc_mut() {
+                    d.md_override = Some(!d.is_markdown());
+                }
+                self.pcache = None;
+                self.inval();
+            }
+            _ => {}
+        }
     }
 
     /// A click on a task box in the preview: ticks or unticks item `n` through `apply` (can be undone).
@@ -254,9 +301,10 @@ impl App {
         self.find_live();
     }
 
-    /// Match case (1) and whole word (2) are remembered.
+    /// Match case (1), whole word (2), and regex (4) are remembered.
     fn save_find_opts(&self) {
-        let _ = crate::reg::set_our_dword("NotepadFind", self.find.case as u32 | (self.find.word as u32) << 1);
+        let bits = self.find.case as u32 | ((self.find.word as u32) << 1) | ((self.find.regex as u32) << 2);
+        let _ = crate::reg::set_our_dword("NotepadFind", bits);
     }
 
     pub fn find_close(&mut self) {
@@ -311,8 +359,12 @@ impl App {
             4 => self.replace_one(),
             5 => self.replace_all(),
             6 => self.find.focus_repl = false,
-            8 | 9 => {
-                let o = if k == 8 { &mut self.find.case } else { &mut self.find.word };
+            8 | 9 | 10 => {
+                let o = match k {
+                    8 => &mut self.find.case,
+                    9 => &mut self.find.word,
+                    _ => &mut self.find.regex,
+                };
                 *o = !*o;
                 self.find.mark_stale();
                 self.save_find_opts();

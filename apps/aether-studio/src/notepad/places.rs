@@ -52,8 +52,13 @@ impl App {
             Hit::Close | Hit::SettingsClose => button("Close"),
             Hit::Tab(i) => new(Role::Tab(i == self.active)),
             Hit::TabClose(_) => button("Close tab"),
+            Hit::TabScrollLeft => button("Scroll tabs left"),
+            Hit::TabScrollRight => button("Scroll tabs right"),
             Hit::NewTab => button("New tab"),
-            Hit::Fmt(k) => button(["Bold", "Italic", "Heading", "Code", "Link", "Strikethrough", "Bullet list"].get(usize::from(k))?),
+            Hit::Fmt(k) => button(["Bold", "Italic", "Heading", "Code", "Checklist", "Strikethrough", "Bullet list"].get(usize::from(k))?),
+            Hit::ViewMode(m) => button(["Edit", "Split", "Preview"].get(usize::from(m))?),
+            Hit::Outline => button("Outline"),
+            Hit::Status(k) => button(["Zoom", "Encoding", "Line endings", "Syntax mode"].get(usize::from(k))?),
             Hit::Lines => new(Role::Switch(self.cfg.line_numbers)).called("Line numbers"),
             Hit::Settings => button("Settings"),
             Hit::Editor => {
@@ -80,10 +85,11 @@ impl App {
                 7 => field("Replace with", &self.find.repl, self.pill_focus && self.find.focus_repl),
                 8 => new(Role::Switch(self.find.case)).called("Match case"),
                 9 => new(Role::Switch(self.find.word)).called("Whole word"),
+                10 => new(Role::Switch(self.find.regex)).called("Regular expression"),
                 _ => new(Role::Button),
             },
             Hit::Ov(i) => Item { focused: self.overlay.as_ref().is_some_and(|o| o.sel == i), ..new(Role::Button) },
-            Hit::Menu(_) | Hit::Split | Hit::Welcome(_) | Hit::Recent(_) | Hit::Diff(_) => new(Role::Button),
+            Hit::Menu(_) | Hit::Welcome(_) | Hit::Recent(_) | Hit::Diff(_) => new(Role::Button),
         })
     }
 

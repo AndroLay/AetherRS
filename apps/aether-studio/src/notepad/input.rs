@@ -187,7 +187,7 @@ impl App {
                 self.apply(|b| if ctrl { b.delete_word(false) } else { b.delete() });
             }
             0x0D if !ctrl => {
-                self.apply(|b| b.newline());
+                self.smart_newline();
             }
             0x09 if !ctrl => {
                 let multi = self.doc().and_then(|d| d.buf.sel()).is_some_and(|(a, b)| a.line != b.line);
@@ -219,20 +219,68 @@ impl App {
         ((self.geo.editor.h() / lh.max(1)) - 1).max(1) as usize
     }
 
+    /// Smart Enter in Markdown: auto-continue lists (`- `, `* `, `+ `, `1. `, `- [ ] `) and exit empty list items.
+    fn smart_newline(&mut self) {
+        if self.cfg.smart_edit {
+            let info = self.doc().and_then(|d| {
+                if !d.is_markdown() || d.buf.sel().is_some() {
+                    return None;
+                }
+                let cur = d.buf.cur;
+                let line = d.buf.lines.get(cur.line)?;
+                let cont = list_continuation(line, cur.col)?;
+                Some((cur.line, line.len(), cont))
+            });
+            if let Some((li, line_len, cont)) = info {
+                match cont {
+                    ListCont::Exit => {
+                        self.apply(|b| b.replace_range(Pos::new(li, 0), Pos::new(li, line_len), ""));
+                        return;
+                    }
+                    ListCont::Next(prefix) => {
+                        let ins = format!("\n{prefix}");
+                        self.apply(|b| b.insert(&ins, false));
+                        return;
+                    }
+                }
+            }
+        }
+        self.apply(|b| b.newline());
+    }
+
+    /// Auto-wrap selected text when typing `*`, `` ` ``, `(`, `[`, or `"`.
+    fn smart_wrap(&mut self, ch: char) -> bool {
+        if !self.cfg.smart_edit {
+            return false;
+        }
+        let pair = match ch {
+            '*' => ("*", "*"),
+            '`' => ("`", "`"),
+            '(' => ("(", ")"),
+            '[' => ("[", "]"),
+            '"' => ("\"", "\""),
+            _ => return false,
+        };
+        let has_sel = self.doc().and_then(|d| d.buf.sel()).is_some_and(|(a, b)| a != b);
+        if !has_sel {
+            return false;
+        }
+        self.apply(|b| {
+            let Some((a, e)) = b.sel() else { return };
+            let inner = b.sel_text();
+            let wrapped = format!("{}{}{}", pair.0, inner, pair.1);
+            b.replace_range(a, e, &wrapped);
+            // Keep the inner text selected for easy chained wrapping (e.g. **bold**).
+            let end_line = b.cur.line;
+            let end_col = b.cur.col.saturating_sub(pair.1.len());
+            b.set_sel(Pos::new(a.line, a.col + pair.0.len()), Pos::new(end_line, end_col));
+        });
+        true
+    }
+
     /// WM_CHAR. Control characters are dropped (`key` has handled them).
     pub fn chr(&mut self, c: u16) -> Next {
-        // Settings is open: characters go to its search box, not to the editor.
-        if self.settings_open {
-            if !unsafe { key_down(0x11) } && !unsafe { key_down(0x12) } {
-                self.settings_type(c);
-            }
-            return Next::None;
-        }
         if self.modal {
-            return Next::None;
-        }
-        if self.overlay.is_none() && self.find.open && self.pill_focus {
-            self.find_edit(|id, s| crate::text_edit::typed(id, s, c, 400));
             return Next::None;
         }
         let ch = if (0xD800..0xDC00).contains(&c) {
@@ -247,15 +295,36 @@ impl App {
         } else {
             char::from_u32(c as u32)
         };
+        // An open overlay (Theme/Font/UI Font picker, Command Palette, etc.) takes typed characters even over Settings.
+        if let Some(ch) = ch {
+            if !ch.is_control() {
+                let mut b = [0u8; 4];
+                let s: &str = ch.encode_utf8(&mut b);
+                if self.overlay_chr(s) {
+                    return Next::None;
+                }
+            }
+        }
+        // Settings is open: characters go to its search box, not to the editor.
+        if self.settings_open {
+            if !unsafe { key_down(0x11) } && !unsafe { key_down(0x12) } {
+                self.settings_type(c);
+            }
+            return Next::None;
+        }
+        if self.overlay.is_none() && self.find.open && self.pill_focus {
+            self.find_edit(|id, s| crate::text_edit::typed(id, s, c, 400));
+            return Next::None;
+        }
         let Some(ch) = ch else { return Next::None };
         if ch.is_control() {
             return Next::None;
         }
-        let mut b = [0u8; 4];
-        let s: &str = ch.encode_utf8(&mut b);
-        if self.overlay_chr(s) {
+        if self.editing() && self.smart_wrap(ch) {
             return Next::None;
         }
+        let mut b = [0u8; 4];
+        let s: &str = ch.encode_utf8(&mut b);
         if self.editing() || self.is_welcome() {
             let s = s.to_string();
             self.apply(|buf| buf.insert(&s, true));
@@ -268,13 +337,16 @@ impl App {
         let dc = unsafe { GetDC(Some(self.hwnd)) };
         let dpi = self.dpi;
         let zd = self.zdpi();
+        let lay = editor::Layout::from_app(&self.cfg, self.focus, self.view == crate::notepad::app::View::Split, dpi);
+        let live_md = self.cfg.live_md;
         let out = {
             // The editor font uses the zoomed DPI, the same as when painting.
             let mut cx = Ctx { cv: Canvas::new(dc), th: &self.th, dpi: zd, fonts: &mut self.fonts, hits: Vec::new() };
             let font = cx.font(&self.cfg.font, self.cfg.font_size, 400, false);
             match self.tabs.get(self.active) {
                 Some(crate::notepad::app::Tab::Doc(d)) => {
-                    let m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), editor::Layout::from_cfg(&self.cfg));
+                    let mut m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), lay);
+                    m.markdown = d.is_markdown() && live_md;
                     Some(f((&cx.cv, &m, d)))
                 }
                 _ => None,
@@ -289,12 +361,15 @@ impl App {
         let dc = unsafe { GetDC(Some(self.hwnd)) };
         let dpi = self.dpi;
         let zd = self.zdpi();
+        let lay = editor::Layout::from_app(&self.cfg, self.focus, self.view == crate::notepad::app::View::Split, dpi);
+        let live_md = self.cfg.live_md;
         let out = {
             let mut cx = Ctx { cv: Canvas::new(dc), th: &self.th, dpi: zd, fonts: &mut self.fonts, hits: Vec::new() };
             let font = cx.font(&self.cfg.font, self.cfg.font_size, 400, false);
             match self.tabs.get_mut(self.active) {
                 Some(crate::notepad::app::Tab::Doc(d)) => {
-                    let m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), editor::Layout::from_cfg(&self.cfg));
+                    let mut m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), lay);
+                    m.markdown = d.is_markdown() && live_md;
                     Some(f(&cx.cv, &m, d))
                 }
                 _ => None,
@@ -346,6 +421,17 @@ impl App {
         self.with_editor(|(cv, m, d)| editor::pos_at(cv, d, m, r, x, y))
     }
 
+    /// WM_MBUTTONDOWN: middle-clicking a tab closes it cleanly.
+    pub fn middle_click(&mut self, x: i32, y: i32) -> Next {
+        if self.modal || self.settings_open || self.overlay.is_some() {
+            return Next::None;
+        }
+        match hit_at(&self.hits, x, y) {
+            Some(Hit::Tab(i) | Hit::TabClose(i)) => Next::CloseTab(i),
+            _ => Next::None,
+        }
+    }
+
     /// WM_LBUTTONDOWN and WM_LBUTTONDBLCLK.
     pub fn click_down(&mut self, x: i32, y: i32, dbl: bool) -> Next {
         if self.modal {
@@ -371,11 +457,7 @@ impl App {
             }
             Some(Hit::Close) => return Next::Sys(SC_CLOSE),
             Some(Hit::Tab(i)) => {
-                let tab_l = self
-                    .hits
-                    .iter()
-                    .find_map(|(r, h)| (*h == Hit::Tab(i)).then_some(r.l))
-                    .unwrap_or(self.tab_strip_x0 + i as i32 * self.tab_strip_w);
+                let tab_l = self.tab_strip_x0 + i as i32 * self.tab_strip_w - self.tab_scroll;
                 self.activate(i);
                 let mut pt = POINT::default();
                 let mut wr = RECT::default();
@@ -396,10 +478,27 @@ impl App {
                 unsafe { SetCapture(self.hwnd) };
             }
             Some(Hit::TabClose(i)) => return Next::CloseTab(i),
+            Some(Hit::TabScrollLeft) => {
+                let step = (self.tab_strip_w * 3 / 2).max(px(self.dpi, 140));
+                self.scroll_tabs_by(-step);
+            }
+            Some(Hit::TabScrollRight) => {
+                let step = (self.tab_strip_w * 3 / 2).max(px(self.dpi, 140));
+                self.scroll_tabs_by(step);
+            }
             Some(Hit::NewTab) => return Next::Cmd(1001),
             Some(Hit::Menu(k)) => return Next::Menu(k),
             Some(Hit::Fmt(k)) => self.fmt(k),
-            Some(Hit::Split) => self.toggle_preview(),
+            Some(Hit::ViewMode(m)) => {
+                use crate::notepad::app::View;
+                self.set_view(match m {
+                    1 => View::Split,
+                    2 => View::Preview,
+                    _ => View::Edit,
+                });
+            }
+            Some(Hit::Outline) => return Next::Cmd(1062),
+            Some(Hit::Status(k)) => self.status_click(k),
             Some(Hit::Lines) => self.toggle_numbers(),
             Some(Hit::Task(n)) => self.toggle_task(n),
             Some(Hit::Settings) => self.open_settings(),
@@ -598,19 +697,29 @@ impl App {
                         // Phase 1: 1:1 follow + smooth neighbor slide when crossing neighbor midpoint.
                         let tw = self.tab_strip_w.max(1);
                         let tx0 = self.tab_strip_x0;
-                        let float_l = td.float_left().clamp(tx0, (self.tab_strip_x1 - tw).max(tx0));
+                        let tx1 = self.tab_strip_x1;
+                        if self.tab_scroll_max > 0 {
+                            let edge = px(self.dpi, 22);
+                            let pan = px(self.dpi, 14);
+                            if x < tx0 + edge && self.tab_scroll > 0 {
+                                self.tab_scroll = (self.tab_scroll - pan).max(0);
+                            } else if x > tx1 - edge && self.tab_scroll < self.tab_scroll_max {
+                                self.tab_scroll = (self.tab_scroll + pan).min(self.tab_scroll_max);
+                            }
+                        }
+                        let float_l = td.float_left().clamp(tx0, (tx1 - tw).max(tx0));
                         let drag_mid = float_l + tw / 2;
                         let from = self.active;
                         let n = self.tabs.len();
                         let mut target = from;
                         if from + 1 < n {
-                            let right_mid = tx0 + (from + 1) as i32 * tw + tw / 2;
+                            let right_mid = tx0 + (from + 1) as i32 * tw - self.tab_scroll + tw / 2;
                             if drag_mid >= right_mid {
                                 target = from + 1;
                             }
                         }
                         if target == from && from > 0 {
-                            let left_mid = tx0 + (from - 1) as i32 * tw + tw / 2;
+                            let left_mid = tx0 + (from - 1) as i32 * tw - self.tab_scroll + tw / 2;
                             if drag_mid <= left_mid {
                                 target = from - 1;
                             }
@@ -694,8 +803,25 @@ impl App {
         self.set_hover(None);
     }
 
+    fn scroll_tabs_by(&mut self, dx: i32) {
+        if self.tab_scroll_max <= 0 || dx == 0 {
+            return;
+        }
+        let next = (self.tab_scroll + dx).clamp(0, self.tab_scroll_max);
+        if next != self.tab_scroll {
+            self.tab_scroll = next;
+            self.tab_follow = false;
+            self.inval_rect(self.geo.title);
+        }
+    }
+
     /// WM_MOUSEWHEEL. `x`, `y` are client coordinates; `delta` is a multiple of 120 (or smaller on precision touchpads).
     pub fn wheel(&mut self, x: i32, y: i32, delta: i32, ctrl: bool, shift: bool) {
+        // An open overlay (Theme/Font/UI Font picker, Command Palette, etc.) scrolls first even over Settings.
+        if self.overlay.is_some() {
+            self.overlay_wheel(delta);
+            return;
+        }
         // Settings is open: the wheel scrolls its list, it doesn't zoom or scroll the editor.
         if self.settings_open {
             self.settings_wheel(delta);
@@ -703,6 +829,13 @@ impl App {
         }
         if self.diff.is_some() {
             self.diff_wheel(delta);
+            return;
+        }
+        // Scroll the tab strip horizontally when the wheel is used over the title bar.
+        if self.geo.title.has(x, y) && self.tab_scroll_max > 0 && delta != 0 {
+            let step = (-delta * px(self.dpi, 84) / 120).clamp(-480, 480);
+            let step = if step == 0 { -delta.signum() * px(self.dpi, 28) } else { step };
+            self.scroll_tabs_by(step);
             return;
         }
         // Ctrl+wheel: zooms the document, one step per notch.
@@ -746,9 +879,18 @@ impl App {
         }
     }
 
-    /// WM_MOUSEHWHEEL (and Shift+wheel when wrap is off): scroll sideways in the editor.
+    /// WM_MOUSEHWHEEL (and Shift+wheel when wrap is off): scroll sideways in the tab strip or editor.
     pub fn hwheel(&mut self, x: i32, y: i32, delta: i32) {
-        if self.settings_open || self.diff.is_some() || self.cfg.wrap || delta == 0 || !self.geo.editor.has(x, y) {
+        if self.settings_open || self.diff.is_some() || delta == 0 {
+            return;
+        }
+        if self.geo.title.has(x, y) && self.tab_scroll_max > 0 {
+            let step = (delta * px(self.dpi, 84) / 120).clamp(-480, 480);
+            let step = if step == 0 { delta.signum() * px(self.dpi, 28) } else { step };
+            self.scroll_tabs_by(step);
+            return;
+        }
+        if self.cfg.wrap || !self.geo.editor.has(x, y) {
             return;
         }
         let step = (delta * px(self.dpi, 48) / 120).clamp(-400, 400);
@@ -759,4 +901,80 @@ impl App {
             self.inval();
         }
     }
+}
+
+enum ListCont {
+    Exit,
+    Next(String),
+}
+
+/// Detects Markdown list/task/quote prefix on `line` for smart Enter continuation or auto-exit on empty item.
+fn list_continuation(line: &str, col: usize) -> Option<ListCont> {
+    let b = line.as_bytes();
+    let indent_end = b.iter().take_while(|c| **c == b' ' || **c == b'\t').count();
+    let indent = &line[..indent_end];
+    let rest = &line[indent_end..];
+    let rb = rest.as_bytes();
+
+    // Task list: `- [ ] `, `- [x] `, `* [ ] `, `+ [ ] `
+    if matches!(rb.first(), Some(b'-' | b'*' | b'+'))
+        && rb.len() >= 6
+        && rb[1] == b' '
+        && rb[2] == b'['
+        && matches!(rb[3], b' ' | b'x' | b'X')
+        && rb[4] == b']'
+        && rb[5] == b' '
+    {
+        let pfx_len = indent_end + 6;
+        if col < pfx_len {
+            return None;
+        }
+        if line[pfx_len..].trim().is_empty() {
+            return Some(ListCont::Exit);
+        }
+        let bullet = rb[0] as char;
+        return Some(ListCont::Next(format!("{indent}{bullet} [ ] ")));
+    }
+
+    // Unordered list: `- `, `* `, `+ `
+    if matches!(rb.first(), Some(b'-' | b'*' | b'+')) && rb.get(1) == Some(&b' ') {
+        let pfx_len = indent_end + 2;
+        if col < pfx_len {
+            return None;
+        }
+        if line[pfx_len..].trim().is_empty() {
+            return Some(ListCont::Exit);
+        }
+        let bullet = rb[0] as char;
+        return Some(ListCont::Next(format!("{indent}{bullet} ")));
+    }
+
+    // Ordered list: `1. ` or `1) `
+    let digits = rb.iter().take_while(|c| c.is_ascii_digit()).count();
+    if (1..=9).contains(&digits) && matches!(rb.get(digits), Some(b'.' | b')')) && rb.get(digits + 1) == Some(&b' ') {
+        let pfx_len = indent_end + digits + 2;
+        if col < pfx_len {
+            return None;
+        }
+        if line[pfx_len..].trim().is_empty() {
+            return Some(ListCont::Exit);
+        }
+        let num = rest[..digits].parse::<u64>().ok()?;
+        let sep = rb[digits] as char;
+        return Some(ListCont::Next(format!("{indent}{}{sep} ", num + 1)));
+    }
+
+    // Blockquote: `> `
+    if rb.first() == Some(&b'>') && rb.get(1) == Some(&b' ') {
+        let pfx_len = indent_end + 2;
+        if col < pfx_len {
+            return None;
+        }
+        if line[pfx_len..].trim().is_empty() {
+            return Some(ListCont::Exit);
+        }
+        return Some(ListCont::Next(format!("{indent}> ")));
+    }
+
+    None
 }

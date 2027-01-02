@@ -174,10 +174,11 @@ const EDIT: [Item<'static>; 12] = [
     Item::Cmd(1047, "Time and date\tF5"),
 ];
 
-const VIEW: [Item<'static>; 11] = [
+const VIEW: [Item<'static>; 12] = [
     Item::Cmd(1013, "Toggle preview\tCtrl+Shift+M"),
     Item::Cmd(1062, "Table of contents…"),
     Item::Cmd(1045, "Choose theme…\tCtrl+T"),
+    Item::Cmd(1029, "Toggle reading width (Centered / Full)"),
     Item::Cmd(1026, "Toggle line numbers"),
     Item::Cmd(1027, "Toggle word wrap"),
     Item::Cmd(1019, "Focus mode\tCtrl+Shift+F"),

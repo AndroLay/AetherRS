@@ -18,7 +18,7 @@ const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
 /// Also DT_END_ELLIPSIS.
 const ELLIPSIS: u32 = 32768;
 /// The width the bar would like (logical pixels, before DPI).
-const WIDTH: i32 = 520;
+const WIDTH: i32 = 560;
 
 /// The bar's outer rectangle in the top right corner of `editor`. `replace` adds the second row.
 pub fn rect(editor: R, dpi: u32, replace: bool) -> R {
@@ -122,9 +122,9 @@ pub fn paint(
     let down = icon_btn(cx, tog.l - gap, y1, bs, 1, Kind::Down, hover);
     let up = icon_btn(cx, down.l - gap, y1, bs, 0, Kind::Up, hover);
 
-    // Match case and whole word: a filled button is on.
+    // Match case, whole word, and regex: a filled button is on.
     let mut left = up.l - gap;
-    for (k, label, on) in [(9u8, "W", find.word), (8, "Aa", find.case)] {
+    for (k, label, on) in [(10u8, ".*", find.regex), (9, "W", find.word), (8, "Aa", find.case)] {
         let b = R::at(left - bs, y1, bs, bs);
         if on {
             cx.cv.round(b, p(6), th.accent);
@@ -137,10 +137,12 @@ pub fn paint(
         left = b.l - gap;
     }
 
-    let count = cx.cv.width(fs, "0 of 0");
+    let count_txt = find.count_label();
+    let count = cx.cv.width(fs, if count_txt.is_empty() { "99/99" } else { &count_txt });
     let up = R::new(left, y1, left, y1 + bs);
-    let cl = R::new(up.l - p(8) - count.max(p(64)), y1, up.l - p(8), y1 + bh);
-    cx.cv.text_box(fs, cl, &find.count_label(), th.muted, RIGHT_VC);
+    let cl = R::new(up.l - p(8) - count.max(p(48)), y1, up.l - p(8), y1 + bh);
+    let count_col = if find.regex_err { 0xE5534B } else { th.muted };
+    cx.cv.text_box(fs, cl, &count_txt, count_col, RIGHT_VC);
 
     let lbl_w = p(40);
     let lx = r.l + p(12);

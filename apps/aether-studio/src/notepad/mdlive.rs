@@ -9,9 +9,49 @@ pub const SIGN: u8 = 8;
 pub const STRUCK: u8 = 16;
 pub const HEADING: u8 = 32;
 pub const LINK: u8 = 64;
+/// Line belongs to a fenced code block (distinguishes fenced code from inline `code` pills).
+pub const FENCE_CODE: u8 = 128;
 
 /// Longer lines are data, not text to read.
 const LONGEST: usize = 4_000;
+
+/// ATX heading level (1..=6) if `line` starts with `#..###### ` (after optional spaces), otherwise 0.
+pub fn heading_level(line: &str) -> u8 {
+    let b = line.as_bytes();
+    let at = b.iter().take_while(|c| **c == b' ' || **c == b'\t').count();
+    let rest = &b[at..];
+    let n = rest.iter().take_while(|c| **c == b'#').count();
+    if (1..=6).contains(&n) && rest.get(n).is_none_or(|c| *c == b' ') {
+        n as u8
+    } else {
+        0
+    }
+}
+
+/// Byte offset where the text content of a Markdown list/task/quote item begins (for hanging indent).
+/// Returns 0 if `line` is not a list/task/quote item.
+pub fn list_indent_bytes(line: &str) -> usize {
+    let b = line.as_bytes();
+    let mut at = b.iter().take_while(|c| **c == b' ' || **c == b'\t').count();
+    let mut matched = false;
+    loop {
+        let rest = &b[at..];
+        let spaced = |n: usize| rest.get(n).is_some_and(|c| *c == b' ' || *c == b'\t');
+        let digits = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+        let n = match rest.first() {
+            Some(b'>') if spaced(1) => 1,
+            Some(b'-' | b'*' | b'+') if spaced(1) => 1,
+            _ if (1..10).contains(&digits) && matches!(rest.get(digits), Some(b'.' | b')')) && spaced(digits + 1) => digits + 1,
+            Some(b'[') if matched && matches!(rest.get(1), Some(b' ' | b'x' | b'X')) && rest.get(2) == Some(&b']') && spaced(3) => 3,
+            _ => break,
+        };
+        matched = true;
+        at += n;
+        let ws = b[at..].iter().take_while(|c| **c == b' ' || **c == b'\t').count();
+        at += ws;
+    }
+    if matched { at } else { 0 }
+}
 
 /// The sign that opens or closes a block of code: which character, and how many.
 pub fn fence(line: &str) -> Option<(u8, usize)> {
@@ -34,7 +74,7 @@ pub fn step(open: Option<(u8, usize)>, line: &str) -> Option<(u8, usize)> {
 pub fn looks(line: &str, inside: bool) -> Vec<u8> {
     let b = line.as_bytes();
     if inside || fence(line).is_some() {
-        return vec![if fence(line).is_some() { CODE | SIGN } else { CODE }; b.len()];
+        return vec![if fence(line).is_some() { CODE | SIGN | FENCE_CODE } else { CODE | FENCE_CODE }; b.len()];
     }
     let mut v = vec![0u8; b.len()];
     if b.len() > LONGEST {

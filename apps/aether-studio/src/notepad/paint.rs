@@ -57,7 +57,7 @@ impl App {
             (td.phase == crate::notepad::app::TabDragPhase::Reorder && td.moved)
                 .then_some((self.active, td.cursor_x - td.grab_x))
         });
-        let (tx0, tx1, tw) = chrome::paint_title(
+        let tg = chrome::paint_title(
             &mut cx,
             geo.title,
             &face,
@@ -71,10 +71,15 @@ impl App {
             self.cfg.line_numbers,
             drag_float,
             &self.tab_slide,
+            self.tab_scroll,
+            self.tab_follow,
         );
-        self.tab_strip_x0 = tx0;
-        self.tab_strip_x1 = tx1;
-        self.tab_strip_w = tw;
+        self.tab_strip_x0 = tg.x0;
+        self.tab_strip_x1 = tg.x1;
+        self.tab_strip_w = tg.tw;
+        self.tab_scroll = tg.scroll;
+        self.tab_scroll_max = tg.max_scroll;
+        self.tab_follow = false;
         if !compact {
             cx.cv.fill(geo.cmd, th.bar);
             chrome::paint_cmd(&mut cx, geo.cmd, geo.cmd.l + px(dpi, 8), &face, &self.cfg.font, base, mode, self.hover, false, self.cfg.line_numbers);
@@ -82,7 +87,21 @@ impl App {
 
         self.scroll_ed = None;
         self.scroll_pv = None;
-        let mut status = String::from("Ready");
+        let mut status_info = chrome::StatusInfo {
+            has_doc: false,
+            trouble: self.trouble.lines().next(),
+            words: 0,
+            sel_words: 0,
+            sel_chars: 0,
+            ln: 0,
+            col: 0,
+            zoom,
+            enc: "UTF-8",
+            eol: "CRLF",
+            syntax: "Markdown",
+        };
+        let is_split = self.view == View::Split;
+        let ed_lay = editor::Layout::from_app(&self.cfg, self.focus, is_split, dpi);
         match self.tabs.get_mut(self.active) {
             Some(Tab::Doc(d)) if pristine(d) => {
                 welcome::paint(&mut cx, geo.content, &self.recent, &face, base, self.hover);
@@ -94,9 +113,8 @@ impl App {
                 if geo.editor.w() > 0 {
                     cx.dpi = zd;
                     let font = cx.font(&self.cfg.font, self.cfg.font_size, 400, false);
-                    let m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), editor::Layout::from_cfg(&self.cfg));
-                    let mut m = m;
-                    m.markdown = d.is_markdown();
+                    let mut m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), ed_lay);
+                    m.markdown = d.is_markdown() && self.cfg.live_md;
                     if m.markdown {
                         m = m.with_styles(&mut cx, &self.cfg.font, self.cfg.font_size);
                     }
@@ -131,7 +149,21 @@ impl App {
                     }
                 }
                 let words = chrome::word_count(&d.buf.lines);
-                status = chrome::status_text(words, d.buf.cur.line, d.buf.char_col(d.buf.cur), d, zoom);
+                let (sel_words, sel_chars) = if d.buf.sel().is_some_and(|(a, b)| a != b) {
+                    let st = d.buf.sel_text();
+                    (st.split_whitespace().count(), st.chars().count())
+                } else {
+                    (0, 0)
+                };
+                status_info.has_doc = true;
+                status_info.words = words;
+                status_info.sel_words = sel_words;
+                status_info.sel_chars = sel_chars;
+                status_info.ln = d.buf.cur.line;
+                status_info.col = d.buf.char_col(d.buf.cur);
+                status_info.enc = d.enc.label();
+                status_info.eol = d.eol.label();
+                status_info.syntax = if d.is_markdown() { "Markdown" } else { "Text" };
 
                 let pv = geo.preview;
                 if pv.w() > 0 {
@@ -249,19 +281,15 @@ impl App {
         }
 
         if self.cfg.show_status {
-            if let Some(why) = self.trouble.lines().next() {
-                status = format!("Not saved: {}", crate::lang::keep(why));
-            }
-            chrome::paint_status(&mut cx, geo.status, &face, base, &status);
+            chrome::paint_status(&mut cx, geo.status, &face, base, &status_info, self.hover);
         }
-        // The Settings pop-up: above content and bars, below the comparison and the overlays. The whole client area
-        // is darkened first, so that the card stands out.
+        if self.find.open && editor_on && !self.settings_open {
+            pill::paint(&mut cx, geo.editor, &self.find, &face, base, self.hover, self.pill_focus, self.caret_on);
+        }
+        // The Settings pop-up: above content and bars, below the overlays (so Theme/Font pickers open cleanly above it).
         if self.settings_open {
-            cx.cv.scrim(R::new(0, 0, w, h), 110);
-            // What was written so far lies in the dark behind the card.
+            cx.cv.scrim(R::new(0, 0, w, h), 120);
             aether_core::uia::begin();
-            // The list is made from cfg and query. Scroll position and selection are clamped, because the list can
-            // get shorter.
             let items = settings::visible(settings::entries(&self.cfg), self.nav, &self.settings_q);
             let view = settings::geo(R::new(0, 0, w, h), dpi).list.h();
             self.settings_scroll = self.settings_scroll.clamp(0, settings::max_scroll(&items, view, dpi));
@@ -269,14 +297,11 @@ impl App {
             let st = settings::Panel { nav: self.nav, q: &self.settings_q, items: &items, scroll: self.settings_scroll, sel: self.settings_sel };
             settings::modal(&mut cx, R::new(0, 0, w, h), &st, &face, base, self.hover);
         }
-        if self.find.open && editor_on {
-            pill::paint(&mut cx, geo.editor, &self.find, &face, base, self.hover, self.pill_focus, self.caret_on);
-        }
         // The comparison with the disk covers the content area (editor and preview), below the overlays.
         if let (Some(dv), Some(Tab::Doc(d))) = (&self.diff, self.tabs.get(self.active)) {
             App::diff_paint(dv, &d.buf.lines, &mut cx, geo.content, &face, base, self.hover);
         }
-        // Overlays: the slash menu hangs below the caret; the others are at the top center of the content.
+        // Overlays: slash menu hangs below caret; pickers center cleanly above Settings or content.
         if let Some(ov) = &self.overlay {
             let is_slash = ov.kind == crate::notepad::overlay::Kind::Slash;
             let mut anchor = None;
@@ -285,13 +310,25 @@ impl App {
                     cx.dpi = zd;
                     let font = cx.font(&self.cfg.font, self.cfg.font_size, 400, false);
                     cx.dpi = dpi;
-                    let m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), editor::Layout::from_cfg(&self.cfg));
+                    let mut m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), ed_lay);
+                    m.markdown = d.is_markdown() && self.cfg.live_md;
                     anchor = editor::caret_pos(&cx.cv, d, &m, geo.editor, d.buf.cur.line, d.buf.cur.col)
                         .map(|(x, y)| R::new(x, y, x + 1, y + m.lh));
                 }
             }
-            let bounds = if editor_on { geo.editor } else { geo.content };
+            let bounds = if self.settings_open {
+                R::new(0, 0, w, h)
+            } else if editor_on {
+                geo.editor
+            } else {
+                geo.content
+            };
             App::overlay_paint(ov, &mut cx, bounds, anchor, &face, base, self.hover);
+        }
+        // Floating toolbar / status bar tooltip when no modal or overlay is active.
+        if !self.settings_open && self.overlay.is_none() && self.diff.is_none() {
+            let hits_snap = cx.hits.clone();
+            chrome::paint_tooltip(&mut cx, R::new(0, 0, w, h), &hits_snap, self.hover, &face, base);
         }
         let hits = std::mem::take(&mut cx.hits);
         drop(cx);

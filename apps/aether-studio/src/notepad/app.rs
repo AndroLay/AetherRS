@@ -13,7 +13,7 @@ use crate::notepad::chrome::{self, Geo};
 use crate::notepad::config::{self, Config};
 use crate::notepad::doc::Doc;
 use aether_text::find::Find;
-use crate::notepad::gfx::{px, Fonts, Hit, R};
+use crate::notepad::gfx::{Fonts, Hit, R};
 use crate::notepad::preview::{Layout, Widths};
 use crate::notepad::recent;
 use crate::notepad::store::Origin;
@@ -123,10 +123,14 @@ pub struct App {
     pub tab_slide: Vec<f32>,
     pub tab_slide_tick: std::time::Instant,
     pub tab_anim_on: bool,
-    /// Last painted tab strip left edge (`tx0`) and slot width (`tw`) for exact 1:1 follow math.
+    /// Last painted tab strip viewport (`x0..x1`), slot width (`tw`), and horizontal scroll state.
     pub tab_strip_x0: i32,
     pub tab_strip_x1: i32,
     pub tab_strip_w: i32,
+    pub tab_scroll: i32,
+    pub tab_scroll_max: i32,
+    /// Ensure the active tab is scrolled into view on the next paint.
+    pub tab_follow: bool,
     /// Last painted editor scrollbar geometry (for thumb/track hit testing and dragging).
     pub scroll_ed: Option<crate::notepad::editor::ScrollBar>,
     /// Last painted preview scrollbar geometry.
@@ -200,7 +204,7 @@ impl App {
             active: 0,
             find: {
                 let o = crate::reg::our_dword("NotepadFind");
-                Find { case: o & 1 != 0, word: o & 2 != 0, ..Find::default() }
+                Find { case: o & 1 != 0, word: o & 2 != 0, regex: o & 4 != 0, ..Find::default() }
             },
             pill_focus: false,
             recent: recent::load(),
@@ -216,6 +220,9 @@ impl App {
             tab_strip_x0: 128,
             tab_strip_x1: 800,
             tab_strip_w: 160,
+            tab_scroll: 0,
+            tab_scroll_max: 0,
+            tab_follow: true,
             scroll_ed: None,
             scroll_pv: None,
             scroll_grab: 0,
@@ -334,15 +341,12 @@ impl App {
             self.geo.preview = self.geo.content;
             self.geo.editor = R::default();
         }
-        // Focus mode: the editor column is limited in width and centered.
-        if doc && self.focus && self.view == View::Edit {
-            let ed = self.geo.editor;
-            let fw = px(self.dpi, 680).min(ed.w());
-            if fw > 0 && fw < ed.w() {
-                let l = ed.l + (ed.w() - fw) / 2;
-                self.geo.editor = R::new(l, ed.t, l + fw, ed.b);
-            }
-        }
+    }
+
+    /// View menu / Settings: toggle between Centered reading column (default) and Full Width.
+    pub fn toggle_full_width(&mut self) {
+        let v = if self.cfg.full_width { "false" } else { "true" };
+        self.set_cfg("editor", "full_width", v);
     }
 
     /// Ctrl+Shift+F: focus mode on/off.
@@ -444,12 +448,12 @@ impl App {
         })
     }
 
-    /// The tab's label. An unsaved file gets a " •".
+    /// The tab's label. An unsaved tab gets a " •" indicator.
     pub fn labels(&self) -> Vec<String> {
         self.tabs
             .iter()
             .map(|t| match t {
-                Tab::Doc(d) if d.file().is_some() && d.dirty() => format!("{} •", d.title()),
+                Tab::Doc(d) if d.dirty() => format!("{} •", d.title()),
                 Tab::Doc(d) => d.title(),
             })
             .collect()

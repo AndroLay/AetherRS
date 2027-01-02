@@ -34,6 +34,8 @@ pub struct Doc {
     pub pscroll: i32,
     /// Something was typed or pasted. The welcome screen is shown while this is false.
     pub typed: bool,
+    /// User syntax mode override from status bar (`Some(true)` = Markdown, `Some(false)` = Plain Text).
+    pub md_override: Option<bool>,
 }
 
 /// Size, time, and a sum of the text of a file.
@@ -73,6 +75,7 @@ impl Doc {
             xscroll: 0,
             pscroll: 0,
             typed,
+            md_override: None,
         }
     }
 
@@ -120,6 +123,9 @@ impl Doc {
 
     /// Headings, lists and code are colored only where they mean something.
     pub fn is_markdown(&self) -> bool {
+        if let Some(ov) = self.md_override {
+            return ov;
+        }
         match &self.origin {
             Origin::Untitled(_) => true,
             Origin::File(p) => p

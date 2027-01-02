@@ -29,6 +29,11 @@ line_numbers = false
 # wrap: true = long lines continue on the next row. false = scroll sideways, up to scroll_limit columns.
 wrap = true
 scroll_limit = 200
+full_width = false
+overscroll = true
+hanging_indent = true
+smart_edit = true
+live_md = true
 
 [preview]
 on_start = false
@@ -71,6 +76,16 @@ pub struct Config {
     pub wrap: bool,
     /// Longest line (columns) when scrolling sideways.
     pub scroll_limit: i32,
+    /// false = centered reading column (default). true = full window width.
+    pub full_width: bool,
+    /// Add ~40% viewport scroll padding below the last line.
+    pub overscroll: bool,
+    /// Align wrapped continuation lines of Markdown lists under the item text.
+    pub hanging_indent: bool,
+    /// Auto-continue lists on Enter and auto-wrap selection on *, `, (, [, ".
+    pub smart_edit: bool,
+    /// Highlight Markdown syntax live inside the editor.
+    pub live_md: bool,
     pub ed_bg: u32,
     pub ed_fg: u32,
     pub preview_on: bool,
@@ -96,6 +111,11 @@ impl Default for Config {
             line_numbers: false,
             wrap: true,
             scroll_limit: 200,
+            full_width: false,
+            overscroll: true,
+            hanging_indent: true,
+            smart_edit: true,
+            live_md: true,
             ed_bg: 0x110F20,
             ed_fg: 0xEDEDED,
             preview_on: false,
@@ -272,6 +292,31 @@ fn apply(c: &mut Config, sec: &str, key: &str, v: &str) {
         ("editor", "scroll_limit") => {
             if let Some(x) = n {
                 c.scroll_limit = x;
+            }
+        }
+        ("editor", "full_width") => {
+            if let Some(x) = b {
+                c.full_width = x;
+            }
+        }
+        ("editor", "overscroll") => {
+            if let Some(x) = b {
+                c.overscroll = x;
+            }
+        }
+        ("editor", "hanging_indent") => {
+            if let Some(x) = b {
+                c.hanging_indent = x;
+            }
+        }
+        ("editor", "smart_edit") => {
+            if let Some(x) = b {
+                c.smart_edit = x;
+            }
+        }
+        ("editor", "live_md") => {
+            if let Some(x) = b {
+                c.live_md = x;
             }
         }
         ("editor", "background") => {

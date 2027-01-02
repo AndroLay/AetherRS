@@ -21,6 +21,7 @@ impl App {
             return;
         }
         self.active = i;
+        self.tab_follow = true;
         self.diff = None;
         self.pcache = None;
         self.find.close();

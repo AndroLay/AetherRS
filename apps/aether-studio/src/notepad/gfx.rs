@@ -5,13 +5,13 @@ use std::cell::RefCell;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    AlphaBlend, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateRectRgn,
-    DeleteDC, DeleteObject, DrawTextW, Ellipse, GetStockObject, GetTextExtentPoint32W,
-    GetTextMetricsW, PatBlt, Polyline, RoundRect, SelectClipRgn,
-    SelectObject, SetBkMode, SetDCBrushColor, SetTextColor, TextOutW, AC_SRC_OVER, BLACKNESS,
-    BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DC_BRUSH, DEFAULT_CHARSET,
-    DRAW_TEXT_FORMAT, HDC, HFONT, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PATCOPY, PS_SOLID,
-    TEXTMETRICW, TRANSPARENT,
+    AlphaBlend, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
+    CreatePen, CreateRectRgn, DeleteDC, DeleteObject, DrawTextW, Ellipse, GetStockObject,
+    GetTextExtentPoint32W, GetTextMetricsW, PatBlt, Polyline, RoundRect, SelectClipRgn,
+    SelectObject, SetBkMode, SetDCBrushColor, SetTextColor, TextOutW, AC_SRC_ALPHA, AC_SRC_OVER,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLACKNESS, BLENDFUNCTION, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, DC_BRUSH, DEFAULT_CHARSET, DIB_RGB_COLORS, DRAW_TEXT_FORMAT, HDC, HFONT,
+    NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PATCOPY, PS_SOLID, TEXTMETRICW, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, LoadImageW, DI_NORMAL, HICON, IMAGE_ICON, LR_SHARED};
@@ -69,16 +69,23 @@ pub enum Hit {
     Caption,
     Tab(usize),
     TabClose(usize),
+    TabScrollLeft,
+    TabScrollRight,
     NewTab,
     Menu(u8),
     Fmt(u8),
-    Split,
+    /// Segmented mode control: 0 Edit, 1 Split, 2 Preview.
+    ViewMode(u8),
+    /// Outline / Table of contents button.
+    Outline,
     Lines,
     Settings,
     /// Close button and background of the Settings pop-up (a click outside the card closes it).
     SettingsClose,
     /// The Settings card itself: a click here doesn't close it, it only keeps the focus.
     SettingsBody,
+    /// Interactive status bar items: 0 zoom, 1 encoding, 2 eol, 3 syntax mode.
+    Status(u8),
     Editor,
     Divider,
     Preview,
@@ -291,23 +298,137 @@ impl Canvas {
         }
     }
 
-    pub fn circle(&self, cx: i32, cy: i32, rad: i32, c: u32) {
+    /// Anti-aliased filled circle with custom opacity `alpha` (0..=255).
+    pub fn circle_aa(&self, cx: f32, cy: f32, rad: f32, c: u32, alpha: u8) {
+        if rad <= 0.25 || alpha == 0 {
+            return;
+        }
+        let x0 = (cx - rad - 1.5).floor() as i32;
+        let y0 = (cy - rad - 1.5).floor() as i32;
+        let x1 = (cx + rad + 1.5).ceil() as i32;
+        let y1 = (cy + rad + 1.5).ceil() as i32;
+        let w = (x1 - x0).max(1);
+        let h = (y1 - y0).max(1);
+        let cr_ = ((c >> 16) & 0xFF) as f32;
+        let cg_ = ((c >> 8) & 0xFF) as f32;
+        let cb_ = (c & 0xFF) as f32;
+        let a_mul = alpha as f32 / 255.0;
+        self.blend_pixels(x0, y0, w, h, |px, py| {
+            let dx = px as f32 + 0.5 - cx;
+            let dy = py as f32 + 0.5 - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let cov = (rad + 0.5 - dist).clamp(0.0, 1.0) * a_mul;
+            premul_rgba(cr_, cg_, cb_, cov)
+        });
+    }
+
+    /// Anti-aliased ring (circle outline) with crisp smooth edges.
+    pub fn ring_aa(&self, cx: f32, cy: f32, rad: f32, stroke: f32, c: u32, alpha: u8) {
+        if rad <= 0.25 || stroke <= 0.25 || alpha == 0 {
+            return;
+        }
+        let half = stroke * 0.5;
+        let outer = rad + half;
+        let x0 = (cx - outer - 1.5).floor() as i32;
+        let y0 = (cy - outer - 1.5).floor() as i32;
+        let x1 = (cx + outer + 1.5).ceil() as i32;
+        let y1 = (cy + outer + 1.5).ceil() as i32;
+        let w = (x1 - x0).max(1);
+        let h = (y1 - y0).max(1);
+        let cr_ = ((c >> 16) & 0xFF) as f32;
+        let cg_ = ((c >> 8) & 0xFF) as f32;
+        let cb_ = (c & 0xFF) as f32;
+        let a_mul = alpha as f32 / 255.0;
+        self.blend_pixels(x0, y0, w, h, |px, py| {
+            let dx = px as f32 + 0.5 - cx;
+            let dy = py as f32 + 0.5 - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let edge = (dist - rad).abs();
+            let cov = (half + 0.5 - edge).clamp(0.0, 1.0) * a_mul;
+            premul_rgba(cr_, cg_, cb_, cov)
+        });
+    }
+
+    /// Anti-aliased rounded pill/box with custom opacity (crisp for inline code pills, slider tracks, switches).
+    pub fn round_aa(&self, r: R, rad: f32, c: u32, alpha: u8) {
+        if r.w() <= 0 || r.h() <= 0 || alpha == 0 {
+            return;
+        }
+        let rad = rad.min(r.w() as f32 * 0.5).min(r.h() as f32 * 0.5).max(0.0);
+        let cr_ = ((c >> 16) & 0xFF) as f32;
+        let cg_ = ((c >> 8) & 0xFF) as f32;
+        let cb_ = (c & 0xFF) as f32;
+        let a_mul = alpha as f32 / 255.0;
+        let cx = (r.l + r.r) as f32 * 0.5;
+        let cy = (r.t + r.b) as f32 * 0.5;
+        let hx = r.w() as f32 * 0.5 - rad;
+        let hy = r.h() as f32 * 0.5 - rad;
+        self.blend_pixels(r.l, r.t, r.w(), r.h(), |px, py| {
+            let dx = ((px as f32 + 0.5 - cx).abs() - hx).max(0.0);
+            let dy = ((py as f32 + 0.5 - cy).abs() - hy).max(0.0);
+            let dist = (dx * dx + dy * dy).sqrt() - rad;
+            let cov = (0.5 - dist).clamp(0.0, 1.0) * a_mul;
+            premul_rgba(cr_, cg_, cb_, cov)
+        });
+    }
+
+    /// Blends a small procedural top-down 32-bit premultiplied BGRA sprite onto `self.dc`.
+    fn blend_pixels(&self, x0: i32, y0: i32, w: i32, h: i32, mut f: impl FnMut(i32, i32) -> u32) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         unsafe {
-            SetDCBrushColor(self.dc, COLORREF(cr(c)));
-            let _ = Ellipse(self.dc, cx - rad, cy - rad, cx + rad, cy + rad);
+            let mem = CreateCompatibleDC(Some(self.dc));
+            let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+            let Ok(bmp) = CreateDIBSection(Some(mem), &bi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+                let _ = DeleteDC(mem);
+                return;
+            };
+            if bits.is_null() {
+                let _ = DeleteObject(bmp.into());
+                let _ = DeleteDC(mem);
+                return;
+            }
+            let slice = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+            for row in 0..h {
+                let base = (row * w) as usize;
+                let py = y0 + row;
+                for col in 0..w {
+                    slice[base + col as usize] = f(x0 + col, py);
+                }
+            }
+            let old = SelectObject(mem, bmp.into());
+            let bf = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = AlphaBlend(self.dc, x0, y0, w, h, mem, 0, 0, w, h, bf);
+            SelectObject(mem, old);
+            let _ = DeleteObject(bmp.into());
+            let _ = DeleteDC(mem);
         }
     }
 
-    /// Circle without a fill, with a pen of width `w`.
-    pub fn ring(&self, cx: i32, cy: i32, rad: i32, c: u32, w: i32) {
+    /// Unused fallback kept private for compatibility if needed.
+    #[allow(dead_code)]
+    fn _gdi_ellipse(&self, cx: i32, cy: i32, rad: i32, c: u32) {
         unsafe {
-            let pen = CreatePen(PS_SOLID, w, COLORREF(cr(c)));
-            let op = SelectObject(self.dc, pen.into());
-            let ob = SelectObject(self.dc, GetStockObject(NULL_BRUSH));
+            SetDCBrushColor(self.dc, COLORREF(cr(c)));
             let _ = Ellipse(self.dc, cx - rad, cy - rad, cx + rad, cy + rad);
-            SelectObject(self.dc, ob);
-            SelectObject(self.dc, op);
-            let _ = DeleteObject(pen.into());
         }
     }
 
@@ -390,6 +511,19 @@ impl Canvas {
             SelectClipRgn(self.dc, None);
         }
     }
+}
+
+/// Premultiplied BGRA pixel for `AlphaBlend(AC_SRC_ALPHA)`.
+#[inline]
+fn premul_rgba(r: f32, g: f32, b: f32, cov: f32) -> u32 {
+    let a = (cov * 255.0 + 0.5) as u32;
+    if a == 0 {
+        return 0;
+    }
+    let pr = (r * cov + 0.5) as u32;
+    let pg = (g * cov + 0.5) as u32;
+    let pb = (b * cov + 0.5) as u32;
+    (a.min(255) << 24) | (pr.min(255) << 16) | (pg.min(255) << 8) | pb.min(255)
 }
 
 /// Paint context: canvas, theme, DPI, font cache and the hits found by the layout.

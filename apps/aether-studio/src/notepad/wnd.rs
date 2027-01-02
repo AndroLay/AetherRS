@@ -232,6 +232,12 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             flow::run(hwnd, n);
             LRESULT(0)
         }
+        WM_MBUTTONDOWN => {
+            let (x, y) = xy(lp.0);
+            let n = with(hwnd, |a| a.middle_click(x, y)).unwrap_or(Next::None);
+            flow::run(hwnd, n);
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
             let (x, y) = xy(lp.0);
             let n = with(hwnd, |a| a.click_up(x, y)).unwrap_or(Next::None);

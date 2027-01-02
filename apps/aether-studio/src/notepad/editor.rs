@@ -1,7 +1,6 @@
-//! Text editor: measuring columns (tab stops of 4 spaces), drawing lines and line numbers, hit testing, and scrolling
-//! the caret into view. Long lines are wrapped, or scroll sideways up to `scroll_limit` and are broken after that.
-//! One logical line can take several visual lines (`Seg`). A segment's x counts from the start of the logical line,
-//! so tab stops stay absolute.
+//! Text editor: measuring columns (tab stops of 4 spaces), centered reading measure inside a full-width scroll
+//! viewport, hanging indent for wrapped Markdown lists, overscroll bottom padding, Markdown visual hierarchy
+//! (bolder headings + rounded inline code pills), hit testing, and scrolling.
 
 use windows::Win32::Graphics::Gdi::HFONT;
 
@@ -13,7 +12,7 @@ use crate::notepad::gfx::{mix, px, Canvas, Ctx, R};
 use crate::notepad::mdlive;
 use crate::notepad::theme::Theme;
 
-/// The editor's display settings from notepad.ini ([editor]).
+/// The editor's display settings from notepad.ini ([editor]) plus active view state.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Layout {
     /// true = wrap long lines (soft wrap). false = scroll sideways up to `limit`.
@@ -22,11 +21,33 @@ pub struct Layout {
     pub numbers: bool,
     /// Longest line (columns) when scrolling sideways. Text beyond it is broken.
     pub limit: i32,
+    /// true = use full viewport width; false = centered reading measure (920 DIP).
+    pub full_width: bool,
+    /// Focus mode (narrow 680 DIP centered column).
+    pub focus: bool,
+    /// Split view (use full pane width).
+    pub split: bool,
+    /// Extra ~40% viewport scroll padding below the last line.
+    pub overscroll: bool,
+    /// Align wrapped list continuation lines under the list item text.
+    pub hanging_indent: bool,
+    /// Window DPI for reading-measure width calculation.
+    pub dpi: u32,
 }
 
 impl Layout {
-    pub fn from_cfg(c: &Config) -> Layout {
-        Layout { wrap: c.wrap, numbers: c.line_numbers, limit: c.scroll_limit }
+    pub fn from_app(c: &Config, focus: bool, split: bool, dpi: u32) -> Layout {
+        Layout {
+            wrap: c.wrap,
+            numbers: c.line_numbers,
+            limit: c.scroll_limit,
+            full_width: c.full_width,
+            focus,
+            split,
+            overscroll: c.overscroll,
+            hanging_indent: c.hanging_indent,
+            dpi: dpi.max(96),
+        }
     }
 }
 
@@ -47,11 +68,23 @@ pub struct Metrics {
     pub markdown: bool,
     /// Bold, italic, and both. The same as `font` until `with_styles`.
     pub styled: [HFONT; 3],
+    /// Stronger heading fonts for `#` (H1) and `##` (H2).
+    pub h1: HFONT,
+    pub h2: HFONT,
 }
 
 impl Metrics {
     pub fn with_styles(self, cx: &mut Ctx, face: &str, pt: i32) -> Metrics {
-        Metrics { styled: [cx.font(face, pt, 700, false), cx.font(face, pt, 400, true), cx.font(face, pt, 700, true)], ..self }
+        Metrics {
+            styled: [
+                cx.font(face, pt, 700, false),
+                cx.font(face, pt, 400, true),
+                cx.font(face, pt, 700, true),
+            ],
+            h1: cx.font(face, pt + 2, 800, false),
+            h2: cx.font(face, pt + 1, 700, false),
+            ..self
+        }
     }
 }
 
@@ -59,7 +92,41 @@ impl Metrics {
 pub fn metrics(cv: &Canvas, font: HFONT, pad: i32, lay: Layout) -> Metrics {
     let lh = cv.line_h(font).max(1);
     let sp = cv.width(font, " ").max(1);
-    Metrics { font, lh, sp, tab: sp * 4, pad, lay, markdown: true, styled: [font; 3] }
+    Metrics {
+        font,
+        lh,
+        sp,
+        tab: sp * 4,
+        pad,
+        lay,
+        markdown: true,
+        styled: [font; 3],
+        h1: font,
+        h2: font,
+    }
+}
+
+/// Reading column inside the full-width editor viewport `r`.
+/// Keeps the vertical scrollbar flush at `r.r` (window edge) while centering the reading measure when configured.
+fn col_rect(r: R, m: &Metrics) -> R {
+    if m.lay.split {
+        return r;
+    }
+    let want = if m.lay.focus {
+        Some(px(m.lay.dpi, 680))
+    } else if !m.lay.full_width {
+        Some(px(m.lay.dpi, 920))
+    } else {
+        None
+    };
+    if let Some(mw) = want {
+        let cw = r.w().min(mw);
+        if cw > 0 && cw < r.w() {
+            let l = r.l + (r.w() - cw) / 2;
+            return R::new(l, r.t, l + cw, r.b);
+        }
+    }
+    r
 }
 
 /// Moves `col` down to the nearest UTF-8 boundary and limits it to the line's length.
@@ -104,34 +171,46 @@ pub fn col_at(cv: &Canvas, m: &Metrics, line: &str, x: i32) -> usize {
     line.len()
 }
 
-/// One visual line: bytes [s, e) of the logical line, and its absolute x.
+/// One visual line: bytes [s, e) of the logical line, its absolute x, and hanging indent shift in px.
 #[derive(Clone, Copy)]
 pub struct Seg {
     pub s: usize,
     pub e: usize,
     pub x: i32,
+    /// Visual horizontal shift for wrapped continuation segments (0 on the first segment).
+    pub indent_px: i32,
 }
 
 /// Breaks a logical line into segments at most `maxw` pixels wide: before a word, and inside one only when it is wider
-/// than a whole line. An empty line gives one empty segment.
+/// than a whole line. Applies hanging indent on continuation segments of Markdown list/quote items.
 fn segs(cv: &Canvas, m: &Metrics, line: &str, maxw: i32) -> Vec<Seg> {
+    let hang = if m.lay.wrap && m.lay.hanging_indent && m.markdown {
+        let p = mdlive::list_indent_bytes(line);
+        if p > 0 {
+            col_x(cv, m, line, p).min(maxw / 3)
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let cont_maxw = (maxw - hang).max(m.sp * 6);
     let mut out = Vec::new();
-    let mut cur = Seg { s: 0, e: 0, x: 0 };
+    let mut cur = Seg { s: 0, e: 0, x: 0, indent_px: 0 };
     let mut x = 0;
-    // Where the word being read starts, and whether the character before was a space.
     let mut word = cur;
     let mut space = false;
     for (i, c) in line.char_indices() {
         let nx = adv(cv, m, x, c);
         if space && c != ' ' {
-            word = Seg { s: i, e: i, x };
+            word = Seg { s: i, e: i, x, indent_px: cur.indent_px };
         }
-        // One space after the last word may stand past the edge.
-        while i > cur.s && nx - cur.x > maxw && (c != ' ' || space) {
-            let next = if word.s > cur.s { word } else { Seg { s: i, e: i, x } };
-            cur.e = next.s;
+        let lim = if out.is_empty() { maxw } else { cont_maxw };
+        while i > cur.s && nx - cur.x > lim && (c != ' ' || space) {
+            let next_base = if word.s > cur.s { word } else { Seg { s: i, e: i, x, indent_px: hang } };
+            cur.e = next_base.s;
             out.push(cur);
-            cur = next;
+            cur = Seg { s: next_base.s, e: next_base.s, x: next_base.x, indent_px: hang };
         }
         space = c == ' ';
         x = nx;
@@ -164,17 +243,23 @@ fn xs(m: &Metrics, doc: &Doc) -> i32 {
     }
 }
 
-/// The screen x of absolute position 0 in the first segment. Other segments are shifted by `Seg::x`.
+/// The screen x of absolute position 0 in the first segment. Other segments are shifted by `sg.indent_px - sg.x`.
 fn text_x0(r: R, m: &Metrics, doc: &Doc) -> i32 {
-    r.l + m.pad + gutter(m, doc.buf.lines.len()) - xs(m, doc)
+    let col = col_rect(r, m);
+    col.l + m.pad + gutter(m, doc.buf.lines.len()) - xs(m, doc)
 }
 
-/// Widest segment (pixels): the text area when wrapping, or `limit` columns when scrolling.
+/// Widest segment (pixels): the reading column width when wrapping, or `limit` columns when scrolling.
 fn max_w(r: R, m: &Metrics, nlines: usize) -> i32 {
     if m.lay.wrap {
-        // Reserve room on the right so wrapped text stays clear of the vertical scrollbar even at small padding.
-        let right_pad = m.pad.max((m.lh * 3 / 4).max(16));
-        (r.w() - m.pad - right_pad - gutter(m, nlines)).max(m.sp * 8)
+        let col = col_rect(r, m);
+        // Reserve space on the right if the column edge is close to the window's scrollbar edge.
+        let sb_reserve = if r.r - col.r < px(m.lay.dpi, 18) {
+            m.pad.max((m.lh * 3 / 4).max(px(m.lay.dpi, 18)))
+        } else {
+            m.pad
+        };
+        (col.w() - m.pad - sb_reserve - gutter(m, nlines)).max(m.sp * 8)
     } else {
         (m.sp * m.lay.limit).max(m.sp)
     }
@@ -183,6 +268,15 @@ fn max_w(r: R, m: &Metrics, nlines: usize) -> i32 {
 /// How many visual lines fit in `r`.
 fn view_rows(r: R, m: &Metrics) -> i64 {
     ((r.h() - 2 * m.pad) / m.lh).max(1) as i64
+}
+
+/// Extra overscroll rows (~40% viewport height) below the last line once text reaches the lower half.
+fn overscroll_rows(vis: i32, content_total: i32, m: &Metrics) -> i32 {
+    if m.lay.overscroll && content_total > (vis * 3 / 5).max(1) {
+        (vis * 2 / 5).max(1)
+    } else {
+        0
+    }
 }
 
 /// Visits the visual lines in order from `doc.top`/`doc.top_seg`, at most `rows` of them. `f(row, li, si, segs)`
@@ -223,12 +317,41 @@ fn span(cv: &Canvas, m: &Metrics, line: &str, sg: &Seg, last: bool, ox: i32, y: 
     }
 }
 
-/// Draws one segment `sg` of the logical line `line` at (ox + sg.x, y). `looks` has one byte for each byte of the line
-/// (`mdlive`), or is empty. Tabs jump to the next tab stop.
-fn draw_line(cv: &Canvas, m: &Metrics, th: &Theme, ox: i32, y: i32, line: &str, looks: &[u8], sg: &Seg) {
-    use crate::notepad::mdlive::{BOLD, CODE, HEADING, ITALIC, LINK, SIGN, STRUCK};
+/// Draws one segment `sg` of the logical line `line` at `(ox + sg.x, y)`.
+/// Includes translucent rounded pills behind inline code spans and stronger heading hierarchy for `#` and `##`.
+fn draw_line(cv: &Canvas, m: &Metrics, th: &Theme, ox: i32, y: i32, line: &str, looks: &[u8], sg: &Seg, hlvl: u8, last: bool) {
+    use crate::notepad::mdlive::{BOLD, CODE, FENCE_CODE, HEADING, ITALIC, LINK, SIGN, STRUCK};
     let text = &line[sg.s..sg.e];
     let look = |i: usize| looks.get(sg.s + i).copied().unwrap_or(0);
+
+    // Pass 1: draw crisp rounded translucent pills behind inline code spans (not fenced code blocks).
+    if m.markdown && !looks.is_empty() {
+        let is_inline_code = |f: u8| (f & CODE != 0) && (f & FENCE_CODE == 0);
+        let mut x = sg.x;
+        let mut pill_start: Option<i32> = None;
+        for (i, c) in text.char_indices() {
+            let ic = is_inline_code(look(i));
+            if ic && pill_start.is_none() {
+                pill_start = Some(x);
+            } else if !ic {
+                if let Some(ps) = pill_start.take() {
+                    if x > ps {
+                        let pr = R::new(ox + ps - 2, y + 1, ox + x + 2, y + m.lh - 1);
+                        cv.round_aa(pr, (px(m.lay.dpi, 4) as f32).max(2.0), th.code_bg, if th.dark { 215 } else { 225 });
+                    }
+                }
+            }
+            x = adv(cv, m, x, c);
+        }
+        if let Some(ps) = pill_start {
+            if x > ps {
+                let pr = R::new(ox + ps - 2, y + 1, ox + x + 2, y + m.lh - 1);
+                cv.round_aa(pr, (px(m.lay.dpi, 4) as f32).max(2.0), th.code_bg, if th.dark { 215 } else { 225 });
+            }
+        }
+    }
+
+    // Pass 2: draw styled text runs.
     let put = |from: usize, to: usize, x0: i32, x1: i32, f: u8| {
         let part = &text[from..to];
         let ink = match f {
@@ -237,21 +360,27 @@ fn draw_line(cv: &Canvas, m: &Metrics, th: &Theme, ox: i32, y: i32, line: &str, 
             f if f & LINK != 0 => th.link,
             _ => th.editor_fg,
         };
-        // The signs of Markdown can still be read, but step back.
         let ink = if f & SIGN != 0 { mix(th.editor_bg, ink, 125) } else { ink };
-        let font = match (f & BOLD != 0, f & ITALIC != 0) {
-            (true, true) => m.styled[2],
-            (true, _) => m.styled[0],
-            (_, true) => m.styled[1],
-            _ => m.font,
+        let (font, y_off) = if f & HEADING != 0 && hlvl == 1 && f & SIGN == 0 {
+            (m.h1, -1)
+        } else if f & HEADING != 0 && hlvl == 2 && f & SIGN == 0 {
+            (m.h2, 0)
+        } else {
+            let fn_ = match (f & BOLD != 0, f & ITALIC != 0) {
+                (true, true) => m.styled[2],
+                (true, _) => m.styled[0],
+                (_, true) => m.styled[1],
+                _ => m.font,
+            };
+            (fn_, 0)
         };
         if font == m.font || cv.width(font, part) == x1 - x0 {
-            cv.text(font, ox + x0, y, part, ink);
+            cv.text(font, ox + x0, y + y_off, part, ink);
         } else {
-            // Bold letters of this font are wider: each one stands where the normal one would, so the caret is right.
+            // Keep each glyph anchored on its monospace column so caret & selection never drift.
             let mut x = x0;
             for (i, c) in part.char_indices() {
-                cv.text(font, ox + x, y, &part[i..i + c.len_utf8()], ink);
+                cv.text(font, ox + x, y + y_off, &part[i..i + c.len_utf8()], ink);
                 x = adv(cv, m, x, c);
             }
         }
@@ -277,6 +406,13 @@ fn draw_line(cv: &Canvas, m: &Metrics, th: &Theme, ox: i32, y: i32, line: &str, 
     if text.len() > run {
         put(run, text.len(), rx, x, now);
     }
+
+    // Subtle bottom accent rule for H1 and H2 (same palette, reinforces heading hierarchy cleanly).
+    if last && m.markdown && (hlvl == 1 || hlvl == 2) && x > sg.x {
+        let alpha = if hlvl == 1 { 56 } else { 32 };
+        let rule_c = mix(th.editor_bg, th.heading, alpha);
+        cv.fill(R::new(ox + sg.x, y + m.lh - 1, ox + x, y + m.lh), rule_c);
+    }
 }
 
 /// Draws the editor in `r`. `caret` = the caret is visible (blinking). `follow` = scroll the caret into view. The
@@ -292,6 +428,7 @@ pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret:
     let doc: &Doc = doc;
     let buf = &doc.buf;
     let nl = buf.lines.len();
+    let col = col_rect(r, m);
     let gw = gutter(m, nl);
     let x0 = text_x0(r, m, doc);
     let maxw = max_w(r, m, nl);
@@ -302,7 +439,7 @@ pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret:
     if m.markdown {
         fence = buf.lines[..doc.top.min(nl)].iter().fold(None, |f, l| mdlive::step(f, l));
     }
-    let mut looks: (usize, Vec<u8>) = (usize::MAX, Vec::new());
+    let mut looks: (usize, Vec<u8>, u8) = (usize::MAX, Vec::new(), 0);
     cv.clip(r);
     visit(cv, doc, m, maxw, view_rows(r, m) + 1, |row, li, si, v| {
         let y = r.t + m.pad + row as i32 * m.lh;
@@ -312,9 +449,9 @@ pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret:
         let sg = v[si];
         let last = si + 1 == v.len();
         let line = buf.lines[li].as_str();
-        let ox = x0 - sg.x;
+        let ox = x0 + sg.indent_px - sg.x;
         if li == buf.cur.line {
-            cv.fill(R::new(r.l, y, r.r, y + m.lh), th.current);
+            cv.fill(R::new(col.l, y, col.r, y + m.lh), th.current);
         }
         if let Some((a, b)) = sel {
             if li >= a.line && li <= b.line {
@@ -334,11 +471,13 @@ pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret:
             }
         }
         if m.markdown && looks.0 != li {
+            let in_fence = fence.is_some();
             let after = mdlive::step(fence, line);
-            looks = (li, mdlive::looks(line, fence.is_some()));
+            let hlvl = if in_fence || mdlive::fence(line).is_some() { 0 } else { mdlive::heading_level(line) };
+            looks = (li, mdlive::looks(line, in_fence), hlvl);
             fence = after;
         }
-        draw_line(cv, m, th, ox, y, line, &looks.1, &sg);
+        draw_line(cv, m, th, ox, y, line, &looks.1, &sg, looks.2, last);
         if si == 0 {
             nums.push((y, li));
         }
@@ -352,8 +491,8 @@ pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret:
     cv.unclip();
     if gw > 0 {
         // The line numbers are drawn last, so that text scrolled to the left doesn't show below them.
-        let gr = r.l + m.pad + gw;
-        cv.fill(R::new(r.l, r.t, gr, r.b), th.editor_bg);
+        let gr = col.l + m.pad + gw;
+        cv.fill(R::new(col.l, r.t, gr, r.b), th.editor_bg);
         for (y, li) in nums {
             let s = (li + 1).to_string();
             let w = cv.width(m.font, &s);
@@ -372,13 +511,12 @@ pub fn ensure_visible(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R) {
         doc.top = nl - 1;
         doc.top_seg = 0;
     }
-    // The caret's place: segment `k` of line `cl`, x within the segment, and whether it is visible already.
     let (k, cxp, found) = {
         let d = &*doc;
         let line = d.buf.lines.get(cl).map(String::as_str).unwrap_or("");
         let v = segs(cv, m, line, maxw);
         let k = seg_of(&v, d.buf.cur.col);
-        let cxp = col_x(cv, m, line, d.buf.cur.col) - v[k].x;
+        let cxp = col_x(cv, m, line, d.buf.cur.col) - v[k].x + v[k].indent_px;
         let mut found = false;
         visit(cv, d, m, maxw, rows, |_, li, si, _| {
             if li == cl && si == k {
@@ -394,7 +532,6 @@ pub fn ensure_visible(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R) {
         doc.top = cl;
         doc.top_seg = k;
     } else if !found {
-        // The caret is below the area: go back rows-1 visual lines from it, so that it ends up on the last line.
         let (mut li, mut si) = (cl, k);
         let mut back = rows - 1;
         while back > 0 {
@@ -414,7 +551,8 @@ pub fn ensure_visible(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R) {
     if m.lay.wrap {
         doc.xscroll = 0;
     } else {
-        let vis = (r.w() - 2 * m.pad - gutter(m, nl)).max(1);
+        let col = col_rect(r, m);
+        let vis = (col.w() - 2 * m.pad - gutter(m, nl)).max(1);
         if cxp < doc.xscroll {
             doc.xscroll = cxp;
         } else if cxp > doc.xscroll + vis - 8 {
@@ -424,8 +562,7 @@ pub fn ensure_visible(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R) {
     }
 }
 
-/// Screen position (x, y) of the caret at (li, col). None when that line isn't visible. Used for the caret, the
-/// format bar and the anchor of the palette.
+/// Screen position (x, y) of the caret at (li, col). None when that line isn't visible.
 pub fn caret_pos(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, li: usize, col: usize) -> Option<(i32, i32)> {
     if li >= doc.buf.lines.len() {
         return None;
@@ -436,7 +573,7 @@ pub fn caret_pos(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, li: usize, col: usiz
     let mut out = None;
     visit(cv, doc, m, maxw, view_rows(r, m), |row, l, si, v| {
         if l == li && si == seg_of(v, col) {
-            let x = x0 - v[si].x + col_x(cv, m, line, col);
+            let x = x0 + v[si].indent_px - v[si].x + col_x(cv, m, line, col);
             out = Some((x, r.t + m.pad + row as i32 * m.lh));
             return false;
         }
@@ -445,8 +582,7 @@ pub fn caret_pos(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, li: usize, col: usiz
     out
 }
 
-/// Where the caret goes `n` visual lines up or down, and the x (within the visual line) it keeps to on the way through
-/// shorter lines. At the first or last line it stays where it is.
+/// Where the caret goes `n` visual lines up or down, and the visual x it keeps to through shorter lines.
 pub fn step(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, up: bool, n: usize, goal: Option<i32>) -> (Pos, i32) {
     let lines = &doc.buf.lines;
     let maxw = max_w(r, m, lines.len());
@@ -454,7 +590,7 @@ pub fn step(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, up: bool, n: usize, goal:
     let mut li = from.line;
     let mut v = segs(cv, m, &lines[li], maxw);
     let mut si = seg_of(&v, from.col);
-    let x = goal.unwrap_or_else(|| col_x(cv, m, &lines[li], from.col) - v[si].x);
+    let x = goal.unwrap_or_else(|| col_x(cv, m, &lines[li], from.col) - v[si].x + v[si].indent_px);
     let mut moved = false;
     for _ in 0..n {
         if up && si > 0 {
@@ -478,8 +614,8 @@ pub fn step(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, up: bool, n: usize, goal:
         return (from, x);
     }
     let (line, sg) = (lines[li].as_str(), v[si]);
-    let mut col = col_at(cv, m, line, x + sg.x).clamp(sg.s, sg.e);
-    // The end of a wrapped line is the start of the next one.
+    let rel_x = (x - sg.indent_px).max(0);
+    let mut col = col_at(cv, m, line, rel_x + sg.x).clamp(sg.s, sg.e);
     if si + 1 < v.len() && col == sg.e && col > sg.s {
         col = snap(line, col - 1);
     }
@@ -504,7 +640,7 @@ pub fn pos_at(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, x: i32, y: i32) -> Pos 
         return Pos::new(0, 0);
     };
     let line = doc.buf.lines[li].as_str();
-    let ax = x - (text_x0(r, m, doc) - sg.x);
+    let ax = x - (text_x0(r, m, doc) + sg.indent_px - sg.x);
     let col = col_at(cv, m, line, ax).clamp(sg.s, sg.e);
     Pos::new(li, col)
 }
@@ -569,13 +705,13 @@ pub fn paint_scrollbar(cv: &Canvas, sb: &ScrollBar, dpi: u32, bg: u32, fg: u32, 
 /// Above this line count, fall back to O(1) logical-line scroll metrics so huge files stay instant while dragging.
 const EXACT_WRAP_LIMIT: usize = 2000;
 
-/// Current scroll position, visible row count, and total row count for the editor.
+/// Current scroll position, visible row count, and total row count (including ~40% overscroll padding).
 pub fn doc_scroll_info(cv: &Canvas, doc: &Doc, m: &Metrics, r: R) -> (i32, i32, i32) {
     let vis = view_rows(r, m) as i32;
     let nl = doc.buf.lines.len();
     if m.lay.wrap && nl <= EXACT_WRAP_LIMIT {
         let maxw = max_w(r, m, nl);
-        let mut total = 0i32;
+        let mut content_total = 0i32;
         let mut pos = 0i32;
         for (li, line) in doc.buf.lines.iter().enumerate() {
             let nseg = segs(cv, m, line, maxw).len() as i32;
@@ -584,12 +720,15 @@ pub fn doc_scroll_info(cv: &Canvas, doc: &Doc, m: &Metrics, r: R) -> (i32, i32, 
             } else if li == doc.top {
                 pos += (doc.top_seg as i32).min(nseg.saturating_sub(1));
             }
-            total += nseg;
+            content_total += nseg;
         }
-        (pos, vis, total.max(1))
+        let extra = overscroll_rows(vis, content_total, m);
+        (pos, vis, (content_total + extra).max(1))
     } else {
+        let content_total = (nl as i32).max(1);
+        let extra = overscroll_rows(vis, content_total, m);
         let pos = (doc.top as i32).min(nl.saturating_sub(1) as i32);
-        (pos, vis, (nl as i32).max(1))
+        (pos, vis, (content_total + extra).max(1))
     }
 }
 
@@ -605,13 +744,14 @@ pub fn set_scroll_pos(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R, target: i32
     if m.lay.wrap && nl <= EXACT_WRAP_LIMIT {
         let maxw = max_w(r, m, nl);
         let mut counts: Vec<usize> = Vec::with_capacity(nl);
-        let mut total = 0i32;
+        let mut content_total = 0i32;
         for line in &doc.buf.lines {
             let nseg = segs(cv, m, line, maxw).len();
             counts.push(nseg);
-            total += nseg as i32;
+            content_total += nseg as i32;
         }
-        let max = (total - vis).max(0);
+        let extra = overscroll_rows(vis, content_total, m);
+        let max = ((content_total + extra) - vis).max(0).min(content_total.saturating_sub(1));
         let mut rem = target.clamp(0, max) as usize;
         for (li, nseg) in counts.into_iter().enumerate() {
             if rem < nseg {
@@ -624,7 +764,9 @@ pub fn set_scroll_pos(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R, target: i32
         doc.top = nl - 1;
         doc.top_seg = 0;
     } else {
-        let max = (nl as i32 - vis).max(0);
+        let content_total = nl as i32;
+        let extra = overscroll_rows(vis, content_total, m);
+        let max = ((content_total + extra) - vis).max(0).min(content_total.saturating_sub(1));
         doc.top = target.clamp(0, max) as usize;
         doc.top_seg = 0;
     }
