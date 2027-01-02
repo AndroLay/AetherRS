@@ -1301,6 +1301,66 @@ impl Canvas {
         std::fs::write(to, b)
     }
 
+    /// Snapshot raw premultiplied pixels of `(x, y, w, h)` for fast partial-region redraws.
+    pub fn copy_rect(&self, x: i32, y: i32, w: i32, h: i32) -> Vec<u32> {
+        let x0 = x.clamp(0, self.w);
+        let y0 = y.clamp(0, self.h);
+        let x1 = (x + w).clamp(x0, self.w);
+        let y1 = (y + h).clamp(y0, self.h);
+        let rw = (x1 - x0) as usize;
+        let rh = (y1 - y0) as usize;
+        if rw == 0 || rh == 0 {
+            return Vec::new();
+        }
+        let mut out = vec![0u32; rw * rh];
+        let stride = self.w as usize;
+        // SAFETY: `bits` holds `self.w * self.h` pixels and `(x0..x1, y0..y1)` is clamped within bounds.
+        unsafe {
+            let src = std::slice::from_raw_parts(self.bits, stride * self.h as usize);
+            for row in 0..rh {
+                let s0 = (y0 as usize + row) * stride + x0 as usize;
+                out[row * rw..(row + 1) * rw].copy_from_slice(&src[s0..s0 + rw]);
+            }
+        }
+        out
+    }
+
+    /// Restore raw premultiplied pixels previously captured by `copy_rect`.
+    pub fn paste_rect(&self, x: i32, y: i32, w: i32, h: i32, pixels: &[u32]) {
+        let x0 = x.clamp(0, self.w);
+        let y0 = y.clamp(0, self.h);
+        let x1 = (x + w).clamp(x0, self.w);
+        let y1 = (y + h).clamp(y0, self.h);
+        let rw = (x1 - x0) as usize;
+        let rh = (y1 - y0) as usize;
+        if rw == 0 || rh == 0 || pixels.len() < rw * rh {
+            return;
+        }
+        let stride = self.w as usize;
+        // SAFETY: `bits` holds `self.w * self.h` pixels and `(x0..x1, y0..y1)` is clamped within bounds.
+        unsafe {
+            let dst = std::slice::from_raw_parts_mut(self.bits, stride * self.h as usize);
+            for row in 0..rh {
+                let d0 = (y0 as usize + row) * stride + x0 as usize;
+                dst[d0..d0 + rw].copy_from_slice(&pixels[row * rw..(row + 1) * rw]);
+            }
+        }
+    }
+
+    /// Copy only the `(x, y, w, h)` pixel region to the window DC (zero full-window overhead).
+    pub fn blit_rect(&self, to: HDC, x: i32, y: i32, w: i32, h: i32) {
+        let x0 = x.clamp(0, self.w);
+        let y0 = y.clamp(0, self.h);
+        let x1 = (x + w).clamp(x0, self.w);
+        let y1 = (y + h).clamp(y0, self.h);
+        if x1 > x0 && y1 > y0 {
+            // SAFETY: both DCs are valid for the call and coordinates are clamped to `self`.
+            unsafe {
+                let _ = BitBlt(to, x0, y0, x1 - x0, y1 - y0, Some(self.dc), x0, y0, SRCCOPY);
+            }
+        }
+    }
+
     /// Copy the canvas to the window DC.
     pub fn blit(&self, to: HDC) {
         if let Some(l) = LOOK.with(|l| l.get()) {
