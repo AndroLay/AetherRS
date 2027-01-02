@@ -198,11 +198,16 @@ mod tests {
     #[test]
     fn pages_and_table_agree() {
         let pages = pages();
+        let has_touchpad = crate::aether_settings::model::touchpad::there();
         let rows: Vec<_> = pages.iter().flat_map(|p| &p.items).filter(|i| i.sec == windows::SECTION).map(|i| i.key).collect();
         for r in &rows {
             assert!(windows::usual(r).is_some(), "{r}");
         }
         for key in windows::keys() {
+            // Touchpad settings rows are intentionally omitted on desktops/VMs without a touchpad (`devices::with_touchpad`).
+            if !has_touchpad && key.starts_with("pad") {
+                continue;
+            }
             assert!(rows.contains(&key), "{key} is on no page");
         }
     }
