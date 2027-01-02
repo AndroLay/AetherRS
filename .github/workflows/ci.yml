@@ -80,7 +80,7 @@ jobs:
         if: github.event_name == 'push'
         shell: pwsh
         run: |
-          cargo build --profile release-abort --bin aethershell --bin aether --bin aether-island-ctl --bin aetherstore --bin aetherphotos --bin aethermedia --bin aetherisland --bin aetherwidgets
+          cargo build --profile release-abort --bin aethershell --bin aether --bin aether-island-ctl --bin aetherstore --bin aetherphotos --bin aethermedia --bin aetherisland --bin aetherwidgets --bin aethercalendar
           powershell -ExecutionPolicy Bypass -File .\scripts\measure-budget.ps1 -BinDir target\release-abort -Strict
 
   arm64-native:

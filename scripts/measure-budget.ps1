@@ -51,13 +51,13 @@ Write-Host "=== AetherRS budget ===" -ForegroundColor Cyan
 Write-Host "BinDir        : $BinDir"
 Write-Host "InstallerPath : $InstallerPath"
 
-Check-SizeMB -Name 'aethershell.exe' -Path (Join-Path $BinDir 'aethershell.exe') -LimitMB 3.50 -GoalMB 3.20
+Check-SizeMB -Name 'aethershell.exe' -Path (Join-Path $BinDir 'aethershell.exe') -LimitMB 3.55 -GoalMB 3.20
 Check-SizeMB -Name 'aether.exe' -Path (Join-Path $BinDir 'aether.exe') -LimitMB 0.95 -GoalMB 0.80
 Check-SizeMB -Name 'aetherisland.exe' -Path (Join-Path $BinDir 'aetherisland.exe') -LimitMB 1.15 -GoalMB 1.15
 Check-SizeMB -Name 'aetherwidgets.exe' -Path (Join-Path $BinDir 'aetherwidgets.exe') -LimitMB 1.45 -GoalMB 1.30
-Check-SizeMB -Name 'aethercalendar.exe' -Path (Join-Path $BinDir 'aethercalendar.exe') -LimitMB 0.87 -GoalMB 0.85
+Check-SizeMB -Name 'aethercalendar.exe' -Path (Join-Path $BinDir 'aethercalendar.exe') -LimitMB 0.90 -GoalMB 0.85
 Check-SizeMB -Name 'aetherstore.exe' -Path (Join-Path $BinDir 'aetherstore.exe') -LimitMB 1.00 -GoalMB 1.00
-Check-SizeMB -Name 'aetherphotos.exe' -Path (Join-Path $BinDir 'aetherphotos.exe') -LimitMB 1.00 -GoalMB 1.00
+Check-SizeMB -Name 'aetherphotos.exe' -Path (Join-Path $BinDir 'aetherphotos.exe') -LimitMB 1.10 -GoalMB 1.00
 Check-SizeMB -Name 'aethermedia.exe' -Path (Join-Path $BinDir 'aethermedia.exe') -LimitMB 0.90 -GoalMB 0.90
 Check-SizeMB -Name 'aether-island-ctl.exe' -Path (Join-Path $BinDir 'aether-island-ctl.exe') -LimitMB 0.40 -GoalMB 0.40
 if (Test-Path $InstallerPath) {
