@@ -12,7 +12,6 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::PCWSTR;
 
 use crate::files::nav::events::fm_tab_navigation_failed;
 use crate::files::nav::refresh::fm_refresh_chrome;
@@ -224,7 +223,7 @@ fn fm_open_if_file(w: &mut FmWin, pidl: *const ITEMIDLIST) -> bool {
 /// `notepad a.txt`) with the active folder as the working directory. Windows finds the name via PATH and App Paths.
 pub(crate) fn fm_address_run(w: &mut FmWin, text: &str) -> bool {
     use windows::Win32::UI::Shell::{
-        SHGetPathFromIDListW, ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+        ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
     };
     let t = text.trim();
     if t.is_empty() {
@@ -247,11 +246,11 @@ pub(crate) fn fm_address_run(w: &mut FmWin, text: &str) -> bool {
         return true;
     }
     // Working directory: the active folder when it is a file system folder (not This PC, Home, etc.).
-    let mut dir = [0u16; 260];
-    let has_dir = match fm_active(w) {
-        Some(tab) if !tab.cur.is_null() => unsafe { SHGetPathFromIDListW(tab.cur, &mut dir) }.as_bool(),
-        _ => false,
+    let dir_s = match fm_active(w) {
+        Some(tab) if !tab.cur.is_null() => crate::files::state::pidl_to_path(tab.cur).unwrap_or_default(),
+        _ => String::new(),
     };
+    let dir_w = (!dir_s.is_empty()).then(|| crate::wide::to_wide_z(&dir_s));
     let file_w = crate::wide::to_wide_z(&file);
     let params_w = crate::wide::to_wide_z(&params);
     let mut sei: SHELLEXECUTEINFOW = unsafe { zeroed() }; // SAFETY: a plain C struct; zero is valid.
@@ -262,8 +261,8 @@ pub(crate) fn fm_address_run(w: &mut FmWin, text: &str) -> bool {
     if !params.is_empty() {
         sei.lpParameters = crate::wide::pcw(&params_w);
     }
-    if has_dir {
-        sei.lpDirectory = PCWSTR(dir.as_ptr());
+    if let Some(ref dw) = dir_w {
+        sei.lpDirectory = crate::wide::pcw(dw);
     }
     sei.nShow = SW_SHOWNORMAL.0;
     let ok = unsafe { ShellExecuteExW(&mut sei) }.is_ok();

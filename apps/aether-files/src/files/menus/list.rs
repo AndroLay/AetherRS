@@ -44,6 +44,21 @@ unsafe extern "system" fn host_bg_subclass(
     wp: WPARAM,
     lp: LPARAM,
     uid: usize,
+    ref_data: usize,
+) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "menus::list::host_bg_subclass",
+        || unsafe { host_bg_subclass_inner(h, msg, wp, lp, uid, ref_data) },
+        || unsafe { DefSubclassProc(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn host_bg_subclass_inner(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    uid: usize,
     _ref_data: usize,
 ) -> LRESULT {
     if msg == windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND {
@@ -190,6 +205,21 @@ unsafe extern "system" fn items_subclass(
     uid: usize,
     ref_data: usize,
 ) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "menus::list::items_subclass",
+        || unsafe { items_subclass_inner(h, msg, wp, lp, uid, ref_data) },
+        || unsafe { DefSubclassProc(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn items_subclass_inner(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    uid: usize,
+    ref_data: usize,
+) -> LRESULT {
     match msg {
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(h, Some(items_subclass), uid);
@@ -247,6 +277,21 @@ pub(crate) fn fs_path(it: &IShellItem) -> Option<PathBuf> {
 }
 
 unsafe extern "system" fn defview_subclass(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    uid: usize,
+    ref_data: usize,
+) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "menus::list::defview_subclass",
+        || unsafe { defview_subclass_inner(h, msg, wp, lp, uid, ref_data) },
+        || unsafe { DefSubclassProc(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn defview_subclass_inner(
     h: HWND,
     msg: u32,
     wp: WPARAM,

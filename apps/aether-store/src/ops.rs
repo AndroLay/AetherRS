@@ -85,7 +85,8 @@ fn newest_backup() -> Option<PathBuf> {
 pub fn export_setup_backup() -> Result<String, String> {
     let src = install_dir();
     let out_zip = new_backup();
-    let stage = std::env::temp_dir().join(format!("aether-store-bkp-exp-{}", std::process::id()));
+    let seq = next_tmp_seq();
+    let stage = std::env::temp_dir().join(format!("aether-store-bkp-exp-{}-{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(|e| format!("The backup could not be written: {e}"))?;
     let mut count = 0usize;
@@ -121,8 +122,25 @@ pub fn restore_setup_backup() -> Result<String, String> {
     let Some(zip_path) = newest_backup() else {
         return Err("There is no backup of your setup on the desktop.".into());
     };
-    let stage = std::env::temp_dir().join(format!("aether-store-bkp-imp-{}", std::process::id()));
+    let seq = next_tmp_seq();
+    let stage = std::env::temp_dir().join(format!("aether-store-bkp-imp-{}-{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&stage);
+    // Validate backup archive bounds before extracting to disk.
+    let entries = aether_zip::list_entries(&zip_path)
+        .map_err(|e| format!("The backup could not be read: {e}"))?;
+    if entries.len() > 64 {
+        return Err("This backup contains too many files and was skipped for safety.".into());
+    }
+    let mut total_bytes: u64 = 0;
+    for ent in &entries {
+        if ent.name.contains("..") || ent.name.starts_with(['/', '\\']) || ent.name.contains(':') {
+            return Err("This backup contains an unsafe file path.".into());
+        }
+        total_bytes = total_bytes.saturating_add(ent.size);
+        if total_bytes > 16 * 1024 * 1024 {
+            return Err("This backup is unexpectedly large and was skipped for safety.".into());
+        }
+    }
     fs::create_dir_all(&stage).map_err(|e| format!("The backup could not be read: {e}"))?;
     if let Err(e) = aether_zip::extract(&zip_path, &stage, &aether_zip::Progress::default()) {
         let _ = fs::remove_dir_all(&stage);

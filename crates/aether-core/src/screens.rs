@@ -132,6 +132,27 @@ pub fn note(list: &[Screen], place: usize) -> i32 {
     }
 }
 
+/// Effective DPI of the monitor under the mouse cursor (falls back to `GetDpiForSystem`, at least 96).
+pub fn cursor_dpi() -> u32 {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    // SAFETY: `pt` is a valid stack-allocated `POINT` out-parameter.
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+        // SAFETY: `MonitorFromPoint` accepts any screen coordinate and returns a valid nearest `HMONITOR`.
+        let mon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) };
+        let (mut dx, mut dy) = (0u32, 0u32);
+        // SAFETY: `mon` came from `MonitorFromPoint` and `dx`/`dy` are valid stack out-parameters.
+        if unsafe { GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) }.is_ok() && dx >= 96 {
+            return dx;
+        }
+    }
+    // SAFETY: `GetDpiForSystem` takes no pointers and is always safe to call.
+    unsafe { GetDpiForSystem() }.max(96)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

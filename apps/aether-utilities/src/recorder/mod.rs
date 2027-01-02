@@ -1466,7 +1466,7 @@ pub fn run() -> i32 {
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let sc = windows::Win32::UI::HiDpi::GetDpiForSystem().max(96) as f32 / 96.0;
+        let sc = aether_core::screens::cursor_dpi() as f32 / 96.0;
         let title = to_wide_z(&crate::lang::tr("Sound Recorder"));
         let (w, ht) = ((960.0 * sc) as i32, (620.0 * sc) as i32);
         let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), pcw(&class), pcw(&title), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, ht, None, None, Some(inst.into()), None) else {

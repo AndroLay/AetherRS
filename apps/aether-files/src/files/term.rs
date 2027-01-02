@@ -1564,6 +1564,14 @@ fn invalidate(h: HWND) {
 }
 
 unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "term::term_proc",
+        || unsafe { term_proc_inner(h, m, wp, lp) },
+        || unsafe { DefWindowProcW(h, m, wp, lp) },
+    )
+}
+
+unsafe fn term_proc_inner(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // Handle WM_NCDESTROY before borrowing the RefCell so Box::from_raw does not free data while a borrow lives.
     if m == WM_NCDESTROY {
         let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut std::cell::RefCell<Term>;

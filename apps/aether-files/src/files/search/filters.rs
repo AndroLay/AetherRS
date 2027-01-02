@@ -84,9 +84,9 @@ pub(crate) fn filter_menu(w: &mut FmWin, r: RECT) {
     }
     if !tags.is_empty() {
         items.push(FmMenuItem::header("Tags"));
-        let low = text.to_ascii_lowercase();
+        let low = text.to_lowercase();
         for (i, t) in tags.iter().take(8).enumerate() {
-            let tok = format!("tag:{}", t.name.to_ascii_lowercase());
+            let tok = format!("tag:{}", t.name.to_lowercase());
             items.push(FmMenuItem::action(ID_TAG_BASE + i, "\u{E8EC}", &t.name, "", low.contains(&tok), true));
         }
     }

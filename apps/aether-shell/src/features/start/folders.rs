@@ -252,21 +252,21 @@ pub(super) fn remove_item_from_open_folder(item_idx: usize) {
 
 /// Resolve a folder item name to either an APPS index (`Ok(ai)`) or a START.index index (`Err(idx)`).
 pub(super) fn resolve_folder_item(name: &str) -> Option<Result<i32, i32>> {
-    let low = name.to_ascii_lowercase();
+    let low = name.to_lowercase();
     {
         let apps = APPS.borrow();
-        if let Some(pos) = apps.iter().position(|a| a.name.to_ascii_lowercase() == low) {
+        if let Some(pos) = apps.iter().position(|a| a.name.to_lowercase() == low) {
             return Some(Ok(pos as i32));
         }
-        if let Some(pos) = apps.iter().position(|a| a.name.to_ascii_lowercase().contains(&low)) {
+        if let Some(pos) = apps.iter().position(|a| a.name.to_lowercase().contains(&low)) {
             return Some(Ok(pos as i32));
         }
     }
     let idx = START.index.borrow();
-    if let Some(pos) = idx.iter().position(|e| e.name.to_ascii_lowercase() == low) {
+    if let Some(pos) = idx.iter().position(|e| e.name.to_lowercase() == low) {
         return Some(Err(pos as i32));
     }
-    if let Some(pos) = idx.iter().position(|e| e.name.to_ascii_lowercase().contains(&low)) {
+    if let Some(pos) = idx.iter().position(|e| e.name.to_lowercase().contains(&low)) {
         return Some(Err(pos as i32));
     }
     None

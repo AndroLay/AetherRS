@@ -303,7 +303,7 @@ pub(crate) fn build_roots() -> Vec<TreeNode> {
             qa_kids.push(TreeNode {
             icon: ICON_UNSET,
             tint: 0,
-                label: label.into(),
+                label: crate::lang::tr(label).into_owned(),
                 glyph,
                 path: Some(p),
                 pidl: None,
@@ -374,7 +374,7 @@ pub(crate) fn build_roots() -> Vec<TreeNode> {
         roots.push(TreeNode {
             icon: ICON_UNSET,
             tint: 0,
-            label: "This PC".into(),
+            label: crate::lang::tr("This PC").into_owned(),
             glyph: "\u{E7F4}",
             path: None,
             pidl: Some(pc_bytes),
@@ -391,7 +391,7 @@ pub(crate) fn build_roots() -> Vec<TreeNode> {
         roots.push(TreeNode {
             icon: ICON_UNSET,
             tint: 0,
-            label: "Network".into(),
+            label: crate::lang::tr("Network").into_owned(),
             glyph: "\u{E968}",
             path: None,
             pidl: Some(net_bytes),
@@ -429,7 +429,7 @@ pub(crate) fn build_roots() -> Vec<TreeNode> {
     roots.push(TreeNode {
             icon: ICON_UNSET,
             tint: 0,
-        label: "Recycle Bin".into(),
+        label: crate::lang::tr("Recycle Bin").into_owned(),
         glyph: "\u{E74D}",
         path: Some("shell:::{645FF040-5081-101B-9F08-00AA002F954E}".into()),
         pidl: rb_pidl,

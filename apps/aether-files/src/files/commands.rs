@@ -23,7 +23,7 @@ fn try_aethercopy_paste(w: &mut FmWin) -> bool {
         CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
     };
     use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
-    use windows::Win32::UI::Shell::{DragQueryFileW, SHGetPathFromIDListW, HDROP};
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
     let copy_exe = if aether_shell_core::programs::apps::enabled(&aether_shell_core::programs::apps::COPY_DLG) {
         aether_shell_core::programs::apps::exe_path(&aether_shell_core::programs::apps::COPY_DLG)
@@ -35,16 +35,10 @@ fn try_aethercopy_paste(w: &mut FmWin) -> bool {
             return false;
         }
     };
-    let mut dst_buf = [0u16; 260];
-    let has_dst = match fm_active(w) {
-        Some(tab) if !tab.cur.is_null() => unsafe { SHGetPathFromIDListW(tab.cur, &mut dst_buf) }.as_bool(),
-        _ => false,
+    let dst = match fm_active(w) {
+        Some(tab) if !tab.cur.is_null() => crate::files::state::pidl_to_path(tab.cur).unwrap_or_default(),
+        _ => String::new(),
     };
-    if !has_dst {
-        return false;
-    }
-    let dst_len = dst_buf.iter().position(|&c| c == 0).unwrap_or(dst_buf.len());
-    let dst = String::from_utf16_lossy(&dst_buf[..dst_len]);
     if dst.is_empty() || !std::path::Path::new(&dst).is_dir() {
         return false;
     }

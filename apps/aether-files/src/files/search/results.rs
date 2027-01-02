@@ -328,7 +328,7 @@ fn tag_lookup_map() -> HashMap<String, Vec<u32>> {
     let mut map: HashMap<String, Vec<u32>> = HashMap::new();
     for t in crate::files::tags::list_tags() {
         for p in crate::files::tags::files_for_tag(&t.name) {
-            map.entry(p.to_string_lossy().to_ascii_lowercase())
+            map.entry(p.to_string_lossy().to_lowercase())
                 .or_default()
                 .push(t.color);
         }
@@ -376,7 +376,7 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
                     let folder = idx.folder(it);
                     let path = idx.path(it).to_string_lossy().into_owned();
                     let size = if is_dir { 0 } else { idx.size(it) };
-                    let tags = tag_map.get(&path.to_ascii_lowercase()).cloned().unwrap_or_default();
+                    let tags = tag_map.get(&path.to_lowercase()).cloned().unwrap_or_default();
                     HitRow { path, name, folder, is_dir, size, tags }
                 })
                 .collect();
@@ -413,7 +413,7 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
             let p = Path::new(&path);
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
             let folder = p.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-            let tags = tag_map.get(&path.to_ascii_lowercase()).cloned().unwrap_or_default();
+            let tags = tag_map.get(&path.to_lowercase()).cloned().unwrap_or_default();
             HitRow { path, name, folder, is_dir, size, tags }
         })
         .collect();
@@ -881,6 +881,14 @@ fn create(frame: HWND) -> Option<HWND> {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "search::results::wnd_proc",
+        || unsafe { wnd_proc_inner(h, msg, wp, lp) },
+        || unsafe { DefWindowProcW(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn wnd_proc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_NCCREATE => {
             let boxed = Box::new(RefCell::new(Page::default()));

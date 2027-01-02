@@ -277,13 +277,7 @@ fn on_destroy(h: HWND) -> LRESULT {
             if t.cur.is_null() {
                 return None;
             }
-            let mut buf = [0u16; 260];
-            if unsafe { windows::Win32::UI::Shell::SHGetPathFromIDListW(t.cur as *const _, &mut buf).as_bool() } {
-                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-                let s = String::from_utf16_lossy(&buf[..len]);
-                if !s.is_empty() { return Some(s); }
-            }
-            None
+            crate::files::state::pidl_to_path(t.cur as *const _).filter(|s| !s.is_empty())
         }).collect();
         // Choosing a file for another app must not replace the tabs of the real File Explorer.
         if crate::files::win::is_dialog() {
@@ -407,6 +401,14 @@ fn on_command(h: HWND, wp: WPARAM) {
 
 /// Window procedure of a file manager window.
 pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "fm_wnd_proc",
+        || unsafe { fm_wnd_proc_inner(h, msg, wp, lp) },
+        || unsafe { DefWindowProcW(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn fm_wnd_proc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // Window buttons (min/max/close) are drawn and hit-tested by DWM in the extended frame area.
     // Window button clicks are handled here (DwmDefWindowProc does not always recognize them, see caption_button_at).
     if matches!(msg, 0x00A1..=0x00A3) {
@@ -735,6 +737,14 @@ fn on_copy_data(lp: LPARAM) -> LRESULT {
 
 /// Window procedure of the hidden message window.
 pub unsafe extern "system" fn fm_msg_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "fm_msg_proc",
+        || unsafe { fm_msg_proc_inner(h, msg, wp, lp) },
+        || unsafe { DefWindowProcW(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn fm_msg_proc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_COPYDATA {
         // requests from AI agents and scripts (crate::agent), else a second instance
         if crate::files::control::take(h, wp, lp) {

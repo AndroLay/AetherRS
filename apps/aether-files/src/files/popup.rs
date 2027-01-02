@@ -305,6 +305,14 @@ fn paint_popup(dc: HDC) {
 }
 
 unsafe extern "system" fn popup_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "popup::popup_proc",
+        || unsafe { popup_proc_inner(h, msg, wp, lp) },
+        || unsafe { DefWindowProcW(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn popup_proc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {

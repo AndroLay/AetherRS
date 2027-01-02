@@ -148,6 +148,14 @@ fn make_window() -> Option<HWND> {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "menu_host::wnd_proc",
+        || unsafe { wnd_proc_inner(h, m, wp, lp) },
+        || unsafe { DefWindowProcW(h, m, wp, lp) },
+    )
+}
+
+unsafe fn wnd_proc_inner(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_ASKED {
         loop {
             // The lock ends before the work: a command may run for minutes.

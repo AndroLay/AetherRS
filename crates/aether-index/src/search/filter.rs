@@ -114,7 +114,7 @@ impl Filter {
             Want::Size(from, to) => !is_dir && (*from..=*to).contains(&size),
             Want::Folder(part) => part.is_in(dir),
             Want::Text(part) => part.is_in(name) || part.is_in(dir),
-            Want::Tagged(paths) => paths.contains(&path().to_string_lossy().to_ascii_lowercase()),
+            Want::Tagged(paths) => paths.contains(&path().to_string_lossy().to_lowercase()),
             Want::Age { made, secs } => match about.changed.filter(|_| !made) {
                 // A time in the future counts as now.
                 Some(changed) => u64::from(now().saturating_sub(changed)) * 60 <= *secs,

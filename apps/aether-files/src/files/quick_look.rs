@@ -538,6 +538,14 @@ fn step_sibling(h: HWND, delta: isize) {
 }
 
 unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "quick_look::ql_proc",
+        || unsafe { ql_proc_inner(h, msg, wp, lp) },
+        || unsafe { DefWindowProcW(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn ql_proc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {

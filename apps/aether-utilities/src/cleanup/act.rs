@@ -288,7 +288,7 @@ fn finish(h: HWND, todo: Todo) {
         }
         if let Some((name, table)) = todo.save {
             if let Some(p) = crate::dialogs::save_file_dialog(h, &name) {
-                if std::fs::write(&p, table).is_err() {
+                if aether_core::save::write(std::path::Path::new(&p), table.as_bytes()).is_err() {
                     let (a, b) = (to_wide_z(&crate::lang::tr("The file could not be written")), to_wide_z(&crate::lang::tr("Disk Cleanup")));
                     let _ = crate::lang::MessageBoxW(Some(h), pcw(&a), pcw(&b), MB_OK);
                 }

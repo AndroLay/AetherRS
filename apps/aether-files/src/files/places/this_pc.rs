@@ -460,6 +460,14 @@ fn menu(h: HWND, i: usize, at: POINT) {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "places::this_pc::wnd_proc",
+        || unsafe { wnd_proc_inner(h, m, wp, lp) },
+        || unsafe { DefWindowProcW(h, m, wp, lp) },
+    )
+}
+
+unsafe fn wnd_proc_inner(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_NCCREATE {
         SetWindowLongPtrW(h, GWLP_USERDATA, Box::into_raw(Box::new(std::cell::RefCell::new(Page::default()))) as isize);
         return DefWindowProcW(h, m, wp, lp);

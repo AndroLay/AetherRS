@@ -605,7 +605,7 @@ pub fn run() -> i32 {
     };
     unsafe { RegisterClassExW(&wc) };
 
-    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
+    let dpi = aether_core::screens::cursor_dpi();
     let scale = dpi as f32 / 96.0;
     let title_w = to_wide_z(&crate::lang::tr("Disk Cleanup"));
     let Ok(hwnd) = (unsafe {

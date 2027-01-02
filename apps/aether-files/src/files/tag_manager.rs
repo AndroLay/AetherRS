@@ -152,6 +152,14 @@ pub fn show_manager(owner: HWND) {
 }
 
 unsafe extern "system" fn tm_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "tag_manager::tm_proc",
+        || unsafe { tm_proc_inner(h, msg, wp, lp) },
+        || unsafe { DefWindowProcW(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn tm_proc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     use windows::Win32::UI::Controls::WM_MOUSELEAVE;
     use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
     match msg {

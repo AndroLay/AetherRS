@@ -1657,6 +1657,14 @@ fn hit_any(st: &DetState, x: i32, y: i32) -> i32 {
 }
 
 unsafe extern "system" fn host_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "details::host_wnd_proc",
+        || unsafe { host_wnd_proc_inner(h, msg, wp, lp) },
+        || unsafe { DefWindowProcW(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn host_wnd_proc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_ERASEBKGND {
         let hdc = HDC(wp.0 as *mut c_void);
         if !hdc.0.is_null() {
@@ -1672,6 +1680,14 @@ unsafe extern "system" fn host_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "details::wnd_proc",
+        || unsafe { wnd_proc_inner(h, msg, wp, lp) },
+        || unsafe { DefWindowProcW(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn wnd_proc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         MSG_DETAIL => {

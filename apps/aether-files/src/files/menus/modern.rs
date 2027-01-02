@@ -565,6 +565,14 @@ impl ModMenuState {
 }
 
 unsafe extern "system" fn mod_sub_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "menus::modern::mod_sub_proc",
+        || unsafe { mod_sub_proc_inner(h, m, wp, lp) },
+        || unsafe { DefWindowProcW(h, m, wp, lp) },
+    )
+}
+
+unsafe fn mod_sub_proc_inner(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_ERASEBKGND => return LRESULT(1),
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -643,6 +651,14 @@ unsafe extern "system" fn mod_sub_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "menus::modern::mod_menu_proc",
+        || unsafe { mod_menu_proc_inner(h, m, wp, lp) },
+        || unsafe { DefWindowProcW(h, m, wp, lp) },
+    )
+}
+
+unsafe fn mod_menu_proc_inner(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {

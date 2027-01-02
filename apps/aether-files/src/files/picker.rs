@@ -375,7 +375,15 @@ pub(crate) fn focus() {
 }
 
 /// Enter saves, Esc cancels, Tab goes to the buttons.
-unsafe extern "system" fn name_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+unsafe extern "system" fn name_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, uid: usize, ref_data: usize) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "picker::name_proc",
+        || unsafe { name_proc_inner(h, m, wp, lp, uid, ref_data) },
+        || unsafe { windows::Win32::UI::Shell::DefSubclassProc(h, m, wp, lp) },
+    )
+}
+
+unsafe fn name_proc_inner(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
     if matches!(m, WM_KEYDOWN | WM_CHAR) && walk::key(bar(), m, wp, lp) {
         return LRESULT(0);
     }
@@ -1008,6 +1016,14 @@ fn draw(c: &Canvas, b: &Bar, w: f32, s: f32) {
 }
 
 unsafe extern "system" fn bar_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "picker::bar_proc",
+        || unsafe { bar_proc_inner(h, m, wp, lp) },
+        || unsafe { DefWindowProcW(h, m, wp, lp) },
+    )
+}
+
+unsafe fn bar_proc_inner(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_PAINT => paint(h),
         WM_ERASEBKGND => return LRESULT(1),

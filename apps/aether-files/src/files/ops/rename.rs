@@ -93,6 +93,14 @@ pub(crate) fn show_batch_rename_dialog(owner: HWND, paths: &[PathBuf]) -> Option
     }
 
     unsafe extern "system" fn dlg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        crate::files::win::guard_wndproc(
+            "ops::rename::dlg_proc",
+            || unsafe { dlg_proc_inner(h, m, wp, lp) },
+            || unsafe { DefWindowProcW(h, m, wp, lp) },
+        )
+    }
+
+    unsafe fn dlg_proc_inner(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match m {
             WM_CTLCOLORDLG | WM_CTLCOLORSTATIC => {
                 let hdc = HDC(wp.0 as *mut _);

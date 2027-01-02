@@ -680,6 +680,14 @@ fn dlg_filter(h: HWND, edit: impl FnOnce(&mut String) -> bool) -> bool {
 }
 
 unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "openwith::dialog::dlg_wnd_proc",
+        || unsafe { dlg_wnd_proc_inner(h, msg, wp, lp) },
+        || unsafe { DefWindowProcW(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn dlg_wnd_proc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         0x02E0 /* WM_DPICHANGED */ => {

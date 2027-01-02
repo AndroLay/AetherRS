@@ -364,7 +364,7 @@ fn export_html(hwnd: HWND) {
         p.set_extension("html");
     }
     let doc = aether_text::html::document(&title, &aether_text::md::parse(&text));
-    if let Err(e) = std::fs::write(&p, doc) {
+    if let Err(e) = aether_core::save::write(&p, doc.as_bytes()) {
         ask(hwnd, &format!("Could not export the note:\n\n{e}"), 0x30);
     }
 }

@@ -102,14 +102,20 @@ fn to_premultiplied(src: HBITMAP) -> HBITMAP {
             && bm.bmHeight != 0
         {
             let w = bm.bmWidth;
-            let h = bm.bmHeight.abs();
+            let h = bm.bmHeight.saturating_abs();
+            if w > 4096 || h <= 0 || h > 4096 {
+                return src;
+            }
+            let Some(byte_len) = (w as usize).checked_mul(h as usize).and_then(|n| n.checked_mul(4)) else {
+                return src;
+            };
             let mut bi: BITMAPINFO = zeroed();
             bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
             bi.bmiHeader.biWidth = w;
             bi.bmiHeader.biHeight = -h;
             bi.bmiHeader.biPlanes = 1;
             bi.bmiHeader.biBitCount = 32;
-            let mut px: Vec<u8> = vec![0; (w * h * 4) as usize];
+            let mut px: Vec<u8> = vec![0; byte_len];
             let dc = GetDC(None);
             let got = GetDIBits(dc, src, 0, h as u32, Some(px.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
             ReleaseDC(None, dc);

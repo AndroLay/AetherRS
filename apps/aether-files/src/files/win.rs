@@ -66,6 +66,21 @@ pub(crate) fn wlen(s: &[u16]) -> usize {
     s.iter().position(|&c| c == 0).unwrap_or(s.len())
 }
 
+/// Catch Rust panics before they unwind across an `extern "system" fn` Win32 FFI boundary.
+pub(crate) fn guard_wndproc(
+    name: &'static str,
+    f: impl FnOnce() -> windows::Win32::Foundation::LRESULT,
+    fallback: impl FnOnce() -> windows::Win32::Foundation::LRESULT,
+) -> windows::Win32::Foundation::LRESULT {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(_) => {
+            crate::log::log(&format!("aether-files: recovered from panic in {name}"));
+            fallback()
+        }
+    }
+}
+
 /// Replacement for lstrcpynW: copy at most dst.len()-1 characters, then terminate with NUL.
 pub(crate) fn copy_wide(dst: &mut [u16], src: &[u16]) {
     if dst.is_empty() {

@@ -1950,6 +1950,10 @@ fn decode_wic_dib(path: &Path, size: i32) -> Option<(HBITMAP, Vec<u32>)> {
     };
     let mut bits = std::ptr::null_mut();
     let bmp = unsafe { CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
+    if bits.is_null() {
+        let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
+        return None;
+    }
     unsafe {
         std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len());
     }
@@ -1974,6 +1978,9 @@ fn dib_to_hicon(color_bmp: HBITMAP, size: i32) -> Option<HICON> {
 
 /// Render an HICON into a 32-bit premultiplied BGRA top-down HBITMAP for Win32 menus.
 fn hicon_to_menu_bmp(icon: HICON, size: i32) -> Option<HBITMAP> {
+    if !(1..=1024).contains(&size) {
+        return None;
+    }
     let bi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -1995,7 +2002,12 @@ fn hicon_to_menu_bmp(icon: HICON, size: i32) -> Option<HBITMAP> {
         let _ = unsafe { DeleteDC(dc) };
         return None;
     };
-    let n = (size * size) as usize;
+    if bits.is_null() {
+        let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
+        let _ = unsafe { DeleteDC(dc) };
+        return None;
+    }
+    let n = (size as usize).checked_mul(size as usize)?;
     // SAFETY: `bits` belongs to the bitmap of `n` pixels, which lives until the end.
     unsafe {
         std::slice::from_raw_parts_mut(bits as *mut u32, n).fill(0);
@@ -2054,7 +2066,7 @@ pub(crate) fn shell_imagelist_hicon(target: &str, use_attrs: bool, size: i32) ->
 fn extract_exact_hicon(path: &str, idx: i32, size: i32) -> Option<HICON> {
     let w = to_wide_z(path);
     if w.len() > 260 {
-        return None;
+        return shell_imagelist_hicon(path, false, size);
     }
     let mut fixed = [0u16; 260];
     fixed[..w.len()].copy_from_slice(&w);

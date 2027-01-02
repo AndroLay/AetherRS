@@ -429,14 +429,20 @@ fn restore_hidden_windows() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// The Windows folder; empty on failure.
+/// The Windows folder, falling back to `SystemRoot` / `C:\Windows` if `GetWindowsDirectoryW` fails.
 fn windows_dir() -> String {
     let mut buf = [0u16; 260];
     let n = unsafe { GetWindowsDirectoryW(Some(&mut buf[..])) } as usize;
-    if n == 0 {
-        return String::new();
+    if n > 0 {
+        let s = from_wide(&buf[..n.min(buf.len())]);
+        if !s.is_empty() {
+            return s;
+        }
     }
-    from_wide(&buf[..n.min(buf.len())])
+    std::env::var("SystemRoot")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| r"C:\Windows".to_string())
 }
 
 /// A SYNCHRONIZE handle for process `pid`; `None` when pid is 0 or on failure.

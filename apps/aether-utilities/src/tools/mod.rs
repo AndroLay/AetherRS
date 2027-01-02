@@ -4488,7 +4488,7 @@ fn handle_click(h: HWND, hit: Hit) {
             let txt = state(|s| s.scan_ocr_text.clone()).unwrap_or_default();
             if !txt.is_empty() {
                 if let Some(out) = img::save_file_dialog(h, &format!("{}.txt", crate::lang::tr("Scan")), "Text (*.txt)", "*.txt") {
-                    let ok = std::fs::write(&out, txt).is_ok();
+                    let ok = aether_core::save::write(std::path::Path::new(&out), txt.as_bytes()).is_ok();
                     state(|st| st.flash_status(if ok { "Saved" } else { "The file could not be saved there" }));
                 }
             }
@@ -4696,7 +4696,7 @@ pub fn run() -> i32 {
     };
     unsafe { RegisterClassExW(&wc) };
 
-    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
+    let dpi = aether_core::screens::cursor_dpi();
     let scale = dpi as f32 / 96.0;
     let title_w = to_wide_z(&crate::lang::tr("Daily Tools"));
     let Ok(hwnd) = (unsafe {

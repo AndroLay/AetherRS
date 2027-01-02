@@ -325,7 +325,8 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         let n = unsafe { GetWindowTextW(hw, &mut buf) }.clamp(0, 89) as usize;
         let mut t: Vec<u16> = buf[..n].to_vec();
         if t.len() > 60 {
-            t.truncate(57);
+            let cut = if (0xD800..=0xDBFF).contains(&t[56]) { 56 } else { 57 };
+            t.truncate(cut);
             t.extend("...".encode_utf16());
         }
         let caption = String::from_utf16_lossy(&t);

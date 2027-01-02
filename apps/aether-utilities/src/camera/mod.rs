@@ -1463,7 +1463,7 @@ pub fn run() -> i32 {
     // SAFETY: the class struct is valid for the call.
     unsafe { RegisterClassExW(&wc) };
     // SAFETY: plain call.
-    let scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96) as f32 / 96.0;
+    let scale = aether_core::screens::cursor_dpi() as f32 / 96.0;
     let title_w = to_wide_z(&crate::lang::tr("Camera"));
     // SAFETY: class registered above; strings live for the call.
     let Ok(hwnd) = (unsafe {

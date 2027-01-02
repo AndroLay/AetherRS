@@ -1758,7 +1758,7 @@ pub fn run() -> i32 {
     };
     unsafe { RegisterClassExW(&wc) };
 
-    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
+    let dpi = aether_core::screens::cursor_dpi();
     let scale = dpi as f32 / 96.0;
     let pw = (530.0 * scale).round() as i32;
     let ph = (372.0 * scale).round() as i32;

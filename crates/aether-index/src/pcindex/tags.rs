@@ -13,6 +13,7 @@ pub(crate) fn tagged_paths(want: &str) -> HashSet<String> {
     let Ok(raw) = std::fs::read_to_string(dir.join("file-tags.ini")) else {
         return out;
     };
+    let want_low = want.to_lowercase();
     let mut active = false;
     for line in raw.lines() {
         let l = line.trim();
@@ -23,11 +24,11 @@ pub(crate) fn tagged_paths(want: &str) -> HashSet<String> {
             let sec = l[1..l.len() - 1].trim();
             active = sec
                 .strip_prefix("tag:")
-                .is_some_and(|t| t.trim().eq_ignore_ascii_case(want));
+                .is_some_and(|t| t.trim().to_lowercase() == want_low);
             continue;
         }
         if active && Path::new(l).exists() {
-            out.insert(l.to_ascii_lowercase());
+            out.insert(l.to_lowercase());
         }
     }
     out

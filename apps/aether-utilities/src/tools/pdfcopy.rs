@@ -699,10 +699,37 @@ pub fn write(from: &[Pdf], wanted: &[(usize, usize)], out: &Path) -> Result<(), 
 /// Writes the wanted pages with optional per-page clockwise rotation deltas (`0/90/180/270` added mod 360
 /// to `/Rotate` on each page dict) losslessly without re-rasterizing.
 pub fn write_with_ops(from: &[Pdf], wanted: &[PageSpec], out: &Path) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let err = |e: std::io::Error| crate::tools::pdf::write_error(&e);
-    let mut f = std::io::BufWriter::new(std::fs::File::create(out).map_err(err)?);
-    write_with_ops_to(from, wanted, &mut f).map_err(err)?;
-    f.flush().map_err(err)
+    let mut tmp_os = out.as_os_str().to_owned();
+    tmp_os.push(format!(".tmp-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let tmp = std::path::PathBuf::from(tmp_os);
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        write_with_ops_to(from, wanted, &mut f)?;
+        f.flush()
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err(e));
+    }
+    use std::os::windows::ffi::OsStrExt;
+    let to_w = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(std::iter::once(0)).collect() };
+    let src_w = to_w(&tmp);
+    let dst_w = to_w(out);
+    let mv = unsafe {
+        windows::Win32::Storage::FileSystem::MoveFileExW(
+            windows::core::PCWSTR(src_w.as_ptr()),
+            windows::core::PCWSTR(dst_w.as_ptr()),
+            windows::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING,
+        )
+    };
+    if let Err(e) = mv {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err(std::io::Error::from_raw_os_error(e.code().0)));
+    }
+    Ok(())
 }
 
 fn write_with_ops_to<W: Write + Seek>(from: &[Pdf], wanted: &[PageSpec], f: &mut W) -> std::io::Result<()> {

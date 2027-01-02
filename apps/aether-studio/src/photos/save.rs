@@ -320,7 +320,7 @@ pub fn write_single_image_pdf(out: &str, px: &[u8], w: u32, h: u32, quality: u8)
         pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
     }
     pdf.extend_from_slice(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
-    std::fs::write(out, pdf).map_err(|e| e.to_string())
+    aether_core::save::write(std::path::Path::new(out), &pdf).map_err(|e| e.to_string())
 }
 
 /// Resize & export premultiplied BGRA pixels to PNG, JPG, BMP, TIFF, or PDF.

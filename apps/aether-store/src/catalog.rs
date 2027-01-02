@@ -773,20 +773,24 @@ pub fn fetch_github_catalog() -> CatalogSyncResult {
     let catalog_file = cache_dir.join("catalog.json");
     let revoked_file = cache_dir.join("revoked.json");
 
-    let status = fetch_signed_github_file(
+    let mut status = fetch_signed_github_file(
         "/AndroLay/aetherrs-catalog/main/catalog.json",
         "/AndroLay/aetherrs-catalog/main/catalog.json.sig",
         &catalog_file,
         &cache_dir.join("catalog.etag"),
         "catalog_published_at",
     );
-    let _ = fetch_signed_github_file(
+    let rev_status = fetch_signed_github_file(
         "/AndroLay/aetherrs-catalog/main/revoked.json",
         "/AndroLay/aetherrs-catalog/main/revoked.json.sig",
         &revoked_file,
         &cache_dir.join("revoked.etag"),
         "revoked_published_at",
     );
+    // When release signing keys are embedded, require revocation list verification to succeed too.
+    if has_embedded_keys() && rev_status != SyncStatus::Synced {
+        status = SyncStatus::OfflineLocal;
+    }
 
     let revoked = fs::read_to_string(&revoked_file)
         .ok()

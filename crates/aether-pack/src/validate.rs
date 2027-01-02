@@ -291,7 +291,18 @@ pub fn extract_validated_pack(
         return Err(PackError::MissingManifest);
     }
 
-    let staging = unique_temp_dir("aetherpack-stage");
+    let staging = match dest_dir.parent() {
+        Some(parent) => {
+            fs::create_dir_all(parent).map_err(|e| PackError::Io(e.to_string()))?;
+            parent.join(format!(
+                ".aetherpack-stage-{}-{}",
+                std::process::id(),
+                TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ))
+        }
+        None => unique_temp_dir("aetherpack-stage"),
+    };
+    let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).map_err(|e| PackError::Io(e.to_string()))?;
     let check_res = (|| -> Result<ValidatedPack, PackError> {
         extract(zip_path, &staging, &Progress::default())
@@ -302,8 +313,30 @@ pub fn extract_validated_pack(
 
         verify_extracted_images(&staging, &staging, limits.max_image_dim)?;
 
-        fs::create_dir_all(dest_dir).map_err(|e| PackError::Io(e.to_string()))?;
-        copy_tree(&staging, dest_dir).map_err(|e| PackError::Io(e.to_string()))?;
+        if let Some(parent) = dest_dir.parent() {
+            let backup = parent.join(format!(
+                ".aetherpack-bak-{}-{}",
+                std::process::id(),
+                TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            let had_existing = dest_dir.exists();
+            if had_existing {
+                let _ = fs::remove_dir_all(&backup);
+                fs::rename(dest_dir, &backup).map_err(|e| PackError::Io(e.to_string()))?;
+            }
+            if let Err(e) = fs::rename(&staging, dest_dir) {
+                if had_existing {
+                    let _ = fs::rename(&backup, dest_dir);
+                }
+                return Err(PackError::Io(e.to_string()));
+            }
+            if had_existing {
+                let _ = fs::remove_dir_all(&backup);
+            }
+        } else {
+            fs::create_dir_all(dest_dir).map_err(|e| PackError::Io(e.to_string()))?;
+            copy_tree(&staging, dest_dir).map_err(|e| PackError::Io(e.to_string()))?;
+        }
 
         Ok(ValidatedPack {
             manifest,
@@ -312,7 +345,9 @@ pub fn extract_validated_pack(
             entry_count: entries.len(),
         })
     })();
-    let _ = fs::remove_dir_all(&staging);
+    if staging.exists() {
+        let _ = fs::remove_dir_all(&staging);
+    }
     check_res
 }
 
@@ -402,10 +437,10 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 fn unique_temp_dir(prefix: &str) -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let n = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id()))
 }
 

@@ -1173,14 +1173,65 @@ fn run_cost_cli(args: &[String]) -> i32 {
     0
 }
 
+fn is_elevated_process() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut tok = HANDLE::default();
+    // SAFETY: `GetCurrentProcess` returns the pseudo-handle for this process and `tok` is a valid out-parameter.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) }.is_err() {
+        return false;
+    }
+    let mut elev = TOKEN_ELEVATION::default();
+    let mut out_len = 0u32;
+    // SAFETY: `tok` is an open `TOKEN_QUERY` handle and `elev`/`out_len` match `TOKEN_ELEVATION` size.
+    let ok = unsafe {
+        GetTokenInformation(
+            tok,
+            TokenElevation,
+            Some((&raw mut elev).cast()),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut out_len,
+        )
+    }
+    .is_ok();
+    // SAFETY: `tok` was opened above and is closed exactly once here.
+    unsafe {
+        let _ = CloseHandle(tok);
+    }
+    ok && elev.TokenIsElevated != 0
+}
+
+fn decode_oem(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    use windows::Win32::Globalization::{GetOEMCP, MultiByteToWideChar, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
+    // SAFETY: `GetOEMCP` takes no arguments and has no preconditions.
+    let cp = unsafe { GetOEMCP() };
+    // SAFETY: `bytes` is a valid slice; passing `None` queries the required UTF-16 buffer length.
+    let len = unsafe { MultiByteToWideChar(cp, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, None) };
+    if len <= 0 {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    let mut wide = vec![0u16; len as usize];
+    // SAFETY: `bytes` is valid and `wide` is allocated with `len` UTF-16 code units from the size query above.
+    let n = unsafe { MultiByteToWideChar(cp, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut wide)) };
+    if n > 0 {
+        String::from_utf16_lossy(&wide[..n as usize])
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
 fn run_wake_cli(args: &[String]) -> i32 {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let json = args.iter().any(|a| a == "--json");
     let run_pcfg = |arg: &str| -> (bool, String) {
         match aether_core::start::Command::new("powercfg").arg(arg).creation_flags(CREATE_NO_WINDOW).output() {
             Ok(o) => {
-                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                let e = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                let s = decode_oem(&o.stdout).trim().to_string();
+                let e = decode_oem(&o.stderr).trim().to_string();
                 (o.status.success(), if !s.is_empty() { s } else { e })
             }
             Err(e) => (false, format!("failed to run powercfg {arg}: {e}")),
@@ -1188,7 +1239,7 @@ fn run_wake_cli(args: &[String]) -> i32 {
     };
     let (req_ok, req_out) = run_pcfg("/requests");
     let (lw_ok, lw_out) = run_pcfg("/lastwake");
-    let needs_admin = !req_ok || req_out.to_ascii_lowercase().contains("administrator");
+    let needs_admin = !req_ok || !is_elevated_process();
     if json {
         say(&Json::obj([
             ("requests_ok", Json::Bool(req_ok && !needs_admin)),

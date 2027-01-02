@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -785,7 +785,7 @@ pub fn show(start: Start) -> i32 {
         ..Default::default()
     };
     unsafe { RegisterClassExW(&wc) };
-    let (_, w, h) = measure(unsafe { GetDpiForSystem() }.max(96) as f32 / 96.0);
+    let (_, w, h) = measure(aether_core::screens::cursor_dpi() as f32 / 96.0);
     let mut work = RECT::default();
     let _ = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
     let (x, y) = (work.left + ((work.right - work.left) - w).max(0) / 2, work.top + ((work.bottom - work.top) - h).max(0) / 2);

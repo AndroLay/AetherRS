@@ -83,6 +83,21 @@ pub(crate) unsafe extern "system" fn path_edit_subclass(
     msg: u32,
     wp: WPARAM,
     lp: LPARAM,
+    uid: usize,
+    ref_data: usize,
+) -> LRESULT {
+    crate::files::win::guard_wndproc(
+        "edits::path_edit_subclass",
+        || unsafe { path_edit_subclass_inner(h, msg, wp, lp, uid, ref_data) },
+        || unsafe { DefSubclassProc(h, msg, wp, lp) },
+    )
+}
+
+unsafe fn path_edit_subclass_inner(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
     _uid: usize,
     _ref_data: usize,
 ) -> LRESULT {

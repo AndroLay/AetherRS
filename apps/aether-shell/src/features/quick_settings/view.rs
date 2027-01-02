@@ -4,7 +4,7 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 use aether_shell_rt::battery::draw_battery;
 use aether_shell_rt::drawing::{
     BR, RT, TF_GLYPH_MD, TF_GLYPH_SM, TF_S, TF_SS, TF_SSC, TF_T2, TF_XS, TF_XSC, fill_rr, glyph, measure_text, rf, rgba,
-    set_color, stroke_rr, text,
+    set_color, stroke_rr, text, text_wrap,
 };
 use aether_shell_rt::network::SSID;
 use aether_shell_rt::prelude::*;
@@ -264,16 +264,31 @@ fn qs_tile(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) {
     } else {
         d.label
     };
-    text(
-        lbl,
-        TF_XSC.borrow().as_ref(),
-        x0 + sf(3.0),
-        y1 - sf(25.0),
-        x1 - sf(3.0),
-        y1 - sf(7.0),
-        ink,
-        fg_alpha,
-    );
+    let avail_w = (x1 - x0) - sf(6.0);
+    let tf_lbl = TF_XSC.borrow();
+    if measure_text(&crate::lang::tr(lbl), tf_lbl.as_ref()) > avail_w {
+        text_wrap(
+            lbl,
+            tf_lbl.as_ref(),
+            x0 + sf(3.0),
+            y1 - sf(27.0),
+            x1 - sf(3.0),
+            y1 - sf(2.0),
+            ink,
+            fg_alpha,
+        );
+    } else {
+        text(
+            lbl,
+            tf_lbl.as_ref(),
+            x0 + sf(3.0),
+            y1 - sf(25.0),
+            x1 - sf(3.0),
+            y1 - sf(7.0),
+            ink,
+            fg_alpha,
+        );
+    }
     if editing {
         let br = sf(8.0);
         let bx = x1 - sf(12.0);
