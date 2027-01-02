@@ -36,7 +36,7 @@ pub(super) fn for_windows(text: &str) -> String {
         if i < skip_to {
             continue;
         }
-        if !quoted && matches!(before, ' ' | '(' | '-') {
+        if !quoted && (before.is_whitespace() || matches!(before, '(' | '-')) {
             if let Some((len, name)) = filter(&low[i..]) {
                 out.push_str(&name);
                 skip_to = i + len;
@@ -55,7 +55,7 @@ pub(super) fn for_windows(text: &str) -> String {
 fn filter(low: &str) -> Option<(usize, String)> {
     let (key, value) = low.split_once(':')?;
     let known = |list: &[(&str, &'static str)]| {
-        let fits = |v: &str| value.strip_prefix(v).is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', ')']));
+        let fits = |v: &str| value.strip_prefix(v).is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || c == ')'));
         list.iter().find(|(v, _)| fits(v)).map(|(v, name)| (key.len() + 1 + v.len(), *name))
     };
     // A number, or a comparison with one. The key alone is replaced.
@@ -63,7 +63,7 @@ fn filter(low: &str) -> Option<(usize, String)> {
     match key {
         "kind" => known(KINDS).map(|(len, name)| (len, format!("System.Kind:=System.Kind#{name}"))),
         "size" => number().map(|len| (len, "System.Size:".into())),
-        "date" => known(DATES)
+        "date" | "modified" => known(DATES)
             .map(|(len, name)| (len, format!("System.ItemDate:System.StructuredQueryType.DateTime#{name}")))
             .or_else(|| number().map(|len| (len, "System.ItemDate:".into()))),
         _ => None,
@@ -80,6 +80,7 @@ mod tests {
         assert_eq!(for_windows("caf\u{e9} Kind:Folder size:>1MB"), "caf\u{e9} System.Kind:=System.Kind#folder System.Size:>1MB");
         assert_eq!(for_windows("a date:this week b"), "a System.ItemDate:System.StructuredQueryType.DateTime#ThisWeek b");
         assert_eq!(for_windows("date:>2026-01-01"), "System.ItemDate:>2026-01-01");
+        assert_eq!(for_windows("modified:yesterday"), "System.ItemDate:System.StructuredQueryType.DateTime#Yesterday");
         assert_eq!(for_windows("(kind:music OR kind:video)"), "(System.Kind:=System.Kind#music OR System.Kind:=System.Kind#video)");
     }
 
