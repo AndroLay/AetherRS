@@ -36,6 +36,7 @@ What was measured, exactly how it was measured, and what the numbers do and do n
 - Breakdown of *Windows desktop* (**133.3 MB**): `StartMenuExperienceHost` (40.4 MB) + `explorer.exe` (31.7 MB) + `SearchHost` (28.7 MB) + `msedgewebview2` (21.9 MB) + `CrossDeviceResume` (4.7 MB) + `ShellHost` (4.4 MB) + `Widgets` (1.5 MB).
 - **Not running in *AetherRS only*:** `explorer.exe`, `StartMenuExperienceHost`, `SearchHost`, `Widgets`, `msedgewebview2` shell hosts, and `CrossDeviceResume`.
 - *8 widgets* is the ready-made desktop **Aurora** (clock, calendar, system, network, to-do, top processes, search, shortcuts, plus CPU/RAM in the bar). Live graphs read and redraw continuously, so they use more CPU than the default 2-widget desktop.
+- **Active use vs at rest:** The **15–22 MB** figure is the quiet idle baseline with default widgets. In real daily use, desktop memory naturally climbs higher (often ~35–70+ MB temporarily) when adding many widgets, opening Start / Quick Settings / Notch / Edit Desktop, caching icon packs and taskbar previews, or enabling live video wallpapers, then settles back down when panels close.
 - In **Side by side** and **Apps only** modes, the Windows desktop stays running, so its memory sits on top of AetherRS.
 - Whole-PC memory is shown for context only; background Windows Update and Defender activity fluctuates across reboots.
 

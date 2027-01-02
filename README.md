@@ -11,8 +11,9 @@
     <a href="https://github.com/AndroLay/AetherRS/releases/latest"><img src="https://img.shields.io/github/v/release/AndroLay/AetherRS?style=flat-square&amp;label=Release&amp;color=7C3AED" alt="Latest release" /></a>
     <a href="https://github.com/AndroLay/AetherRS/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/AndroLay/AetherRS/ci.yml?branch=master&amp;style=flat-square&amp;label=CI" alt="CI" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-16A34A?style=flat-square" alt="Apache-2.0 license" /></a>
-    <img src="https://img.shields.io/badge/Windows%2011-x64-0078D4?style=flat-square" alt="Windows 11 x64" />
-    <img src="https://img.shields.io/badge/Desktop%20memory-~15--22%20MB-0EA5E9?style=flat-square" alt="Desktop memory 15 to 22 MB" />
+    <img src="https://img.shields.io/badge/Windows%2011-x64%20%26%20ARM64-0078D4?style=flat-square" alt="Windows 11 x64 and ARM64" />
+    <img src="https://img.shields.io/badge/Desktop%20idle-~15--22%20MB-0EA5E9?style=flat-square" alt="Idle desktop memory about 15 to 22 MB" />
+    <img src="https://img.shields.io/badge/Installer-16.35%20MB-6366F1?style=flat-square" alt="Installer 16.35 MB" />
   </p>
 
   <p>
@@ -41,7 +42,7 @@
 
 Modern Windows ships a heavy web-backed desktop stack across Explorer, Widgets, Search, and Start. **AetherRS** gives you a cohesive, native Rust alternative for the parts you look at and interact with all day — without sacrificing Windows compatibility or forcing you into an all-or-nothing lock-in.
 
-- **Native & Lightweight:** Written in pure Rust against Win32, Direct2D, DirectWrite, and WIC — no Electron, no Chromium, no WebView2 in the shell. On a clean Windows 11, the whole desktop used **15–22 MB** of memory at rest, where the Windows desktop used **133 MB** ([how it was measured](#performance)).
+- **Native & Lightweight:** Written in pure Rust against Win32, Direct2D, DirectWrite, and WIC — no Electron, no Chromium, no WebView2 in the shell. On a clean Windows 11, the idle desktop used **15–22 MB** of memory at rest (rising naturally with extra widgets, open panels, or live video wallpapers), compared to **133 MB** for the stock Windows desktop ([how it was measured](#performance)).
 - **Deep Customization:** Drag desktop widgets, rearrange taskbar parts with visual previews, start from one of **five ready-made desktops**, tune the glass, and share your own themes, icons and dock styles as one file.
 - **Interaction Polish:** Smooth **Dock Magnification**, true **Live Behind-Window Acrylic Glass**, Aether Island / Notch for media, calendar & quick notes, and animations that follow the refresh rate of your screen.
 - **Windows-First Compatibility & Safety:** Zero Windows system files are modified. Microsoft Store / UWP apps that need Explorer automatically launch it quietly in the background. A built-in watchdog (`aetherboot`) recovers automatically on crashes, and `Ctrl+Alt+Shift+Backspace` always restores Windows Explorer immediately.
@@ -343,7 +344,7 @@ Measured with AetherRS 0.8.0 and the stock Windows desktop on the same clean Win
 | **Memory of the desktop** *(private working set)* | 133.3 MB | **21.7 MB** / **14.9 MB** | **22.0 MB** |
 | **Processor time of the desktop** *(of one core)* | 0.62% | **0.34%** | 1.64% |
 
-The memory is where AetherRS saves most (~6–9× lower than the stock Windows desktop). Idle CPU stays below Windows on the default desktop, while live-graph widgets (CPU/network) draw continuously and cost more.
+The memory is where AetherRS saves most (~6–9× lower than the stock Windows desktop at rest). During active use, desktop memory naturally rises higher as you add more widgets, open panels (Start, Quick Settings, Notch, Edit Desktop), enable live video wallpapers, or keep many taskbar previews cached — and drops back down once panels close or settle. Idle CPU stays below Windows on the default desktop, while live-graph widgets (CPU/network) draw continuously and cost more.
 
 "Desktop" means every program that belongs to it: Explorer, Start, Search, Widgets and their helpers on one side; every running `aether*` program plus Windows `ShellHost.exe` on the other. In **Side by side** and **Apps only** modes, the Windows desktop stays running on top.
 
