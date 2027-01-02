@@ -151,9 +151,9 @@ impl Recording {
                     if let Err(t) = record(&p2, &from, &s2) {
                         *s2.trouble.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
                     }
-                    if s2.frames.load(Ordering::SeqCst) == 0 {
-                        let _ = std::fs::remove_file(&p2); // nothing was recorded: no empty file
-                    }
+                }
+                if s2.frames.load(Ordering::SeqCst) == 0 || std::fs::metadata(&p2).is_ok_and(|m| m.len() == 0) {
+                    let _ = std::fs::remove_file(&p2); // nothing was recorded or finalize left a 0-byte file
                 }
                 s2.ended.store(true, Ordering::SeqCst);
             })
@@ -493,6 +493,9 @@ fn record(path: &Path, from: &Source, s: &Shared) -> Result<(), Trouble> {
     let mut end = Ok(());
     loop {
         let stop = s.stop.load(Ordering::SeqCst);
+        if stop && w.frames == 0 {
+            break;
+        }
         let paused = s.paused.load(Ordering::SeqCst);
         if paused != was_paused {
             // Sound captured before the pause is still read below.
