@@ -145,11 +145,20 @@ pub fn min_anim_start(w: HWND) {
         Err(_) => return, // the thumbnail stays zero (reset by min_anim_stop)
     };
     ANIM_THUMB.set(thumb);
+    let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    let sw = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1);
+    let sh = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1);
     let tw = icon_size() as f32 * 1.4; // the end: as large as the icon, with the window's proportions
     let thh = tw * fh as f32 / fw as f32;
-    let cx = (icon.left + icon.right) as f32 / 2.0;
-    let cy = (icon.top + icon.bottom) as f32 / 2.0;
-    ANIM_FROM.set(from);
+    let cx = (icon.left + icon.right) as f32 / 2.0 - vx as f32;
+    let cy = (icon.top + icon.bottom) as f32 / 2.0 - vy as f32;
+    ANIM_FROM.set(RECT {
+        left: from.left - vx,
+        top: from.top - vy,
+        right: from.right - vx,
+        bottom: from.bottom - vy,
+    });
     ANIM_TO.set(RECT {
         left: (cx - tw / 2.0) as i32,
         right: (cx + tw / 2.0) as i32,
@@ -157,10 +166,8 @@ pub fn min_anim_start(w: HWND) {
         bottom: (cy + thh / 2.0) as i32,
     });
     ANIM_START.set(unsafe { GetTickCount64() });
-    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     let _ = unsafe {
-        SetWindowPos(aw, Some(HWND_TOPMOST), 0, 0, sw, sh, SWP_NOACTIVATE | SWP_SHOWWINDOW)
+        SetWindowPos(aw, Some(HWND_TOPMOST), vx, vy, sw, sh, SWP_NOACTIVATE | SWP_SHOWWINDOW)
     };
     super::pills::raise_pills(); // the dock stays above the thumbnail: raise the pills again
     min_anim_step();

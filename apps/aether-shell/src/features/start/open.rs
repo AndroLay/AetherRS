@@ -213,17 +213,23 @@ pub fn start_activate(id: i32) {
     }
     if id == PAN_ID_START_FOOT_DOCS {
         panel_close();
-        crate::shell::open::open_folder_window(&expand_env_str("%USERPROFILE%\\Documents"));
+        let p = aether_core::folders::text(aether_core::folders::documents());
+        let p = if p.is_empty() { expand_env_str("%USERPROFILE%\\Documents") } else { p };
+        crate::shell::open::open_folder_window(&p);
         return;
     }
     if id == PAN_ID_START_FOOT_DL {
         panel_close();
-        crate::shell::open::open_folder_window(&expand_env_str("%USERPROFILE%\\Downloads"));
+        let p = aether_core::folders::text(aether_core::folders::downloads());
+        let p = if p.is_empty() { expand_env_str("%USERPROFILE%\\Downloads") } else { p };
+        crate::shell::open::open_folder_window(&p);
         return;
     }
     if id == PAN_ID_START_FOOT_PIC {
         panel_close();
-        crate::shell::open::open_folder_window(&expand_env_str("%USERPROFILE%\\Pictures"));
+        let p = aether_core::folders::text(aether_core::folders::pictures());
+        let p = if p.is_empty() { expand_env_str("%USERPROFILE%\\Pictures") } else { p };
+        crate::shell::open::open_folder_window(&p);
         return;
     }
     if id == PAN_ID_START_SIDE_COLLAPSE {

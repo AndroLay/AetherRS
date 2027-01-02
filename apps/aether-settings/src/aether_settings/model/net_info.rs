@@ -80,6 +80,28 @@ pub fn refresh_async(force: bool) {
     });
 }
 
+fn decode_console_bytes(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    use windows::Win32::Globalization::{GetOEMCP, MultiByteToWideChar, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
+    let cp = unsafe { GetOEMCP() };
+    if bytes.is_empty() {
+        return String::new();
+    }
+    let len = unsafe { MultiByteToWideChar(cp, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, None) };
+    if len <= 0 {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    let mut wide = vec![0u16; len as usize];
+    let written = unsafe { MultiByteToWideChar(cp, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut wide)) };
+    if written > 0 {
+        String::from_utf16_lossy(&wide[..written as usize])
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
 fn run_cmd(exe: &str, args: &[&str]) -> String {
     aether_core::start::Command::new(exe)
         .args(args)
@@ -87,8 +109,46 @@ fn run_cmd(exe: &str, args: &[&str]) -> String {
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .map(|o| decode_console_bytes(&o.stdout))
         .unwrap_or_default()
+}
+
+fn looks_like_ipv4(s: &str) -> bool {
+    let clean = s.split('(').next().unwrap_or(s).trim();
+    let mut parts = clean.split('.');
+    let mut count = 0u8;
+    for p in &mut parts {
+        if p.is_empty() || p.len() > 3 || p.parse::<u8>().is_err() {
+            return false;
+        }
+        count += 1;
+    }
+    count == 4
+}
+
+fn looks_like_mac(s: &str) -> bool {
+    let b = s.trim().as_bytes();
+    b.len() == 17
+        && (0..17).all(|i| if i % 3 == 2 { b[i] == b'-' || b[i] == b':' } else { b[i].is_ascii_hexdigit() })
+}
+
+fn strip_eth_prefix(raw: &str) -> String {
+    let t = raw.trim();
+    for p in [
+        "Ethernet adapter ",
+        "Ethernet-Adapter ",
+        "Adaptador Ethernet ",
+        "Adaptador de Ethernet ",
+        "Adaptor Ethernet ",
+        "Адаптер Ethernet ",
+        "以太网适配器 ",
+        "イーサネット アダプター ",
+    ] {
+        if let Some(rest) = t.strip_prefix(p) {
+            return rest.trim().to_string();
+        }
+    }
+    t.to_string()
 }
 
 /// Fast registry-only read so Proxy & Flight Mode render immediately on first paint.
@@ -125,14 +185,25 @@ fn collect_full() -> NetSnapshot {
     let mut state = String::new();
     for line in wlan_iface.lines() {
         let Some((k, v)) = line.split_once(':') else { continue };
-        let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
+        let (k, v) = (k.trim().to_lowercase(), v.trim());
         if k == "ssid" && !v.is_empty() && ssid.is_empty() {
             ssid = v.to_string();
-        } else if k == "authentication" && auth.is_empty() {
+        } else if auth.is_empty()
+            && (k == "authentication"
+                || k.contains("authent")
+                || k.contains("autentic")
+                || k.contains("аутент")
+                || k.contains("身份验证")
+                || v.starts_with("WPA")
+                || v.starts_with("OWE"))
+        {
             auth = v.to_string();
-        } else if k == "signal" && signal.is_empty() {
+        } else if signal.is_empty()
+            && (k == "signal"
+                || (v.ends_with('%') && v.trim_end_matches('%').trim().chars().all(|c| c.is_ascii_digit()) && !v.trim_end_matches('%').is_empty()))
+        {
             signal = v.to_string();
-        } else if k == "state" && state.is_empty() {
+        } else if state.is_empty() && (k == "state" || k == "status" || k == "estado" || k == "состояние" || k == "状态") {
             state = v.to_string();
         }
     }
@@ -156,12 +227,22 @@ fn collect_full() -> NetSnapshot {
     }
 
     let profiles = run_cmd("netsh", &["wlan", "show", "profiles"]);
+    let mut after_sep = false;
     s.wifi_known = profiles
         .lines()
-        .filter_map(|l| l.split_once(':'))
-        .filter(|(k, _)| k.to_ascii_lowercase().contains("user profile"))
-        .map(|(_, v)| v.trim().to_string())
-        .filter(|v| !v.is_empty())
+        .filter_map(|l| {
+            let t = l.trim();
+            if t.len() >= 5 && t.chars().all(|c| c == '-') {
+                after_sep = true;
+                return None;
+            }
+            if !after_sep {
+                return None;
+            }
+            let (_, v) = l.split_once(':')?;
+            let v = v.trim();
+            (!v.is_empty()).then(|| v.to_string())
+        })
         .collect();
 
     // Ethernet / IP / DNS via official ipconfig /all (full 1:1 properties table)
@@ -208,11 +289,12 @@ fn collect_full() -> NetSnapshot {
                 });
             }
             cur_name = raw.trim_end_matches(':').trim().to_string();
-            let low = cur_name.to_ascii_lowercase();
-            if !low.is_empty() && !low.contains("windows ip") {
+            let low = cur_name.to_lowercase();
+            let is_ip_header = low.contains("windows ip") || low.contains("windows-ip") || low.contains("ip de windows") || low.contains("ip do windows") || low.contains("настройка протокола ip") || low.contains("windows ip 配置");
+            if !low.is_empty() && !is_ip_header {
                 adapter_names.push(cur_name.clone());
             }
-            cur_is_eth = low.contains("ethernet");
+            cur_is_eth = low.contains("ethernet") || low.contains("以太网") || low.contains("イーサネット");
             cur_desc.clear();
             cur_ip.clear();
             cur_mask.clear();
@@ -225,25 +307,28 @@ fn collect_full() -> NetSnapshot {
             continue;
         }
         if let Some((k, v)) = raw.split_once(':') {
-            let kl = k.trim().to_ascii_lowercase();
+            let kl = k.trim().to_lowercase();
             let val = v.trim();
-            if kl.contains("media state") && val.to_ascii_lowercase().contains("disconnected") {
+            let vl = val.to_lowercase();
+            if (kl.contains("media state") || kl.contains("medienstatus") || kl.contains("estado") || kl.contains("состояние среды") || kl.contains("媒体状态"))
+                && (vl.contains("disconnected") || vl.contains("getrennt") || vl.contains("desconectad") || vl.contains("отключен") || vl.contains("已断开") || vl.contains("terputus"))
+            {
                 cur_media_disc = true;
-            } else if kl.contains("description") && cur_desc.is_empty() {
+            } else if cur_desc.is_empty() && (kl.contains("description") || kl.contains("beschreibung") || kl.contains("descri") || kl.contains("описание") || kl.contains("描述")) {
                 cur_desc = val.to_string();
-            } else if kl.contains("dhcp enabled") {
-                cur_dhcp = val.eq_ignore_ascii_case("yes");
-            } else if kl.contains("ipv4 address") && cur_ip.is_empty() {
+            } else if kl.contains("dhcp") && (kl.contains("enabled") || kl.contains("aktiviert") || kl.contains("habilitad") || kl.contains("включен") || kl.contains("已启用") || kl.contains("diaktifkan")) {
+                cur_dhcp = matches!(vl.as_str(), "yes" | "ja" | "sim" | "sí" | "si" | "ya" | "да" | "是");
+            } else if cur_ip.is_empty() && (kl.contains("ipv4") || (kl.contains("ip") && looks_like_ipv4(val))) && looks_like_ipv4(val) {
                 cur_ip = val.split('(').next().unwrap_or(val).trim().to_string();
-            } else if kl.contains("subnet mask") && cur_mask.is_empty() {
+            } else if cur_mask.is_empty() && (kl.contains("subnet") || kl.contains("subnetz") || kl.contains("sub-rede") || kl.contains("subred") || kl.contains("маска") || kl.contains("子网掩码")) && looks_like_ipv4(val) {
                 cur_mask = val.to_string();
-            } else if kl.contains("default gateway") && cur_gw.is_empty() && !val.is_empty() {
+            } else if cur_gw.is_empty() && !val.is_empty() && (kl.contains("gateway") || kl.contains("puerta") || kl.contains("шлюз") || kl.contains("网关")) {
                 cur_gw = val.to_string();
-            } else if kl.contains("dns servers") && cur_dns.is_empty() && !val.is_empty() {
+            } else if cur_dns.is_empty() && !val.is_empty() && kl.contains("dns") && (looks_like_ipv4(val) || val.contains(':')) {
                 cur_dns = val.to_string();
-            } else if kl.contains("ipv6 address") && cur_v6.is_empty() {
+            } else if cur_v6.is_empty() && kl.contains("ipv6") && val.contains(':') {
                 cur_v6 = val.split('(').next().unwrap_or(val).trim().to_string();
-            } else if kl.contains("physical address") && cur_mac.is_empty() {
+            } else if cur_mac.is_empty() && looks_like_mac(val) {
                 cur_mac = val.to_string();
             }
         }
@@ -265,7 +350,7 @@ fn collect_full() -> NetSnapshot {
     s.ethernet_metered = metered == Some(true);
     s.ethernet_private_profile = is_active_profile_private();
     if let Some(ef) = eth_found {
-        let iface = ef.name.strip_prefix("Ethernet adapter ").unwrap_or(&ef.name).trim().to_string();
+        let iface = strip_eth_prefix(&ef.name);
         s.ethernet_adapter = iface;
         s.ethernet_desc = ef.desc;
         s.ethernet_ipv4 = ef.ip.clone();
@@ -489,13 +574,13 @@ pub fn run_wifi_diagnostics() -> String {
             continue;
         }
         if let Some((k, v)) = raw.split_once(':') {
-            let kl = k.trim().to_ascii_lowercase();
+            let kl = k.trim().to_lowercase();
             let val = v.trim();
-            if kl.contains("ipv4 address") && cur_ip.is_empty() {
+            if cur_ip.is_empty() && (kl.contains("ipv4") || (kl.contains("ip") && looks_like_ipv4(val))) && looks_like_ipv4(val) {
                 cur_ip = val.split('(').next().unwrap_or(val).trim().to_string();
-            } else if kl.contains("default gateway") && cur_gw.is_empty() && !val.is_empty() {
+            } else if cur_gw.is_empty() && !val.is_empty() && (kl.contains("gateway") || kl.contains("puerta") || kl.contains("шлюз") || kl.contains("网关")) {
                 cur_gw = val.to_string();
-            } else if kl.contains("dns servers") && cur_dns.is_empty() && !val.is_empty() {
+            } else if cur_dns.is_empty() && !val.is_empty() && kl.contains("dns") && (looks_like_ipv4(val) || val.contains(':')) {
                 cur_dns = val.to_string();
             }
         }

@@ -109,7 +109,7 @@ const RESERVED_NAMES: &[&str] = &[
 
 /// Returns `true` if the path ends with a forbidden executable or script extension.
 pub fn is_forbidden_extension(path: &str) -> bool {
-    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path).trim_end_matches(|c: char| c == '.' || c.is_ascii_whitespace());
     let Some((_, ext)) = file.rsplit_once('.') else {
         return false;
     };
@@ -117,7 +117,7 @@ pub fn is_forbidden_extension(path: &str) -> bool {
     FORBIDDEN_EXTS.contains(&low.as_str())
 }
 
-/// Rejects `..`, absolute paths, drive letters, NUL bytes, and Windows reserved device names.
+/// Rejects `..`, absolute paths, drive letters, NUL bytes, trailing dots/spaces, and Windows reserved device names.
 pub fn validate_entry_path(name: &str) -> Result<(), PackError> {
     if name.is_empty() || name.contains('\0') {
         return Err(PackError::UnsafePath(name.into()));
@@ -131,6 +131,9 @@ pub fn validate_entry_path(name: &str) -> Result<(), PackError> {
         }
         if seg.is_empty() {
             continue;
+        }
+        if seg.ends_with('.') || seg.ends_with(' ') || seg.chars().any(|c| c.is_control()) {
+            return Err(PackError::UnsafePath(name.into()));
         }
         let stem = seg.split('.').next().unwrap_or(seg).to_ascii_uppercase();
         if RESERVED_NAMES.contains(&stem.as_str()) {

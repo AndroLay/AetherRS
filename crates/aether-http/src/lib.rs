@@ -152,7 +152,7 @@ fn read(req: &HInternet, most: usize) -> Result<Vec<u8>, String> {
         if n == 0 {
             return Ok(body);
         }
-        if body.len() + n as usize > most {
+        if body.len().saturating_add(n as usize) > most {
             return Err(format!("the answer has more than {most} bytes"));
         }
         body.extend_from_slice(&buf[..n as usize]);
@@ -168,7 +168,10 @@ pub struct Answer {
 
 /// GET with a hard limit on the size. `if_none_match` = the `ETag` of the copy that is there already.
 pub fn https_get_url(agent: &str, url: &str, if_none_match: Option<&str>, most: usize) -> Result<GetResult, String> {
-    let headers = if_none_match.map(str::trim).filter(|t| !t.is_empty()).map(|t| format!("If-None-Match: {t}\r\n"));
+    let headers = if_none_match
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && !t.chars().any(|c| c == '\r' || c == '\n' || c.is_control()))
+        .map(|t| format!("If-None-Match: {t}\r\n"));
     let a = Ask { agent, headers: headers.as_deref().unwrap_or(""), most, ..Ask::get(url) }.send()?;
     Ok(match a.status {
         200 => GetResult::Ok { body: a.body, etag: a.etag },

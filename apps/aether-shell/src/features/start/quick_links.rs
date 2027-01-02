@@ -28,10 +28,14 @@ fn quick_links_path() -> String {
 }
 
 fn default_quick_links() -> Vec<QuickLinkItem> {
+    let known = |p: Option<std::path::PathBuf>, fallback: &str| {
+        let s = aether_core::folders::text(p);
+        if s.is_empty() { fallback.into() } else { s }
+    };
     vec![
-        QuickLinkItem { label: "Documents".into(), target: "%USERPROFILE%\\Documents".into(), glyph: 0xE8B7 },
-        QuickLinkItem { label: "Downloads".into(), target: "%USERPROFILE%\\Downloads".into(), glyph: 0xE896 },
-        QuickLinkItem { label: "Pictures".into(), target: "%USERPROFILE%\\Pictures".into(), glyph: 0xEB9F },
+        QuickLinkItem { label: "Documents".into(), target: known(aether_core::folders::documents(), "%USERPROFILE%\\Documents"), glyph: 0xE8B7 },
+        QuickLinkItem { label: "Downloads".into(), target: known(aether_core::folders::downloads(), "%USERPROFILE%\\Downloads"), glyph: 0xE896 },
+        QuickLinkItem { label: "Pictures".into(), target: known(aether_core::folders::pictures(), "%USERPROFILE%\\Pictures"), glyph: 0xEB9F },
         QuickLinkItem { label: "Terminal".into(), target: "wt.exe".into(), glyph: 0xE756 },
         QuickLinkItem { label: "Task Manager".into(), target: "aethertaskmgr.exe".into(), glyph: 0xE9D9 },
         QuickLinkItem { label: "AetherRS Settings".into(), target: "aethersettings.exe".into(), glyph: 0xE713 },

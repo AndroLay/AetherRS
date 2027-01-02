@@ -34,6 +34,11 @@ pub fn is_raw_ext(ext: &str) -> bool {
 /// Decode a PSD, TGA, Radiance HDR, Apple ICNS, or SVG file into premultiplied BGRA.
 pub fn decode_native(f: &IWICImagingFactory, path: &str) -> Result<NativeDecoded, String> {
     let ext = super::img::ext_of(path);
+    let max_bytes: u64 = if ext == "svg" { 16 * 1024 * 1024 } else { 160 * 1024 * 1024 };
+    let meta = std::fs::metadata(path).map_err(|e| format!("Could not read file: {e}"))?;
+    if meta.len() > max_bytes {
+        return Err(format!("File is too large for native .{ext} decoding ({} MB limit).", max_bytes / (1024 * 1024)));
+    }
     let data = std::fs::read(path).map_err(|e| format!("Could not read file: {e}"))?;
     match ext.as_str() {
         "psd" => decode_psd(&data),
@@ -56,10 +61,12 @@ pub fn decode_raw_preview(f: &IWICImagingFactory, path: &str) -> Result<NativeDe
     let mut best: Option<(Vec<u8>, u32, u32)> = None;
     let mut pos = 0usize;
     let mut tries = 0usize;
-    while pos + 16 < data.len() && tries < 24 {
+    let mut scanned = 0usize;
+    while pos + 16 < data.len() && tries < 24 && scanned < 64 {
         let Some(rel) = data[pos..].windows(3).position(|w| w == [0xFF, 0xD8, 0xFF]) else {
             break;
         };
+        scanned += 1;
         let start = pos + rel;
         let next_m = data.get(start + 3).copied().unwrap_or(0);
         if matches!(next_m, 0xE0 | 0xE1 | 0xE2 | 0xDB | 0xC0 | 0xC2 | 0xFE) {

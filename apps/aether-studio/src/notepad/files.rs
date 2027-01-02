@@ -171,6 +171,8 @@ fn encode_text(text_crlf: &str, enc: Encoding, eol: Eol) -> (Vec<u8>, Encoding) 
 /// leave the other links on the old content. If the swap is refused (read-only folder, network share)
 /// the file is also written in place. The temp file never outlives the call.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let target = match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path)?,
         _ => path.to_path_buf(),
@@ -179,7 +181,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         return std::fs::write(&target, bytes);
     }
     let mut tmp = target.as_os_str().to_owned();
-    tmp.push(".tmp-save");
+    tmp.push(format!(".tmp-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     let tmp = PathBuf::from(tmp);
     if let Err(e) = std::fs::write(&tmp, bytes) {
         let _ = std::fs::remove_file(&tmp);
@@ -191,11 +193,13 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         return std::fs::write(&target, bytes);
     }
     let swapped = replace_file(&target, &tmp);
-    let _ = std::fs::remove_file(&tmp);
-    match swapped {
-        Ok(()) => Ok(()),
-        Err(_) => std::fs::write(&target, bytes),
+    if let Err(e) = swapped {
+        let _ = std::fs::remove_file(&tmp);
+        // Never truncate the existing file on ReplaceFileW failure (e.g. lock/AV/disk error):
+        // return the error so the user's original document stays intact.
+        return Err(e);
     }
+    Ok(())
 }
 
 fn replace_file(target: &Path, replacement: &Path) -> std::io::Result<()> {

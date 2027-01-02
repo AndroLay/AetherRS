@@ -760,12 +760,13 @@ impl CalcEngine {
             }
             return false;
         }
-        // Standard / Scientific / Converter
-        let cleaned: String = trimmed
+        // Standard / Scientific / Converter (accepts both US `1,234.56` and European/ID `1.234,56` / `1,5`)
+        let raw: String = trimmed
             .replace('\u{2212}', "-")
             .chars()
-            .filter(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
+            .filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+' | 'e' | 'E'))
             .collect();
+        let cleaned = normalize_decimal_paste(&raw);
         if let Ok(v) = cleaned.parse::<f64>() {
             if v.is_finite() {
                 self.error = None;
@@ -1456,4 +1457,44 @@ pub fn convert_units(v: f64, from: &str, to: &str) -> Result<(f64, String), Stri
     }
     let known: Vec<&str> = ConvKind::all().iter().filter(|&&k| find(k, from).is_some()).flat_map(|k| k.units().iter().map(|u| u.0)).collect();
     Err(if known.is_empty() { format!("Unknown unit '{from}'") } else { format!("Cannot convert '{from}' to '{to}'. Possible: {}", known.join(", ")) })
+}
+
+/// Normalize a pasted numeric string supporting both US (`1,234.56`) and European/Indonesian (`1.234,56`, `1,5`, `0,125`) formats.
+fn normalize_decimal_paste(raw: &str) -> String {
+    let (sign, body) = if let Some(rest) = raw.strip_prefix(['-', '+']) {
+        (&raw[..1], rest)
+    } else {
+        ("", raw)
+    };
+    // Keep exponent part untouched if present.
+    let (mantissa, exp) = match body.find(['e', 'E']) {
+        Some(i) => (&body[..i], &body[i..]),
+        None => (body, ""),
+    };
+    let dots = mantissa.bytes().filter(|&b| b == b'.').count();
+    let commas = mantissa.bytes().filter(|&b| b == b',').count();
+    let norm = if dots > 0 && commas > 0 {
+        let last_dot = mantissa.rfind('.').unwrap_or(0);
+        let last_comma = mantissa.rfind(',').unwrap_or(0);
+        if last_comma > last_dot {
+            mantissa.replace('.', "").replace(',', ".")
+        } else {
+            mantissa.replace(',', "")
+        }
+    } else if commas == 1 && dots == 0 {
+        let (head, tail) = mantissa.split_once(',').unwrap_or((mantissa, ""));
+        // Single comma: thousands separator only for classic `1,000` (1..=3 non-zero digits + "000").
+        if !head.is_empty() && head.len() <= 3 && !head.starts_with('0') && tail == "000" {
+            format!("{head}{tail}")
+        } else {
+            mantissa.replace(',', ".")
+        }
+    } else if commas > 1 && dots == 0 {
+        mantissa.replace(',', "")
+    } else if dots > 1 && commas == 0 {
+        mantissa.replace('.', "")
+    } else {
+        mantissa.to_string()
+    };
+    format!("{sign}{norm}{exp}")
 }

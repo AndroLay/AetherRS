@@ -520,6 +520,17 @@ pub fn batch_rename_plan(paths: &[PathBuf], pattern: &str) -> Result<Vec<(PathBu
             return Err(format!("Invalid resulting name: {new_stem}"));
         }
         let full_name = format!("{new_stem}{ext}");
+        if full_name.ends_with('.') || full_name.ends_with(' ') {
+            return Err(format!("Invalid resulting name: {full_name}"));
+        }
+        const RESERVED: &[&str] = &[
+            "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+            "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        ];
+        let base_upper = full_name.split('.').next().unwrap_or(&full_name).to_ascii_uppercase();
+        if RESERVED.contains(&base_upper.as_str()) {
+            return Err(format!("Reserved Windows device name: {full_name}"));
+        }
         let parent = p.parent().unwrap_or(Path::new("")).to_path_buf();
         let low = full_name.to_lowercase();
         if seen.iter().any(|(d, n)| *d == parent && *n == low) {
@@ -547,10 +558,14 @@ pub(crate) fn rename_apply(w: &mut FmWin, pattern: &str) {
     };
     ingest_copy_journal();
     let mut rename_pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let res = (|| -> windows::core::Result<()> {
+    let mut skipped_init = 0usize;
+    let res = (|| -> windows::core::Result<bool> {
         let op = file_op(w.h, 0)?;
         for (p, name) in &plan {
-            let Some(item) = item_of(p) else { continue };
+            let Some(item) = item_of(p) else {
+                skipped_init += 1;
+                continue;
+            };
             if let Some(parent) = p.parent() {
                 rename_pairs.push((p.clone(), parent.join(name)));
             }
@@ -558,20 +573,32 @@ pub(crate) fn rename_apply(w: &mut FmWin, pattern: &str) {
             unsafe { op.RenameItem(&item, &HSTRING::from(name.as_str()), None)? };
         }
         // SAFETY: operation owned by the UI thread.
-        unsafe { op.PerformOperations() }
+        unsafe { op.PerformOperations()? };
+        let aborted = unsafe { op.GetAnyOperationsAborted() }.map(|b| b.as_bool()).unwrap_or(false);
+        Ok(aborted)
     })();
+    let done: Vec<(PathBuf, PathBuf)> = rename_pairs
+        .into_iter()
+        // Skipped items keep their old name; the new name then belongs to another file.
+        .filter(|(old, np)| np.exists() && !old.exists())
+        .collect();
+    let done_count = done.len();
+    if !done.is_empty() {
+        push_undo(now_ms(), UndoOp::Rename { pairs: done });
+    }
     match res {
-        Ok(()) => {
-            let done: Vec<(PathBuf, PathBuf)> = rename_pairs
-                .into_iter()
-                // Skipped items keep their old name; the new name then belongs to another file.
-                .filter(|(old, np)| np.exists() && !old.exists())
-                .collect();
-            if !done.is_empty() {
-                push_undo(now_ms(), UndoOp::Rename { pairs: done });
-            }
-            fm_status(w, &format!("{} item(s) renamed", paths.len()), false);
+        Ok(false) if skipped_init == 0 && done_count == paths.len() => {
+            fm_status(w, &format!("{done_count} item(s) renamed"), false);
         }
-        Err(e) => fm_status(w, &format!("Could not rename: {}", e.message()), true),
+        Ok(_) => {
+            fm_status(w, &format!("{done_count} of {} item(s) renamed", paths.len()), done_count == 0);
+        }
+        Err(e) => {
+            if done_count > 0 {
+                fm_status(w, &format!("{done_count} of {} item(s) renamed ({})", paths.len(), e.message()), true);
+            } else {
+                fm_status(w, &format!("Could not rename: {}", e.message()), true);
+            }
+        }
     }
 }

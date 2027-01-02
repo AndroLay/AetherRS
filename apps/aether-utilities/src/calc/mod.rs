@@ -375,8 +375,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                         return;
                     }
-                    if st.edit_caret.is_some() && matches!(ch, '0'..='9' | '.') {
-                        if st.edit_insert_char(ch) {
+                    if st.edit_caret.is_some() && matches!(ch, '0'..='9' | '.' | ',') {
+                        let norm = if ch == ',' { '.' } else { ch };
+                        if st.edit_insert_char(norm) {
                             let _ = InvalidateRect(Some(h), None, false);
                         }
                         return;
@@ -393,7 +394,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         'a'..='f' | 'A'..='F' if st.eng.mode == Mode::Programmer => {
                             st.eng.input_digit(ch.to_ascii_uppercase())
                         }
-                        '.' => st.eng.input_dot(),
+                        '.' | ',' => st.eng.input_dot(),
                         '+' => st.eng.apply_op(Op::Add),
                         '-' => st.eng.apply_op(Op::Sub),
                         '*' => st.eng.apply_op(Op::Mul),

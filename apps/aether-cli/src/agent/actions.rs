@@ -81,7 +81,8 @@ pub(crate) fn launch(program: &str, args: &str) -> Result<(), String> {
 }
 
 fn start_files(select: bool, path: &str) -> Result<(), String> {
-    launch("aetherfiles.exe", &if select { format!("/select,\"{path}\"") } else { format!("\"{path}\"") })
+    let arg = if select { format!("/select,{}", quoted(path)) } else { quoted(path) };
+    launch("aetherfiles.exe", &arg)
 }
 
 /// Where a folder is shown.

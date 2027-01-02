@@ -748,7 +748,9 @@ impl AppState {
         self.master_meter = None;
         self.master_peak = PeakMeter::default();
         self.mic = None;
-        self.device_name = "Default Output Device".into();
+        self.device_name = "No output device".into();
+        self.master_vol = 0.0;
+        self.master_muted = true;
 
         let Ok(en) = (unsafe {
             CoCreateInstance::<_, IMMDeviceEnumerator>(
@@ -774,9 +776,7 @@ impl AppState {
         let Some((dev, name)) = default_device(&en, eRender) else {
             return;
         };
-        if let Some(name) = name {
-            self.device_name = name;
-        }
+        self.device_name = name.unwrap_or_else(|| "Default Output Device".into());
         if let Some((ep, vol, muted)) = endpoint_of(&dev) {
             (self.master_vol, self.master_muted) = (vol, muted);
             self.endpoint = Some(ep);
@@ -1000,18 +1000,26 @@ impl AppState {
             c.text("\u{E70D}", &f_arrow, Rect { left: left + w, top, right: left + w + 14.0, bottom: top + 20.0 }, sub);
             hits.push((r, hit));
         };
+        let has_output = self.endpoint.is_some();
         device(&mut hits, &self.device_name, mr.left + 14.0, mr.top + 28.0, Hit::OutputDevice);
-        let mpct = format!("{}%", (self.master_vol * 100.0).round() as i32);
+        let mpct = if has_output {
+            format!("{}%", (self.master_vol * 100.0).round() as i32)
+        } else {
+            "--".into()
+        };
         let mpw = c.text_w(&mpct, &f_sec) + 6.0;
-        c.text(&mpct, &f_sec, Rect { left: mr.right - 14.0 - mpw, top: mr.top + 59.0, right: mr.right - 14.0, bottom: mr.top + 79.0 }, text);
+        c.text(&mpct, &f_sec, Rect { left: mr.right - 14.0 - mpw, top: mr.top + 59.0, right: mr.right - 14.0, bottom: mr.top + 79.0 }, if has_output { text } else { sub });
 
         let mm_r = Rect { left: mr.left + 14.0, top: mr.top + 55.0, right: mr.left + 44.0, bottom: mr.top + 83.0 };
         let mmi = hits.len();
-        c.fill(mm_r, 7.0, if self.hover == Some(mmi) { btn_hov } else { btn_bg });
-        c.text(if self.master_muted { "\u{E74F}" } else { "\u{E767}" }, &f_ico, mm_r, if self.master_muted { rgba(224, 82, 82, 1.0) } else { text });
-        hits.push((mm_r, Hit::MasterMute));
-
-        draw_slider(&mut hits, Rect { left: mr.left + 56.0, top: mr.top + 57.0, right: mr.right - 64.0, bottom: mr.top + 81.0 }, self.master_vol, self.master_muted, Hit::MasterSlider);
+        c.fill(mm_r, 7.0, if has_output && self.hover == Some(mmi) { btn_hov } else { btn_bg });
+        c.text(if self.master_muted { "\u{E74F}" } else { "\u{E767}" }, &f_ico, mm_r, if !has_output { sub } else if self.master_muted { rgba(224, 82, 82, 1.0) } else { text });
+        if has_output {
+            hits.push((mm_r, Hit::MasterMute));
+            draw_slider(&mut hits, Rect { left: mr.left + 56.0, top: mr.top + 57.0, right: mr.right - 64.0, bottom: mr.top + 81.0 }, self.master_vol, self.master_muted, Hit::MasterSlider);
+        } else {
+            c.text("No output device", &f_sub, Rect { left: mr.left + 56.0, top: mr.top + 59.0, right: mr.right - 64.0, bottom: mr.top + 79.0 }, sub);
+        }
         paint_and_record_meter(
             MeterTarget::Master,
             Rect { left: mr.left + 56.0, top: mr.top + 87.0, right: mr.right - 64.0, bottom: mr.top + 93.0 },

@@ -291,7 +291,8 @@ pub fn download_and_install_remote_pack(
         aether_http::GetResult::HttpStatus(c) => return Err(format!("The pack could not be downloaded (error {c}).")),
         _ => return Err("The pack could not be downloaded.".into()),
     };
-    let tmp = std::env::temp_dir().join(format!("aether-pack-dl-{}.aetherpack", std::process::id()));
+    let seq = next_tmp_seq();
+    let tmp = std::env::temp_dir().join(format!("aether-pack-dl-{}-{seq}.aetherpack", std::process::id()));
     fs::write(&tmp, &body).map_err(|e| format!("The pack could not be saved: {e}"))?;
     if let Some(exp) = expected_sha256 {
         let got = hash_file(HashAlg::Sha256, &tmp).unwrap_or_default();
@@ -321,6 +322,12 @@ fn toml_escape(s: &str) -> String {
     out
 }
 
+fn next_tmp_seq() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Install a declarative `.aetherpack` file from disk in a single atomic validation + extraction pass
 /// (checking revocation list by SHA-256 and pack ID; zero double-validation or TOCTOU window).
 pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<String, String> {
@@ -330,7 +337,8 @@ pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<St
     }
     let dest_parent = community_dir();
     let _ = fs::create_dir_all(&dest_parent);
-    let stage = dest_parent.join(format!(".stage-{}", std::process::id()));
+    let seq = next_tmp_seq();
+    let stage = dest_parent.join(format!(".stage-{}-{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&stage);
     let validated = extract_validated_pack(path, &stage, None, ValidationLimits::default())
         .map_err(|e| {
@@ -351,12 +359,24 @@ pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<St
         }
     }
     let dest = dest_parent.join(&validated.manifest.pack.id);
-    if dest.exists() {
-        let _ = fs::remove_dir_all(&dest);
+    let backup = dest_parent.join(format!(".bak-{}-{}-{seq}", validated.manifest.pack.id, std::process::id()));
+    let had_existing = dest.exists();
+    if had_existing {
+        let _ = fs::remove_dir_all(&backup);
+        if let Err(e) = fs::rename(&dest, &backup) {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(format!("The existing pack could not be replaced: {e}"));
+        }
     }
     if let Err(e) = fs::rename(&stage, &dest) {
         let _ = fs::remove_dir_all(&stage);
+        if had_existing {
+            let _ = fs::rename(&backup, &dest);
+        }
         return Err(format!("The pack could not be saved: {e}"));
+    }
+    if had_existing {
+        let _ = fs::remove_dir_all(&backup);
     }
     if is_dock {
         return Ok(format!("'{}' is installed. Choose it under Style in Edit Desktop.", validated.manifest.pack.name));

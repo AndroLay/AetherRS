@@ -101,11 +101,13 @@ fn show_read(w: &mut FmWin, r: Read) {
 
 pub(crate) fn show_results(w: &mut FmWin, text: &str, root: &str, paths: &[String]) {
     let Some(pidl) = results_folder(text, root, paths) else {
-        fm_status(w, "This search is not valid. Check the filters in the search box", true);
+        // When Windows Search (WSearch / SystemIndex) is stopped or unavailable,
+        // fall back seamlessly to AetherRS's own instant index + live disk walker.
+        crate::files::search::results::start(w, root, text, false);
         return;
     };
     if !flat::go(w, pidl, root, text) {
-        fm_status(w, "The search could not be started", true);
+        crate::files::search::results::start(w, root, text, false);
     }
     // SAFETY: the browser copied the PIDL.
     unsafe { CoTaskMemFree(Some(pidl as *const _)) };

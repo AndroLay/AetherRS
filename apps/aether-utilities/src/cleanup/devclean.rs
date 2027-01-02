@@ -297,9 +297,13 @@ pub fn scan_dev_targets(custom_root: Option<&Path>) -> Vec<DevTarget> {
 
 /// Remove checked developer artifact folders (never touches parent project source files).
 pub fn clean_dev_targets(targets: &[DevTarget], dry_run: bool) -> CleanReport {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     let mut rep = CleanReport { dry_run, ..Default::default() };
     for t in targets.iter().filter(|x| x.checked) {
-        if std::fs::symlink_metadata(&t.path).is_ok_and(|m| m.file_type().is_symlink()) {
+        if std::fs::symlink_metadata(&t.path)
+            .is_ok_and(|m| m.file_type().is_symlink() || (m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        {
             rep.skipped_files += 1;
             continue;
         }

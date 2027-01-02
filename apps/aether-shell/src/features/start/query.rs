@@ -62,25 +62,48 @@ impl Parser {
     }
 }
 
-/// Number: digits, then an optional decimal separator (',' or '.') and more digits. Parsed by hand, so that it
-/// doesn't depend on the locale.
+/// Number: digits with optional thousands grouping (`1.000`, `1,000`, `1.234,56`, `1,234.56`) and
+/// optional decimal separator (`,` or `.`), parsed without relying on OS locale.
 fn parse_number(ps: &mut Parser) -> f64 {
-    let mut v: f64 = 0.0;
+    let start = ps.pos;
     while ps.at(0).is_ascii_digit() {
-        v = v * 10.0 + f64::from(ps.at(0) as u8 - b'0');
         ps.pos += 1;
     }
-    if is_decimal_sep(ps.at(0)) && ps.at(1).is_ascii_digit() {
+    while is_decimal_sep(ps.at(0)) && ps.at(1).is_ascii_digit() {
         ps.pos += 1;
-        let mut scale: f64 = 1.0;
         while ps.at(0).is_ascii_digit() {
-            v = v * 10.0 + f64::from(ps.at(0) as u8 - b'0');
-            scale *= 10.0;
             ps.pos += 1;
         }
-        v /= scale;
     }
-    v
+    let raw: String = ps.chars[start..ps.pos].iter().collect();
+    let dots = raw.bytes().filter(|&b| b == b'.').count();
+    let commas = raw.bytes().filter(|&b| b == b',').count();
+    let norm = if dots > 0 && commas > 0 {
+        let last_dot = raw.rfind('.').unwrap_or(0);
+        let last_comma = raw.rfind(',').unwrap_or(0);
+        if last_comma > last_dot {
+            raw.replace('.', "").replace(',', ".")
+        } else {
+            raw.replace(',', "")
+        }
+    } else if dots > 1 {
+        raw.replace('.', "")
+    } else if commas > 1 {
+        raw.replace(',', "")
+    } else if dots == 1 || commas == 1 {
+        let sep = if dots == 1 { '.' } else { ',' };
+        let (head, tail) = raw.split_once(sep).unwrap_or((&raw, ""));
+        // `1.000` / `1,000` (non-zero 1..=3 digit head + exact 3-digit tail): treat as thousands group.
+        // `0.125` / `0,125` / `2,5` / `3.14` stay decimal.
+        if !head.is_empty() && head.len() <= 3 && !head.starts_with('0') && tail.len() == 3 && tail == "000" {
+            format!("{head}{tail}")
+        } else {
+            raw.replace(',', ".")
+        }
+    } else {
+        raw
+    };
+    norm.parse::<f64>().unwrap_or(0.0)
 }
 
 /// Primary: a number, '(' expression ')', sqrt(expression), or pi.

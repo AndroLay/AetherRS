@@ -200,15 +200,25 @@ pub fn valid_addon_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_'))
 }
 
-/// Validates a relative path inside an `.aetheraddon` ZIP (blocks path traversal and absolute paths).
+/// Validates a relative path inside an `.aetheraddon` ZIP (blocks path traversal, absolute paths,
+/// trailing dots/spaces, and Windows reserved device names).
 pub fn safe_zip_path(raw: &str) -> Option<String> {
+    const RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
     let norm = raw.trim().replace('\\', "/");
-    if norm.is_empty()
-        || norm.starts_with('/')
-        || norm.contains(':')
-        || norm.split('/').any(|s| s.is_empty() || s == "." || s == "..")
-    {
+    if norm.is_empty() || norm.starts_with('/') || norm.contains(':') || norm.chars().any(|c| c.is_control()) {
         return None;
+    }
+    for s in norm.split('/') {
+        if s.is_empty() || s == "." || s == ".." || s.ends_with('.') || s.ends_with(' ') {
+            return None;
+        }
+        let stem = s.split('.').next().unwrap_or(s).to_ascii_uppercase();
+        if RESERVED.contains(&stem.as_str()) {
+            return None;
+        }
     }
     Some(norm)
 }
@@ -216,7 +226,11 @@ pub fn safe_zip_path(raw: &str) -> Option<String> {
 /// Rejects executable binaries inside `data`-only packages and known protected OS system files.
 pub fn check_file_policy(rel_path: &str, kind: AddonKind) -> Result<(), String> {
     let low = rel_path.to_ascii_lowercase();
-    let file_name = low.rsplit('/').next().unwrap_or(&low);
+    let file_name = low
+        .rsplit('/')
+        .next()
+        .unwrap_or(&low)
+        .trim_end_matches(|c: char| c == '.' || c.is_ascii_whitespace());
     // Never allow third-party packs to redistribute copyrighted OS system icon DLLs or executables.
     for forbidden in ["imageres.dll", "shell32.dll", "explorer.exe", "segoeui.ttf", "segmdl2.ttf", "segoefluenticons.ttf"] {
         if file_name == forbidden {
@@ -224,8 +238,13 @@ pub fn check_file_policy(rel_path: &str, kind: AddonKind) -> Result<(), String> 
         }
     }
     if kind == AddonKind::Data {
-        for ext in [".exe", ".dll", ".sys", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".msi", ".scr", ".pyd"] {
-            if low.ends_with(ext) {
+        for ext in [
+            ".exe", ".dll", ".sys", ".com", ".bat", ".cmd", ".ps1", ".ps2", ".psm1", ".psd1",
+            ".vbs", ".vbe", ".js", ".jse", ".mjs", ".cjs", ".wsf", ".wsh", ".hta", ".lnk",
+            ".msi", ".msp", ".mst", ".scr", ".pif", ".ocx", ".cpl", ".reg", ".inf", ".jar",
+            ".pyd", ".appx", ".msix",
+        ] {
+            if file_name.ends_with(ext) {
                 return Err(format!("data-only add-on cannot contain executable file '{rel_path}'"));
             }
         }

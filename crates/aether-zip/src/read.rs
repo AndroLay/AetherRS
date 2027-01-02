@@ -78,7 +78,7 @@ fn list(f: &File) -> Result<Vec<Entry>, Error> {
         }
         (n, size, start) = (u64_at(&h, 32), u64_at(&h, 40), u64_at(&h, 48));
     }
-    if size > 1 << 30 || start.checked_add(size).is_none_or(|e| e > len) {
+    if size > 64 << 20 || start.checked_add(size).is_none_or(|e| e > len) {
         return Err(BAD);
     }
     let d = read_at(f, start, size as usize)?;

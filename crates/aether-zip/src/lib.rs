@@ -105,6 +105,9 @@ pub fn unzip_bytes(zip: &[u8], max_entries: usize, max_file_bytes: u64) -> Resul
         if name.ends_with('/') {
             continue;
         }
+        if read::safe(&name).is_none() {
+            return Err(format!("unsafe ZIP entry path '{name}'"));
+        }
         if out.len() >= max_entries {
             return Err(format!("archive exceeds maximum of {max_entries} entries"));
         }

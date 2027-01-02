@@ -61,7 +61,7 @@ impl AppState {
                     self.edit_caret = Some(1);
                     return true;
                 }
-                '.' => {
+                '.' | ',' => {
                     self.eng.set_display_raw("0.".into());
                     self.edit_caret = Some(2);
                     return true;
@@ -89,7 +89,7 @@ impl AppState {
                 }
                 true
             }
-            '.' => {
+            '.' | ',' => {
                 if !s.contains('.') {
                     s.insert(p, '.');
                     self.eng.set_display_raw(s);

@@ -409,7 +409,10 @@ fn split_overwide_tokens(cv: &Canvas, widths: &mut Widths, chip: i32, toks: Vec<
             }
             let mut split_at = indices.get(lo).copied().unwrap_or(rest.len());
             // Prefer breaking right after a natural separator inside the second half of the chunk.
-            let half = split_at / 2;
+            let mut half = split_at / 2;
+            while half > 0 && !rest.is_char_boundary(half) {
+                half -= 1;
+            }
             if let Some(pos) = rest[half..split_at].rfind(['/', '\\', '-', '_', '.', ',', ';', ':']) {
                 let cand = half + pos + 1;
                 if cand > 0 && cand < rest.len() {

@@ -8,7 +8,7 @@ use std::time::Duration;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::Storage::FileSystem::SYNCHRONIZE;
-use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::SystemInformation::{GetTickCount64, GetWindowsDirectoryW};
 use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
 use windows::Win32::System::Threading::{
     CreateMutexW, CreateProcessW, GetExitCodeProcess, OpenProcess,
@@ -82,13 +82,55 @@ fn launch(exe: &str, dir: &str, safe_mode: bool) -> Option<HANDLE> {
     Some(pi.hProcess)
 }
 
-/// Shows the Windows taskbar again when its window exists.
-fn show_tray(cls: &[u16]) {
+/// Shows the Windows taskbar again when its window exists; returns `true` if `Shell_TrayWnd` was found.
+fn show_tray(cls: &[u16]) -> bool {
     if let Ok(tray) = unsafe { FindWindowW(pcw(cls), PCWSTR::null()) } {
         if !tray.0.is_null() {
             unsafe {
                 let _ = ShowWindowAsync(tray, SW_SHOWNA);
             }
+            return true;
+        }
+    }
+    false
+}
+
+/// Ensures the user is never left without a taskbar/shell when the guard gives up.
+fn ensure_explorer(cls: &[u16]) {
+    if show_tray(cls) {
+        return;
+    }
+    let mut buf = [0u16; 260];
+    let n = unsafe { GetWindowsDirectoryW(Some(&mut buf)) } as usize;
+    let win_dir = if n > 0 && n < buf.len() {
+        String::from_utf16_lossy(&buf[..n])
+    } else {
+        std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
+    };
+    let exe = format!("{}\\explorer.exe", win_dir.trim_end_matches('\\'));
+    let app = to_wide_z(&exe);
+    let mut cl = to_wide_z(&format!("\"{exe}\""));
+    let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
+    si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        CreateProcessW(
+            pcw(&app),
+            Some(PWSTR(cl.as_mut_ptr())),
+            None,
+            None,
+            false,
+            PROCESS_CREATION_FLAGS(0),
+            None,
+            PCWSTR::null(),
+            &si,
+            &mut pi,
+        )
+    };
+    if ok.is_ok() {
+        unsafe {
+            let _ = CloseHandle(pi.hThread);
+            let _ = CloseHandle(pi.hProcess);
         }
     }
 }
@@ -152,9 +194,10 @@ fn main() {
         let use_safe_mode = restarts >= 2;
         let mode = if use_safe_mode { " [safe mode]" } else { "" };
         aether_core::crash::note(format_args!("the shell ended with 0x{code:08X}, restart no. {restarts}{mode}"));
-        show_tray(&tray_cls);
+        let _ = show_tray(&tray_cls);
         if restarts > MAX_RESTARTS {
             aether_shell_core::devices::screen_tint::neutral_after_shell();
+            ensure_explorer(&tray_cls);
             break; // give up; the Windows taskbar stays visible
         }
 
@@ -163,6 +206,7 @@ fn main() {
             Some(h) => p = Some(h),
             None => {
                 aether_shell_core::devices::screen_tint::neutral_after_shell();
+                ensure_explorer(&tray_cls);
                 break;
             }
         }

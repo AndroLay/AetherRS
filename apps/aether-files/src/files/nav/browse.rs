@@ -39,10 +39,22 @@ pub fn resolve_smart_address(raw: &str, current_dir: &str) -> String {
     if t.is_empty() {
         return String::new();
     }
-    let low = t.to_ascii_lowercase();
-    if matches!(low.as_str(), "recycle bin" | "tempat sampah" | "trash") {
+    let low_u = t.to_lowercase();
+    if matches!(
+        low_u.as_str(),
+        "recycle bin"
+            | "tempat sampah"
+            | "trash"
+            | "papierkorb"
+            | "papelera"
+            | "papelera de reciclaje"
+            | "lixeira"
+            | "корзина"
+            | "回收站"
+    ) {
         return "shell:::{645FF040-5081-101B-9F08-00AA002F954E}".to_string();
     }
+    let low = t.to_ascii_lowercase();
     if t == "~" || t.starts_with("~/") || t.starts_with("~\\") {
         let rest = t[1..].trim_start_matches(['/', '\\']).replace('/', "\\");
         return if rest.is_empty() {

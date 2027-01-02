@@ -43,6 +43,11 @@ fn kalkulator_hasil() {
     assert!(ok_eq("2^3^2", 512.0));
     assert!(ok_eq("-2^2", -4.0));
     assert!(ok_eq("2,5*2", 5.0));
+    assert!(ok_eq("1,5 + 2,5", 4.0));
+    assert!(ok_eq("1.000 + 1", 1001.0));
+    assert!(ok_eq("1,000 + 1", 1001.0));
+    assert!(ok_eq("1.234,50 + 0,50", 1235.0));
+    assert!(ok_eq("0,125 * 8", 1.0));
     assert!(ok_eq("6 x 7", 42.0));
     assert!(ok_eq("8:2", 4.0));
     assert!(ok_eq("sqrt(16)+1", 5.0));

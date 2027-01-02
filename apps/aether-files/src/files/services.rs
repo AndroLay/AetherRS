@@ -80,15 +80,46 @@ pub(crate) fn menu_at_cursor(w: &mut FmWin) {
 }
 
 fn quote(p: &str) -> String {
-    format!("\"{}\"", p.trim_end_matches('\\'))
+    let clean = p.replace('"', "");
+    // Preserve root drive backslash (`C:\` -> `"C:\\"` so CreateProcessW doesn't turn it into `"C:"`).
+    let b = clean.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && clean[2..].bytes().all(|x| x == b'\\') {
+        return format!("\"{}:\\\\\"", clean.chars().next().unwrap_or('C'));
+    }
+    format!("\"{}\"", clean.trim_end_matches('\\'))
 }
 
-/// Replace `%F`, `%f`, `%d`.
+/// Replace `%F`, `%f`, `%d` in a single pass so placeholders inside filenames are never re-expanded.
 pub(crate) fn expand(cmd: &str, sel: &[String], dir: &str) -> String {
     let all = sel.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ");
     let first = sel.first().map(|s| quote(s)).unwrap_or_default();
     let d = if dir.is_empty() { String::new() } else { quote(dir) };
-    cmd.replace("%F", &all).replace("%f", &first).replace("%d", &d)
+    let mut out = String::with_capacity(cmd.len() + all.len());
+    let mut chars = cmd.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            match chars.peek().copied() {
+                Some('F') => {
+                    chars.next();
+                    out.push_str(&all);
+                    continue;
+                }
+                Some('f') => {
+                    chars.next();
+                    out.push_str(&first);
+                    continue;
+                }
+                Some('d') => {
+                    chars.next();
+                    out.push_str(&d);
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Split the program and arguments (the program may be quoted).

@@ -20,15 +20,16 @@ pub fn battery_text() -> Option<String> {
 
 pub(crate) fn set_power_plan(plan: &str) -> String {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let (guid, label) = match plan {
-        "high" => ("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "High performance"),
-        "saver" => ("a1841308-3541-4fab-bc81-f71556f20b4a", "Power saver"),
-        _ => ("381b4222-f694-41f0-9685-ff5bb260df2e", "Balanced"),
+    let (guid, alias, label) = match plan {
+        "high" => ("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "SCHEME_MIN", "High performance"),
+        "saver" => ("a1841308-3541-4fab-bc81-f71556f20b4a", "SCHEME_MAX", "Power saver"),
+        _ => ("381b4222-f694-41f0-9685-ff5bb260df2e", "SCHEME_BALANCED", "Balanced"),
     };
     let run = |args: &[&str]| aether_core::start::Command::new("powercfg").args(args).creation_flags(CREATE_NO_WINDOW).output();
     let activate = |g: &str| run(&["/setactive", g]).is_ok_and(|o| o.status.success());
-    // Some PCs have this plan under another ID, so look it up by name when the standard ID fails.
+    // Try standard GUID first, then Microsoft's language-neutral SCHEME_* alias, then /list fallback.
     let ok = activate(guid)
+        || activate(alias)
         || run(&["/list"]).ok().is_some_and(|o| {
             let list = String::from_utf8_lossy(&o.stdout).into_owned();
             list.lines()

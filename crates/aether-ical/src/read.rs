@@ -49,10 +49,10 @@ pub(crate) fn time(text: &str) -> Option<Stamp> {
 /// "PT1H30M", "-P1D" or "P1W", in minutes.
 pub(crate) fn duration(text: &str) -> Option<i64> {
     let text = text.trim().to_ascii_uppercase();
-    let (sign, text) = text.strip_prefix('-').map_or((1, text.strip_prefix('+').unwrap_or(&text)), |rest| (-1, rest));
+    let (sign, text): (i64, &str) = text.strip_prefix('-').map_or((1, text.strip_prefix('+').unwrap_or(&text)), |rest| (-1, rest));
     let (mut sum, mut number) = (0i64, String::new());
     for c in text.strip_prefix('P')?.chars() {
-        let minutes = match c {
+        let minutes: i64 = match c {
             '0'..='9' if number.len() < 7 => {
                 number.push(c);
                 continue;
@@ -65,10 +65,11 @@ pub(crate) fn duration(text: &str) -> Option<i64> {
             'S' => 0,
             _ => return None,
         };
-        sum += minutes * number.parse::<i64>().ok()?;
+        let part = minutes.checked_mul(number.parse::<i64>().ok()?)?;
+        sum = sum.checked_add(part)?;
         number.clear();
     }
-    number.is_empty().then_some(sign * sum)
+    number.is_empty().then(|| sign.checked_mul(sum)).flatten()
 }
 
 /// "+0700", "-0530" or "+020000", in minutes ahead of UTC.

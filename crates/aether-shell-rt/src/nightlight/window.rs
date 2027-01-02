@@ -458,7 +458,23 @@ pub fn open() {
         }
     };
 
-    let dpi = unsafe { GetDpiForSystem() }.max(96);
+    let mut dx = 0u32;
+    let mut dy = 0u32;
+    let dpi = if unsafe {
+        windows::Win32::UI::HiDpi::GetDpiForMonitor(
+            mon,
+            windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI,
+            &mut dx,
+            &mut dy,
+        )
+    }
+    .is_ok()
+        && dx >= 96
+    {
+        dx
+    } else {
+        unsafe { GetDpiForSystem() }.max(96)
+    };
     let scale = dpi as f32 / 96.0;
     let w_dip = 440.0f32;
     let h_dip = 448.0f32;

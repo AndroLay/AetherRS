@@ -161,7 +161,12 @@ fn look_at_front(force: bool) {
         mi.cbSize = size_of::<MONITORINFO>() as u32;
         let mon = unsafe { MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY) };
         if unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() {
-            (any_fs, fs) = crate::shell::monitors::full_screen(wr, mi.rcMonitor, crate::shell::monitors::target_monitor().monitor);
+            let style = unsafe { GetWindowLongW(fg, GWL_STYLE) } as u32;
+            let zoomed = unsafe { IsZoomed(fg) }.as_bool();
+            let frame = if dwm_ok { fr } else { wr };
+            let target = crate::shell::monitors::target_monitor().monitor;
+            any_fs = crate::features::dock::fit::is_fullscreen_window(style, zoomed, frame, mi.rcMonitor);
+            fs = any_fs && mi.rcMonitor == target;
         }
     }
     if valid {

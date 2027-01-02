@@ -342,12 +342,11 @@ pub fn paint_pane(
                 c.text(crate::lang::keep(val), &f_val, Rect { left: inner_l + 70.0, top: y, right: inner_r, bottom: y + 18.0 }, text);
                 y += 22.0;
             } else {
-                let mid = val.len() / 2;
-                let split = val[..mid].rfind('\\').map(|i| i + 1).unwrap_or_else(|| {
-                    let mut m = mid;
-                    while m > 0 && !val.is_char_boundary(m) { m -= 1; }
-                    m
-                });
+                let mut mid = val.len() / 2;
+                while mid > 0 && !val.is_char_boundary(mid) {
+                    mid -= 1;
+                }
+                let split = val[..mid].rfind('\\').map(|i| i + 1).unwrap_or(mid);
                 c.text(crate::lang::keep(&val[..split]), &f_val, Rect { left: inner_l + 70.0, top: y, right: inner_r, bottom: y + 18.0 }, text);
                 c.text(crate::lang::keep(&val[split..]), &f_val, Rect { left: inner_l + 70.0, top: y + 16.0, right: inner_r, bottom: y + 34.0 }, text);
                 y += 38.0;
