@@ -499,4 +499,4 @@ aether-island-ctl push --id build-1 --app cargo --title "Release build" --progre
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE). Third-party notices are listed in [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
-AetherRS is an independent open-source project and is not affiliated with, endorsed by, or sponsored by any operating system vendor or third-party desktop project. All trademarks and product names belong to their respective owners.
+AetherRS is an independent open-source project and is not affiliated with or endorsed by any operating system vendor or third-party desktop project. All trademarks and product names belong to their respective owners.

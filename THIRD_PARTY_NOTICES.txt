@@ -91,11 +91,11 @@ AetherRS.
 NAMES
 ==============================================================================
 
-AetherRS is an independent open-source project. It is not affiliated with,
-endorsed by, or sponsored by any operating system vendor, software publisher,
-or third-party project. All third-party product names, service names, and
-trademarks referenced for compatibility belong to their respective owners.
-Offering an app to install does not imply any partnership with its maker.
+AetherRS is an independent open-source project. It is not affiliated with or
+endorsed by any operating system vendor, software publisher, or third-party
+project. All third-party product names, service names, and trademarks
+referenced for compatibility belong to their respective owners. Offering an app
+to install does not imply any partnership with its maker.
 
 
 LICENSE TEXTS
